@@ -1,0 +1,53 @@
+keys,en,tr
+TITLE,Sleepy Cats,Uykucu Kediler
+PLAY_LEVEL,PLAY - Level %d,OYNA - Bölüm %d
+FISH_COUNT,%d,%d
+DAILY_PUZZLE,Daily Puzzle,Günlük Bulmaca
+ALBUM,Album,Albüm
+SETTINGS,Settings,Ayarlar
+BACK,Back,Geri
+LEVEL_N,Level %d,Bölüm %d
+UNDO,Undo,Geri Al
+RESTART,Restart,Yeniden Başlat
+HINT,Hint,İpucu
+DEBUG_COMPLETE,Finish level (debug),Bölümü bitir (test)
+CATS_WAITING,%d cats are waiting to nap,%d kedi uyumayı bekliyor
+RESULT_ALL_ASLEEP,Everyone's fast asleep!,Hepsi mışıl mışıl uyuyor!
+PERFECT,Perfect!,Mükemmel!
+BIG_BED_DONE,Big bed all tucked in!,Büyük yatak tamamen hazır!
+NEW_CAT,New cat: %s,Yeni kedi: %s
+NUDGE,Take a look at this cat...,Şu kediye bir bak...
+WRONG_BLANKET,That blanket doesn't quite fit!,Bu battaniye tam uymadı!
+TUTORIAL_1,A cat's number = squares in its blanket. Drag your finger!,Kedinin sayısı = battaniyesinin kare sayısı. Parmağını sürükle!
+TUTORIAL_5,"A blanket can be tall, wide, or square. Tap a blanket to lift it!","Battaniye dikey, yatay veya kare olabilir. Kaldırmak için dokun!"
+KITTEN_RULE,Kittens curl up tight — give them a square blanket!,Yavru kediler kıvrılıp uyur — onlara kare bir battaniye ver!
+GRUMPY_RULE,Grumpy cats want their own space — don't let them touch!,Huysuz kediler kendi alanını ister — birbirine değmesinler!
+SOCIAL_RULE,Social cats love to cuddle — their blankets must touch!,Sosyal kediler sokulmayı sever — battaniyeleri birbirine değmeli!
+GOOD_NIGHT,Good night!,İyi geceler!
+NOTIF_EVENING,The cats are getting sleepy — time to tuck them in!,Kedilerin uykusu geldi — battaniyelerini örtme zamanı!
+RESTART_CONFIRM,Remove all blankets?,Tüm battaniyeler kaldırılsın mı?
+HINT_NONE_LEFT,No hints left!,İpucu kalmadı!
+WATCH_AD_HINT,Watch ad for a hint,İpucu için reklam izle
+BUY_HINT,%d fish,%d balık
+CLOSE,Close,Kapat
+TIER_1,Catnap,Şekerleme
+TIER_2,Snooze,Kestirme
+TIER_3,Doze,Uyuklama
+TIER_4,Sweet Sleep,Tatlı Uyku
+TIER_5,Deep Sleep,Derin Uyku
+TIER_6,Sound Asleep,Mışıl Mışıl
+TIER_7,Hibernation,Kış Uykusu
+TIER_8,Dreamland,Rüyalar Ülkesi
+TIER_9,Seven Sleepers,Yedi Uyurlar
+TIER_10,Master,Usta
+MUSIC,Music,Müzik
+SFX,Sound Effects,Ses Efektleri
+AMBIENT,Ambient,Ortam Sesi
+HAPTICS,Haptics,Titreşim
+NIGHT_THEME,Night Theme,Gece Teması
+NIGHT_AUTO,Auto,Otomatik
+NIGHT_ON,On,Açık
+NIGHT_OFF,Off,Kapalı
+LEFT_HANDED,Left-Handed Mode,Solak Modu
+REDUCE_MOTION,Reduce Motion,Hareketi Azalt
+LANGUAGE,Language,Dil

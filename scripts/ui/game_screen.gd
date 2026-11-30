@@ -1,0 +1,377 @@
+class_name GameScreen
+extends Control
+
+## Placeholder game screen for Uykucu Kediler (Sleepy Cats).
+## Provides safe-area layout, top bar, centered BoardArea panel for the Day 2
+## Shikaku board, bottom action bar (undo/restart/hint), and a debug completion
+## button.
+
+const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const THEME_PATH: String = "res://ui/theme/main_theme.tres"
+
+const BUTTON_CORNER_RADIUS: int = 28
+const PANEL_CORNER_RADIUS: int = 32
+const CORNER_DETAIL: int = 12
+const MIN_BUTTON_HEIGHT: float = 96.0
+const TOP_BUTTON_MIN_WIDTH: float = 140.0
+const TOP_BUTTON_FONT_SIZE: int = 28
+const LEVEL_FONT_SIZE: int = 38
+const ACTION_FONT_SIZE: int = 24
+const DEBUG_FONT_SIZE: int = 26
+
+var safe_area_container: SafeAreaContainerScript
+var back_button: Button
+var level_label: Label
+var board_area: Panel
+var undo_button: Button
+var restart_button: Button
+var hint_button: Button
+var debug_complete_button: Button
+
+var _background: ColorRect
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if theme == null and ResourceLoader.exists(THEME_PATH):
+		theme = load(THEME_PATH) as Theme
+
+	_build_ui()
+	_connect_signals()
+	refresh()
+
+
+func _exit_tree() -> void:
+	_disconnect_signals()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
+		_refresh_texts()
+
+
+func refresh() -> void:
+	_refresh_texts()
+	_apply_palette()
+
+
+func _build_ui() -> void:
+	_background = ColorRect.new()
+	_background.name = "Background"
+	_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_background)
+
+	safe_area_container = SafeAreaContainerScript.new()
+	safe_area_container.name = "SafeAreaContainer"
+	add_child(safe_area_container)
+
+	var content: VBoxContainer = VBoxContainer.new()
+	content.name = "Content"
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 24)
+	safe_area_container.add_child(content)
+
+	# Top bar: back button + centered level label.
+	var top_bar: HBoxContainer = HBoxContainer.new()
+	top_bar.name = "TopBar"
+	top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_bar.add_theme_constant_override("separation", 12)
+	content.add_child(top_bar)
+
+	back_button = Button.new()
+	back_button.name = "BackButton"
+	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
+	back_button.add_theme_font_size_override("font_size", TOP_BUTTON_FONT_SIZE)
+	back_button.pressed.connect(_on_back_pressed)
+	top_bar.add_child(back_button)
+
+	level_label = Label.new()
+	level_label.name = "LevelLabel"
+	level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	level_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	level_label.add_theme_font_size_override("font_size", LEVEL_FONT_SIZE)
+	top_bar.add_child(level_label)
+
+	var right_spacer: Control = Control.new()
+	right_spacer.name = "TopRightSpacer"
+	right_spacer.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, 0.0)
+	right_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(right_spacer)
+
+	# Center: square aspect wrapper containing the centered BoardArea panel.
+	var board_wrapper: AspectRatioContainer = AspectRatioContainer.new()
+	board_wrapper.name = "BoardWrapper"
+	board_wrapper.ratio = 1.0
+	board_wrapper.stretch_mode = AspectRatioContainer.STRETCH_FIT
+	board_wrapper.alignment_horizontal = AspectRatioContainer.ALIGNMENT_CENTER
+	board_wrapper.alignment_vertical = AspectRatioContainer.ALIGNMENT_CENTER
+	board_wrapper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_wrapper.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	board_wrapper.size_flags_stretch_ratio = 2.0
+	content.add_child(board_wrapper)
+
+	board_area = Panel.new()
+	board_area.name = "BoardArea"
+	board_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	board_wrapper.add_child(board_area)
+
+	# Bottom third: action row (undo, restart, hint) + debug complete button.
+	var bottom_section: VBoxContainer = VBoxContainer.new()
+	bottom_section.name = "BottomSection"
+	bottom_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bottom_section.size_flags_stretch_ratio = 0.8
+	bottom_section.alignment = BoxContainer.ALIGNMENT_END
+	bottom_section.add_theme_constant_override("separation", 16)
+	content.add_child(bottom_section)
+
+	var bottom_bar: HBoxContainer = HBoxContainer.new()
+	bottom_bar.name = "BottomBar"
+	bottom_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom_bar.add_theme_constant_override("separation", 12)
+	bottom_section.add_child(bottom_bar)
+
+	undo_button = _make_action_button("UndoButton")
+	bottom_bar.add_child(undo_button)
+
+	restart_button = _make_action_button("RestartButton")
+	bottom_bar.add_child(restart_button)
+
+	hint_button = _make_action_button("HintButton")
+	bottom_bar.add_child(hint_button)
+
+	debug_complete_button = Button.new()
+	debug_complete_button.name = "DebugCompleteButton"
+	debug_complete_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	debug_complete_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
+	debug_complete_button.add_theme_font_size_override("font_size", DEBUG_FONT_SIZE)
+	debug_complete_button.pressed.connect(_on_debug_complete_pressed)
+	bottom_section.add_child(debug_complete_button)
+
+
+func _make_action_button(node_name: String) -> Button:
+	var btn: Button = Button.new()
+	btn.name = node_name
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
+	btn.add_theme_font_size_override("font_size", ACTION_FONT_SIZE)
+	return btn
+
+
+func _connect_signals() -> void:
+	if not GameState.level_changed.is_connected(_on_level_changed):
+		GameState.level_changed.connect(_on_level_changed)
+	if not Palette.theme_changed.is_connected(_on_theme_changed):
+		Palette.theme_changed.connect(_on_theme_changed)
+
+
+func _disconnect_signals() -> void:
+	if GameState.level_changed.is_connected(_on_level_changed):
+		GameState.level_changed.disconnect(_on_level_changed)
+	if Palette.theme_changed.is_connected(_on_theme_changed):
+		Palette.theme_changed.disconnect(_on_theme_changed)
+
+
+func _refresh_texts() -> void:
+	back_button.text = tr("BACK")
+	level_label.text = _format_tr("LEVEL_N", GameState.current_level)
+	undo_button.text = tr("UNDO")
+	restart_button.text = tr("RESTART")
+	hint_button.text = tr("HINT")
+	debug_complete_button.text = tr("DEBUG_COMPLETE")
+
+
+func _apply_palette() -> void:
+	var is_night: bool = Palette.is_night()
+	var bg_col: Color = Palette.color("bg")
+	var text_col: Color = Palette.color("text")
+	var grid_col: Color = Palette.color("grid")
+	var positive_col: Color = Palette.color("positive")
+	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
+
+	_background.color = bg_col
+	level_label.add_theme_color_override("font_color", text_col)
+
+	var board_style: StyleBoxFlat = _make_rounded_box(
+		grid_col,
+		PANEL_CORNER_RADIUS,
+		border_col,
+		2,
+		shadow_col,
+		10,
+		Vector2(0.0, 4.0)
+	)
+	board_area.add_theme_stylebox_override("panel", board_style)
+
+	if is_night or theme == null:
+		_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
+	else:
+		_clear_button_overrides(back_button)
+
+	# Compact horizontal margins on the 3-button bottom bar keep Turkish labels
+	# comfortably inside 720 px portrait width while matching Palette day/night.
+	var action_fill: Color = grid_col if is_night else bg_col
+	var action_border: Color = border_col if is_night else grid_col
+	var action_buttons: Array[Button] = [undo_button, restart_button, hint_button]
+	for btn: Button in action_buttons:
+		_apply_button_palette(btn, action_fill, action_border, text_col, shadow_col, 14.0)
+
+	var debug_text_col: Color = bg_col if is_night else text_col
+	_apply_button_palette(
+		debug_complete_button,
+		positive_col,
+		positive_col.darkened(0.12),
+		debug_text_col,
+		shadow_col,
+		24.0
+	)
+
+
+func _apply_button_palette(
+	button: Button,
+	fill: Color,
+	border: Color,
+	label_color: Color,
+	shadow_color: Color,
+	margin_x: float
+) -> void:
+	var normal_box: StyleBoxFlat = _make_rounded_box(
+		fill,
+		BUTTON_CORNER_RADIUS,
+		border,
+		2,
+		shadow_color,
+		8,
+		Vector2(0.0, 4.0)
+	)
+	_set_box_margins(normal_box, margin_x, 18.0)
+
+	var hover_box: StyleBoxFlat = _make_rounded_box(
+		fill.lightened(0.05),
+		BUTTON_CORNER_RADIUS,
+		border.darkened(0.05),
+		2,
+		shadow_color,
+		10,
+		Vector2(0.0, 5.0)
+	)
+	_set_box_margins(hover_box, margin_x, 18.0)
+
+	var pressed_box: StyleBoxFlat = _make_rounded_box(
+		fill.darkened(0.08),
+		BUTTON_CORNER_RADIUS,
+		border.darkened(0.10),
+		2,
+		shadow_color,
+		3,
+		Vector2(0.0, 1.0)
+	)
+	_set_box_margins(pressed_box, margin_x, 18.0)
+
+	var disabled_box: StyleBoxFlat = _make_rounded_box(
+		Color(fill.r, fill.g, fill.b, 0.65),
+		BUTTON_CORNER_RADIUS,
+		Color(border.r, border.g, border.b, 0.65),
+		2,
+		Color(shadow_color.r, shadow_color.g, shadow_color.b, 0.0),
+		0,
+		Vector2.ZERO
+	)
+	_set_box_margins(disabled_box, margin_x, 18.0)
+
+	button.add_theme_stylebox_override("normal", normal_box)
+	button.add_theme_stylebox_override("hover", hover_box)
+	button.add_theme_stylebox_override("pressed", pressed_box)
+	button.add_theme_stylebox_override("hover_pressed", pressed_box.duplicate() as StyleBoxFlat)
+	button.add_theme_stylebox_override("disabled", disabled_box)
+
+	var pressed_text: Color = label_color.darkened(0.10)
+	var disabled_text: Color = Color(label_color.r, label_color.g, label_color.b, 0.45)
+	button.add_theme_color_override("font_color", label_color)
+	button.add_theme_color_override("font_hover_color", label_color)
+	button.add_theme_color_override("font_pressed_color", pressed_text)
+	button.add_theme_color_override("font_hover_pressed_color", pressed_text)
+	button.add_theme_color_override("font_focus_color", label_color)
+	button.add_theme_color_override("font_disabled_color", disabled_text)
+
+
+func _clear_button_overrides(button: Button) -> void:
+	var style_names: Array[String] = ["normal", "hover", "pressed", "hover_pressed", "disabled"]
+	for style_name: String in style_names:
+		button.remove_theme_stylebox_override(style_name)
+	var color_names: Array[String] = [
+		"font_color",
+		"font_hover_color",
+		"font_pressed_color",
+		"font_hover_pressed_color",
+		"font_focus_color",
+		"font_disabled_color",
+	]
+	for color_name: String in color_names:
+		button.remove_theme_color_override(color_name)
+
+
+func _make_rounded_box(
+	fill: Color,
+	radius: int,
+	border: Color,
+	border_width: int,
+	shadow: Color,
+	shadow_size: int,
+	shadow_offset: Vector2
+) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = fill
+	box.corner_radius_top_left = radius
+	box.corner_radius_top_right = radius
+	box.corner_radius_bottom_right = radius
+	box.corner_radius_bottom_left = radius
+	box.corner_detail = CORNER_DETAIL
+	box.anti_aliasing = true
+	box.anti_aliasing_size = 1.0
+	box.border_width_left = border_width
+	box.border_width_top = border_width
+	box.border_width_right = border_width
+	box.border_width_bottom = border_width
+	box.border_color = border
+	box.shadow_color = shadow
+	box.shadow_size = shadow_size
+	box.shadow_offset = shadow_offset
+	return box
+
+
+func _set_box_margins(box: StyleBoxFlat, margin_x: float, margin_y: float) -> void:
+	box.content_margin_left = margin_x
+	box.content_margin_top = margin_y
+	box.content_margin_right = margin_x
+	box.content_margin_bottom = margin_y
+
+
+func _format_tr(key: String, value: int) -> String:
+	var pattern: String = tr(key)
+	if pattern.contains("%"):
+		return pattern % value
+	return "%s %d" % [pattern, value]
+
+
+func _on_level_changed(_level: int) -> void:
+	level_label.text = _format_tr("LEVEL_N", GameState.current_level)
+
+
+func _on_theme_changed(_is_night: bool) -> void:
+	_apply_palette()
+
+
+func _on_back_pressed() -> void:
+	Router.go_to("main_menu")
+
+
+func _on_debug_complete_pressed() -> void:
+	GameState.complete_level()
+	Router.go_to("main_menu")

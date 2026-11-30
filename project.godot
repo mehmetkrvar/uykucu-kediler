@@ -13,9 +13,17 @@ config_version=5
 config/name="Uykucu Kediler"
 config/description="Sleepy Cats - cozy logic puzzle"
 config/version="0.1.0"
+run/main_scene="res://scenes/main_menu.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"
 boot_splash/bg_color=Color(1, 0.964706, 0.92549, 1)
+
+[autoload]
+
+Palette="*res://scripts/autoload/palette.gd"
+SaveManager="*res://scripts/autoload/save_manager.gd"
+GameState="*res://scripts/autoload/game_state.gd"
+Router="*res://scripts/autoload/router.gd"
 
 [display]
 
@@ -27,9 +35,18 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=1
 
+[gui]
+
+theme/custom="res://ui/theme/main_theme.tres"
+
 [input_devices]
 
 pointing/emulate_touch_from_mouse=true
+
+[internationalization]
+
+locale/translations=PackedStringArray("res://localization/strings.en.translation", "res://localization/strings.tr.translation")
+locale/fallback="en"
 
 [physics]
 
