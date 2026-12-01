@@ -27,6 +27,10 @@ var undo_button: Button
 var restart_button: Button
 var hint_button: Button
 var debug_complete_button: Button
+var status_label: Label
+var board_view: BoardView
+var board_state: BoardState
+var level: LevelData
 
 var _background: ColorRect
 
@@ -38,6 +42,7 @@ func _ready() -> void:
 
 	_build_ui()
 	_connect_signals()
+	_load_level()
 	refresh()
 
 
@@ -102,23 +107,26 @@ func _build_ui() -> void:
 	right_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_bar.add_child(right_spacer)
 
-	# Center: square aspect wrapper containing the centered BoardArea panel.
-	var board_wrapper: AspectRatioContainer = AspectRatioContainer.new()
-	board_wrapper.name = "BoardWrapper"
-	board_wrapper.ratio = 1.0
-	board_wrapper.stretch_mode = AspectRatioContainer.STRETCH_FIT
-	board_wrapper.alignment_horizontal = AspectRatioContainer.ALIGNMENT_CENTER
-	board_wrapper.alignment_vertical = AspectRatioContainer.ALIGNMENT_CENTER
-	board_wrapper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	board_wrapper.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	board_wrapper.size_flags_stretch_ratio = 2.0
-	content.add_child(board_wrapper)
+	# Progress line: how many cats are still waiting.
+	status_label = Label.new()
+	status_label.name = "StatusLabel"
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.add_theme_font_size_override("font_size", ACTION_FONT_SIZE)
+	content.add_child(status_label)
 
+	# Center: BoardArea fills the free space; BoardView fits any grid shape inside it.
 	board_area = Panel.new()
 	board_area.name = "BoardArea"
 	board_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	board_wrapper.add_child(board_area)
+	board_area.size_flags_stretch_ratio = 2.6
+	board_area.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	content.add_child(board_area)
+
+	board_view = BoardView.new()
+	board_view.name = "BoardView"
+	board_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board_area.add_child(board_view)
 
 	# Bottom third: action row (undo, restart, hint) + debug complete button.
 	var bottom_section: VBoxContainer = VBoxContainer.new()
@@ -177,9 +185,47 @@ func _disconnect_signals() -> void:
 		Palette.theme_changed.disconnect(_on_theme_changed)
 
 
+func _load_level() -> void:
+	level = LevelRepository.load_level(GameState.current_level)
+	if level == null:
+		push_error("GameScreen: no level for %d" % GameState.current_level)
+		return
+	board_state = BoardState.new(level)
+	# Resume an interrupted board (phone call, app closed) if it belongs to this level.
+	var saved: Variant = SaveManager.get_value("board_in_progress", null)
+	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id \
+			and int((saved as Dictionary).get("level_number", -1)) == GameState.current_level:
+		board_state.load_dict(saved as Dictionary)
+	board_state.changed.connect(_on_board_changed)
+	board_view.set_board(board_state)
+
+
+func _on_board_changed() -> void:
+	var d: Dictionary = board_state.to_dict()
+	d["level_id"] = level.id
+	d["level_number"] = GameState.current_level
+	SaveManager.set_value("board_in_progress", d)
+	_refresh_status()
+
+
+func _refresh_status() -> void:
+	if level == null:
+		status_label.text = ""
+		return
+	status_label.text = _format_tr("CATS_WAITING", level.cats.size())
+
+
+func _level_title() -> String:
+	var title: String = _format_tr("LEVEL_N", GameState.current_level)
+	if level != null:
+		title += "  ·  " + tr("TIER_%d" % clampi(level.tier, 1, 10))
+	return title
+
+
 func _refresh_texts() -> void:
 	back_button.text = tr("BACK")
-	level_label.text = _format_tr("LEVEL_N", GameState.current_level)
+	level_label.text = _level_title()
+	_refresh_status()
 	undo_button.text = tr("UNDO")
 	restart_button.text = tr("RESTART")
 	hint_button.text = tr("HINT")
@@ -197,17 +243,7 @@ func _apply_palette() -> void:
 
 	_background.color = bg_col
 	level_label.add_theme_color_override("font_color", text_col)
-
-	var board_style: StyleBoxFlat = _make_rounded_box(
-		grid_col,
-		PANEL_CORNER_RADIUS,
-		border_col,
-		2,
-		shadow_col,
-		10,
-		Vector2(0.0, 4.0)
-	)
-	board_area.add_theme_stylebox_override("panel", board_style)
+	status_label.add_theme_color_override("font_color", text_col)
 
 	if is_night or theme == null:
 		_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
@@ -361,7 +397,7 @@ func _format_tr(key: String, value: int) -> String:
 
 
 func _on_level_changed(_level: int) -> void:
-	level_label.text = _format_tr("LEVEL_N", GameState.current_level)
+	level_label.text = _level_title()
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -373,5 +409,6 @@ func _on_back_pressed() -> void:
 
 
 func _on_debug_complete_pressed() -> void:
+	SaveManager.set_value("board_in_progress", null)
 	GameState.complete_level()
 	Router.go_to("main_menu")

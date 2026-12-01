@@ -84,3 +84,166 @@ func go_to(key: String) -> void  # 0.25 s fade out/in on a CanvasLayer (layer 10
 
 ## Localization
 - `res://localization/strings.csv` columns: `keys,en,tr`. Turkish casing rules: İ/ı correct (İPUCU).
+
+## Godot CLI
+Use `C:/Users/mehme/Desktop/Godot_v4.7.2-stable_win64.exe` (the console exe in Downloads does not start).
+
+---
+
+# Day 2 — Board data model and board view
+
+Coordinates: `Vector2i(x = column, y = row)`, origin top-left. A blanket is a `Rect2i` in cell units
+(position = top-left cell, size = width x height in cells). All classes below are `RefCounted` unless stated.
+
+## `res://scripts/core/cat_data.gd` — `class_name CatData`
+```gdscript
+enum Kind { NORMAL, MYSTERY, BOX, LONG, TWIN, KITTEN, MOTHER, GRUMPY, SOCIAL, WINDOW, SLEEPY, MIRROR }
+const KIND_NAMES := {"normal": Kind.NORMAL, "mystery": Kind.MYSTERY, "box": Kind.BOX, "long": Kind.LONG, "twin": Kind.TWIN,
+	"kitten": Kind.KITTEN, "mother": Kind.MOTHER, "grumpy": Kind.GRUMPY, "social": Kind.SOCIAL, "window": Kind.WINDOW,
+	"sleepy": Kind.SLEEPY, "mirror": Kind.MIRROR}
+var pos: Vector2i
+var number: int          # blanket area; for MYSTERY it is the real value (hidden in UI)
+var kind: Kind = Kind.NORMAL
+var group: int = 0       # pairs twin/mirror cats and kitten<->mother (same group id); 0 = none
+var personality: StringName = &"sleepy"   # sleepy, curious, playful, shy, lazy, princess, greedy
+static func from_dict(d: Dictionary) -> CatData   # keys: x, y, n, kind (string, default "normal"), group, personality
+func to_dict() -> Dictionary
+func kind_name() -> String
+```
+
+## `res://scripts/core/level_data.gd` — `class_name LevelData`
+```gdscript
+const CELL_EMPTY := 0
+const CELL_OBSTACLE := 1
+const CELL_VOID := 2     # outside a shaped board
+var id: String
+var width: int
+var height: int
+var tier: int = 1
+var cells: PackedByteArray          # row-major, size width*height
+var cats: Array[CatData]
+var solution: Array[Rect2i]          # optional; empty if unknown
+static func from_dict(d: Dictionary) -> LevelData
+static func from_json_string(s: String) -> LevelData   # null + push_error on bad JSON
+static func load_file(path: String) -> LevelData
+func to_dict() -> Dictionary
+func in_bounds(p: Vector2i) -> bool
+func cell(p: Vector2i) -> int        # CELL_VOID when out of bounds
+func is_playable(p: Vector2i) -> bool   # in bounds and CELL_EMPTY
+func playable_cell_count() -> int
+func cat_at(p: Vector2i) -> CatData  # null if none
+func validate() -> PackedStringArray  # human readable problems; empty = ok
+```
+`validate()` checks: cells size, cats on playable cells, no two cats on one cell, number >= 1,
+sum of numbers == playable cells, and — if `solution` is not empty — that the solution rectangles tile every
+playable cell exactly once, each contains exactly one cat, and each area equals its cat's number.
+
+### Level JSON format (`res://levels/...`)
+```json
+{
+  "id": "handmade_001", "width": 3, "height": 3, "tier": 1,
+  "rows": ["...", "...", "..."],
+  "cats": [{"x": 0, "y": 0, "n": 3}, {"x": 1, "y": 1, "n": 3}, {"x": 2, "y": 2, "n": 3}],
+  "solution": [{"x": 0, "y": 0, "w": 3, "h": 1}, {"x": 0, "y": 1, "w": 3, "h": 1}, {"x": 0, "y": 2, "w": 3, "h": 1}]
+}
+```
+`rows` characters: `.` empty, `#` obstacle, `_` void. Each row string length == width.
+
+## `res://scripts/core/blanket.gd` — `class_name Blanket`
+```gdscript
+var rect: Rect2i
+var color_index: int = 0
+var fixed: bool = false
+func _init(r: Rect2i = Rect2i(), color: int = 0, is_fixed: bool = false) -> void
+func area() -> int
+func contains(p: Vector2i) -> bool
+func cells() -> Array[Vector2i]
+func overlaps(other_rect: Rect2i) -> bool
+func touches_edge(other_rect: Rect2i) -> bool   # shares an edge segment; corner-only contact = false; overlap = false
+```
+
+## `res://scripts/core/board_state.gd` — `class_name BoardState`
+```gdscript
+signal changed
+const COLOR_COUNT := 6
+var level: LevelData
+var blankets: Array[Blanket]
+func _init(lvl: LevelData) -> void
+func can_place(r: Rect2i) -> bool          # area >= 1, every cell playable, no overlap with a fixed blanket
+func place(r: Rect2i) -> Array[Blanket]    # removes overlapping non-fixed blankets (returned), adds the new one,
+                                           # color_index differs from every edge-touching blanket; emits changed
+func remove(b: Blanket) -> void            # emits changed; fixed blankets cannot be removed
+func blanket_at(p: Vector2i) -> Blanket    # null if none
+func cats_in(r: Rect2i) -> Array[CatData]
+func covered_count() -> int
+func clear() -> void                       # removes all non-fixed; emits changed
+func to_dict() -> Dictionary               # {"blankets": [{"x","y","w","h","c"}]} for save-in-progress
+func load_dict(d: Dictionary) -> void
+```
+No rule checking/winning yet (Day 4) and no undo yet (Day 4).
+
+## `res://scripts/core/level_repository.gd` — `class_name LevelRepository`
+```gdscript
+const HANDMADE_DIR := "res://levels/handmade/"
+const SAMPLE_DIR := "res://levels/samples/"
+static func load_level(number: int) -> LevelData   # handmade level_%03d.json if it exists, else samples cycled
+static func handmade_count() -> int
+```
+Mobile export note: JSON files are not resources; use `FileAccess.file_exists` / `FileAccess.open`
+(the chef adds `*.json` to the export include filter). Sample files are named `sample_%02d.json`
+so they can be found without directory listing.
+
+## `res://scripts/core/solver.gd` — `class_name Solver` (simple Day 2 version)
+```gdscript
+static func candidates(level: LevelData, cat: CatData) -> Array[Rect2i]  # rects of area n containing only this cat, all playable
+static func count_solutions(level: LevelData, limit: int = 2) -> int     # backtracking, stops at limit
+static func solve(level: LevelData) -> Array[Rect2i]                     # first solution or empty
+```
+Only NORMAL cats + obstacles/void for now. Day 5 extends it.
+
+## `res://scripts/board/board_layout.gd` — `class_name BoardLayout`
+```gdscript
+const MIN_CELL_PX := 68.0   # ~34 pt at 720 px viewport width
+const MAX_CELL_PX := 128.0
+var grid_size: Vector2i
+var origin: Vector2         # top-left of the grid in the owning Control's local coords
+var cell_size: float
+var needs_magnifier: bool   # true when the fitted cell is smaller than MIN_CELL_PX
+static func fit(grid: Vector2i, available: Rect2) -> BoardLayout   # largest cell that fits, capped at MAX, centered
+func cell_rect(c: Vector2i) -> Rect2
+func rect_to_local(r: Rect2i) -> Rect2
+func local_to_cell(p: Vector2) -> Vector2i   # may be out of bounds
+func clamp_cell(c: Vector2i) -> Vector2i
+func board_rect() -> Rect2
+```
+
+## `res://scripts/board/board_view.gd` — `class_name BoardView extends Control`
+```gdscript
+signal layout_changed
+var state: BoardState
+var layout: BoardLayout
+var high_contrast_grid: bool = false
+var preview_rect: Rect2i = Rect2i()   # size 0 = no preview (Day 3 sets it while dragging)
+var preview_valid: bool = true
+func set_board(s: BoardState) -> void  # builds CatView children, connects state.changed -> queue_redraw
+func cat_view_at(p: Vector2i) -> CatView
+```
+Draws in `_draw()`: rounded floor (Palette grid), soft grid lines (stronger if `high_contrast_grid`),
+obstacles (placeholder potted plant), void cells not drawn, blankets as rounded rects inset 3 px with
+`Palette.blanket_color(color_index)` plus a per-color pattern (stripes / dots / checks...) for color-blind
+players, preview rect (soft white fill; red dashed border when invalid). Recomputes layout on `resized`
+(12 px inner padding). mouse_filter PASS (input is Day 3). Listens to `Palette.theme_changed`.
+
+## `res://scripts/board/cat_view.gd` — `class_name CatView extends Control`
+```gdscript
+enum State { WAITING, RESTLESS, SLEEPING }
+var cat: CatData
+var state: State = State.WAITING
+func setup(c: CatData) -> void
+func set_state(s: State) -> void
+```
+Placeholder cat drawn in `_draw()`: round body + head, triangle ears, tail; eyes open (WAITING), ears back
+(RESTLESS), closed curved eyes + "z" (SLEEPING). Fur color chosen deterministically from a small pastel fur
+palette by position hash. Number badge above the head (circle, dark text, readable at night); MYSTERY shows
+"?"; special kinds get a tiny symbol (box square, long double arrow, heart, bolt, sun...). Idle blink every
+3-6 s via Timer (skipped if settings.reduce_motion). mouse_filter IGNORE.
