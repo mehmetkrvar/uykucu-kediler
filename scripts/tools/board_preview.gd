@@ -12,6 +12,8 @@ extends Control
 ## GhostHand mid play_drag over a 2x2 blanket area, driving the live preview + AreaBadge (loops).
 ## Pass user arg "sleepfx" for the Day 10 cat animation showcase: sleeping cats with rising "z" letters,
 ## several cats mid-curl at staggered progress, and a cat mid wake-stretch right around t = 1.0 s (loops).
+## Pass user arg "hint" for the Day 12 hint & Pamuk showcase: Pamuk next to the board saying tr("HINT_OVERLAP")
+## with hint_rect and hint_cat set, one wrong blanket with the show_mistakes dotted edge, and sure_glow on.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const BoardViewScript = preload("res://scripts/board/board_view.gd")
@@ -24,6 +26,7 @@ const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
 const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
 const GhostHandScript = preload("res://scripts/board/ghost_hand.gd")
 const TutorialCaptionScript = preload("res://scripts/ui/tutorial_caption.gd")
+const PamukViewScript = preload("res://scripts/board/pamuk_view.gd")
 
 const REACTION_INITIAL_DELAY_SEC: float = 0.72
 const REACTION_REPEAT_SEC: float = 1.15
@@ -55,11 +58,14 @@ const SLEEPFX_CURL_CELLS: Array[Vector2i] = [
 	SLEEPFX_CURL_CELL_C,
 ]
 const SLEEPFX_WAKE_CELL: Vector2i = Vector2i(4, 5)
+const HINT_CAT_CELL: Vector2i = Vector2i(1, 0)
+const HINT_TARGET_RECT: Rect2i = Rect2i(Vector2i(0, 0), Vector2i(3, 1))
 
 var board_view: BoardViewScript = null
 var area_badge: AreaBadgeScript = null
 var ghost_hand: GhostHandScript = null
 var caption: TutorialCaptionScript = null
+var pamuk_view: PamukViewScript = null
 
 var _background: ColorRect = null
 var _title_label: Label = null
@@ -67,6 +73,9 @@ var _reaction_timer: Timer = null
 var _reaction_started: bool = false
 var _ghost_mode: bool = false
 var _sleepfx_mode: bool = false
+var _hint_mode: bool = false
+var _hint_walk_started: bool = false
+var _last_pamuk_spot: Vector2 = Vector2.ZERO
 var _sleepfx_cycle: int = 0
 var _ghost_state: BoardStateScript = null
 var _ghost_drag: DragLogicScript = null
@@ -78,11 +87,14 @@ func _ready() -> void:
 	var user_args: PackedStringArray = OS.get_cmdline_user_args()
 	_ghost_mode = user_args.has("ghost")
 	_sleepfx_mode = not _ghost_mode and (user_args.has("sleepfx") or user_args.has("--sleepfx"))
+	_hint_mode = not _ghost_mode and not _sleepfx_mode and (user_args.has("hint") or user_args.has("--hint"))
 	_build_ui()
 	if _ghost_mode:
 		_populate_ghost_board()
 	elif _sleepfx_mode:
 		_populate_sleepfx_board()
+	elif _hint_mode:
+		_populate_hint_board()
 	else:
 		_populate_preview_board()
 		_setup_reaction_timer()
@@ -93,6 +105,9 @@ func _ready() -> void:
 	elif _sleepfx_mode:
 		area_badge.hide_badge()
 		_start_sleepfx_cycle()
+	elif _hint_mode:
+		area_badge.hide_badge()
+		_position_hint_preview.call_deferred()
 	else:
 		_position_area_badge.call_deferred()
 
@@ -172,6 +187,11 @@ func _build_ui() -> void:
 		ghost_hand.on_drag_progress = _on_ghost_progress
 		ghost_hand.finished.connect(_on_ghost_finished)
 		overlay.add_child(ghost_hand)
+
+	if _hint_mode:
+		pamuk_view = PamukViewScript.new()
+		pamuk_view.name = "PamukView"
+		overlay.add_child(pamuk_view)
 
 
 func _populate_preview_board() -> void:
@@ -315,6 +335,9 @@ func _on_ghost_finished() -> void:
 func _position_area_badge() -> void:
 	if _sleepfx_mode:
 		return
+	if _hint_mode:
+		_position_hint_preview()
+		return
 	if _ghost_mode:
 		# The board moved/resized: restart a running demo so the paw follows the new cell positions.
 		if ghost_hand != null and ghost_hand.is_busy():
@@ -328,6 +351,92 @@ func _position_area_badge() -> void:
 	# cleanly above it inside the preview area without obscuring the yawning cat at (5, 3).
 	var finger_local: Vector2 = board_view.cell_center_local(Vector2i(4, 4))
 	area_badge.show_at(finger_local, "4/4", true)
+
+
+func _populate_hint_board() -> void:
+	# Valid 5x5 level with solution so show_mistakes and sure_glow both compute genuinely:
+	# - (3,0,2,2) placed correctly -> sleeping cat at (4,0), no mistake edge.
+	# - (0,4,4,1) placed wrongly (not in solution) -> sleeping cat at (1,4) WITH show_mistakes dotted edge.
+	# - sure_glow cats with 1 candidate left: (0,1) box n=4 and (4,3) normal n=4.
+	# - hint_cat = (1,0), hint_rect = (0,0,3,1) with Pamuk beside the board saying tr("HINT_OVERLAP").
+	var level_dict: Dictionary = {
+		"id": "board_preview_hint",
+		"width": 5,
+		"height": 5,
+		"tier": 1,
+		"rows": [
+			".....",
+			".....",
+			".....",
+			".....",
+			".....",
+		],
+		"cats": [
+			{"x": 1, "y": 0, "n": 3, "kind": "normal"},
+			{"x": 4, "y": 0, "n": 4, "kind": "normal"},
+			{"x": 0, "y": 1, "n": 4, "kind": "box"},
+			{"x": 2, "y": 3, "n": 3, "kind": "long"},
+			{"x": 4, "y": 3, "n": 4, "kind": "normal"},
+			{"x": 1, "y": 4, "n": 4, "kind": "normal"},
+			{"x": 4, "y": 4, "n": 3, "kind": "normal"},
+		],
+		"solution": [
+			{"x": 0, "y": 0, "w": 3, "h": 1},
+			{"x": 3, "y": 0, "w": 2, "h": 2},
+			{"x": 0, "y": 1, "w": 2, "h": 2},
+			{"x": 2, "y": 1, "w": 1, "h": 3},
+			{"x": 3, "y": 2, "w": 2, "h": 2},
+			{"x": 0, "y": 3, "w": 2, "h": 2},
+			{"x": 2, "y": 4, "w": 3, "h": 1},
+		],
+	}
+
+	var level: LevelDataScript = LevelDataScript.from_dict(level_dict)
+	var state: BoardStateScript = BoardStateScript.new(level)
+	state.place(Rect2i(Vector2i(3, 0), Vector2i(2, 2)))
+	state.place(Rect2i(Vector2i(0, 4), Vector2i(4, 1)))
+
+	board_view.set_board(state)
+	board_view.preview_rect = Rect2i()
+	board_view.show_mistakes = true
+	board_view.sure_glow = true
+	board_view.hint_rect = HINT_TARGET_RECT
+	board_view.hint_cat = HINT_CAT_CELL
+
+	for cat_data: CatDataScript in level.cats:
+		var cv: CatViewScript = board_view.cat_view_at(cat_data.pos)
+		if cv == null:
+			continue
+		var mood: int = RuleCheckerScript.cat_mood(state, cat_data)
+		match mood:
+			RuleCheckerScript.CatMood.SLEEPING:
+				cv.set_state(CatViewScript.State.SLEEPING)
+			RuleCheckerScript.CatMood.RESTLESS:
+				cv.set_state(CatViewScript.State.RESTLESS)
+			_:
+				cv.set_state(CatViewScript.State.WAITING)
+		cv.badge_text = RuleCheckerScript.cat_badge_text(state, cat_data)
+
+
+func _position_hint_preview() -> void:
+	if pamuk_view == null or board_view == null or board_view.layout == null:
+		return
+	if board_view.layout.cell_size <= 0.0:
+		return
+	pamuk_view.set_cell_size(board_view.layout.cell_size)
+	var board_r: Rect2 = board_view.layout.board_rect()
+	var cat_center: Vector2 = board_view.cell_center_local(HINT_CAT_CELL)
+	var spot_x: float = clampf(cat_center.x - 18.0, board_r.position.x + 52.0, board_r.end.x - 52.0)
+	var spot_y: float = board_r.position.y - pamuk_view.cat_size * 0.48
+	if board_r.position.y < pamuk_view.cat_size * 1.45:
+		spot_y = board_r.end.y + pamuk_view.cat_size * 0.56
+	var pamuk_spot: Vector2 = Vector2(spot_x, spot_y)
+	if _hint_walk_started and pamuk_spot.distance_to(_last_pamuk_spot) <= 2.0:
+		return
+	_hint_walk_started = true
+	_last_pamuk_spot = pamuk_spot
+	pamuk_view.walk_to(pamuk_spot, cat_center)
+	pamuk_view.say(tr("HINT_OVERLAP"))
 
 
 func _populate_sleepfx_board() -> void:

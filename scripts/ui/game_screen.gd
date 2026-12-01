@@ -47,6 +47,8 @@ var _move_precounted: bool = false # the winning move was counted before its bla
 var ghost_hand: GhostHand = null              # tutorial levels 1-5 only
 var tutorial_caption: TutorialCaption = null  # tutorial levels 1-5 only
 var tutorial: TutorialDirector = null         # tutorial levels 1-5 only
+var pamuk_view: PamukView = null
+var hint_controller: HintController = null
 
 const SLEEP_WAVE_STEP := 0.08
 const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
@@ -72,6 +74,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_exiting = true
+	if hint_controller != null:
+		hint_controller.cancel()
 	_update_session_running()   # pauses and saves the time when leaving mid-level
 	_disconnect_signals()
 
@@ -95,6 +99,7 @@ func _notification(what: int) -> void:
 func refresh() -> void:
 	_refresh_texts()
 	_apply_palette()
+	_apply_help_settings()
 
 
 func _build_ui() -> void:
@@ -208,6 +213,22 @@ func _build_ui() -> void:
 	restart_button.pressed.connect(_on_restart_pressed)
 	hint_button.pressed.connect(_on_hint_pressed)
 
+	# Pamuk sits full-rect above the board and below the level-end scene and modal overlays.
+	pamuk_view = PamukView.new()
+	pamuk_view.name = "PamukView"
+	pamuk_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pamuk_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(pamuk_view)
+
+	hint_controller = HintController.new()
+	hint_controller.name = "HintController"
+	hint_controller.action_started.connect(_on_hint_action_started)
+	hint_controller.blanket_placed.connect(_on_blanket_placed)
+	hint_controller.blanket_removed.connect(_on_blanket_removed)
+	hint_controller.hint_used.connect(_on_hint_used)
+	hint_controller.popup_visibility_changed.connect(_update_session_running)
+	add_child(hint_controller)
+
 	# Level-end scene sits full-rect above the board and below the overlays.
 	level_end_scene = LevelEndSceneScript.new()
 	level_end_scene.name = "LevelEndScene"
@@ -218,14 +239,14 @@ func _build_ui() -> void:
 	confirm_popup = ConfirmPopup.new()
 	confirm_popup.name = "ConfirmPopup"
 	confirm_popup.confirmed.connect(_on_restart_confirmed)
-	confirm_popup.visibility_changed.connect(_update_session_running)
+	confirm_popup.visibility_changed.connect(_on_overlay_visibility_changed)
 	add_child(confirm_popup)
 
 	complete_overlay = LevelCompleteOverlay.new()
 	complete_overlay.name = "LevelCompleteOverlay"
 	complete_overlay.next_pressed.connect(_on_next_pressed)
 	complete_overlay.menu_pressed.connect(_on_menu_pressed)
-	complete_overlay.visibility_changed.connect(_update_session_running)
+	complete_overlay.visibility_changed.connect(_on_overlay_visibility_changed)
 	add_child(complete_overlay)
 
 
@@ -295,11 +316,14 @@ func _load_level() -> void:
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
+	_apply_help_settings()
 	board_input.setup(board_view)
 	board_input.blanket_placed.connect(_on_blanket_placed)
 	board_input.blanket_removed.connect(_on_blanket_removed)
 	board_input.drag_started.connect(_on_drag_started)
 	board_input.drag_cancelled.connect(_on_drag_cancelled)
+	if hint_controller != null:
+		hint_controller.setup(self, board_view, board_input, board_state, pamuk_view, hint_button, session)
 	_refresh_cat_states()
 	_refresh_buttons()
 	_setup_tutorial()
@@ -374,17 +398,37 @@ func _session_should_run() -> bool:
 		return false
 	if complete_overlay != null and complete_overlay.visible:
 		return false
+	if hint_controller != null and hint_controller.is_popup_open():
+		return false
 	return true
 
 
 func _update_session_running() -> void:
+	var should_run: bool = _session_should_run()
+	if hint_controller != null:
+		hint_controller.set_idle_paused(not should_run)
 	if session == null:
 		return
-	if _session_should_run():
+	if should_run:
 		session.start()
 	elif session.running:
 		session.pause()
 		_save_board()   # so the time survives the app being killed
+
+
+func _on_overlay_visibility_changed() -> void:
+	if (confirm_popup != null and confirm_popup.visible) \
+			or (complete_overlay != null and complete_overlay.visible):
+		if hint_controller != null:
+			hint_controller.cancel()
+	_update_session_running()
+
+
+func _apply_help_settings() -> void:
+	if board_view == null:
+		return
+	board_view.show_mistakes = bool(SaveManager.get_value("settings.show_mistakes", false))
+	board_view.sure_glow = bool(SaveManager.get_value("settings.sure_glow", false))
 
 
 ## Writes board + session into board_in_progress (never for debug level files or after the win).
@@ -405,6 +449,14 @@ func _on_drag_started(_cell: Vector2i) -> void:
 
 func _on_drag_cancelled() -> void:
 	_gesture_pending = false
+
+
+func _on_hint_action_started() -> void:
+	_gesture_pending = true
+
+
+func _on_hint_used(_paid: bool) -> void:
+	_save_board()
 
 
 func _count_move() -> void:
@@ -484,11 +536,14 @@ func _refresh_status() -> void:
 func _refresh_buttons() -> void:
 	undo_button.disabled = won or undo_stack == null or not undo_stack.can_undo()
 	restart_button.disabled = won or board_state == null or board_state.blankets.is_empty()
+	hint_button.disabled = won or board_state == null
 
 
 func _on_undo_pressed() -> void:
 	if won or undo_stack == null:
 		return
+	if hint_controller != null:
+		hint_controller.cancel()
 	board_input.cancel_drag()
 	_gesture_pending = false
 	if not undo_stack.can_undo():
@@ -502,6 +557,8 @@ func _on_undo_pressed() -> void:
 func _on_restart_pressed() -> void:
 	if won or board_state == null or board_state.blankets.is_empty():
 		return
+	if hint_controller != null:
+		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
 	board_input.cancel_drag()
 	confirm_popup.open(tr("RESTART_CONFIRM"), tr("YES"), tr("NO"))
@@ -510,12 +567,21 @@ func _on_restart_pressed() -> void:
 func _on_hint_pressed() -> void:
 	if won:
 		return
+	if (confirm_popup != null and confirm_popup.visible) \
+			or (complete_overlay != null and complete_overlay.visible):
+		return
+	board_input.cancel_drag()
+	_gesture_pending = false
 	_play_sfx(&"ui_tap")
+	if hint_controller != null:
+		hint_controller.on_hint_pressed()
 
 
 func _on_restart_confirmed() -> void:
 	if confirm_popup.visible:
 		confirm_popup.close()
+	if hint_controller != null:
+		hint_controller.cancel()
 	if won or board_state == null:
 		return
 	var removed: Array[Blanket] = []
@@ -536,6 +602,8 @@ func _on_level_solved() -> void:
 	if won:
 		return
 	won = true
+	if hint_controller != null:
+		hint_controller.cancel()
 	board_input.enabled = false
 	Haptics.purr()   # design 18.4: the level-complete purr starts with the sleep wave
 	_play_sfx(&"level_complete")
@@ -811,6 +879,8 @@ func _on_theme_changed(_is_night: bool) -> void:
 
 
 func _on_back_pressed() -> void:
+	if hint_controller != null:
+		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
 	Router.go_to("main_menu")
 
@@ -820,6 +890,8 @@ func _on_menu_pressed() -> void:
 
 
 func _on_debug_complete_pressed() -> void:
+	if hint_controller != null:
+		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
 	won = true   # stops the clock without saving the board again
 	if session != null:

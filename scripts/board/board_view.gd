@@ -14,6 +14,8 @@ const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const BlanketScript = preload("res://scripts/core/blanket.gd")
 const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
 const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
+const SolverScript = preload("res://scripts/core/solver.gd")
+const PaletteScript = preload("res://scripts/autoload/palette.gd")
 
 signal layout_changed
 
@@ -30,6 +32,9 @@ const INVALID_FLASH_SEC: float = 0.35
 const REDUCE_MOTION_ANIM_SEC: float = 0.12
 const CLEAR_STAGGER_SEC: float = 0.03
 const PUFF_COUNT: int = 7
+const HINT_PULSE_SPEED: float = 3.2
+const MISTAKE_DELAY_SEC: float = 1.5
+const MISTAKE_DELAY_MS: int = 1500
 
 
 class _PlaceAnim:
@@ -64,6 +69,12 @@ class _InvalidFlash:
 	var elapsed: float = 0.0
 	var duration: float = 0.35
 
+
+class _CatCandidates:
+	extends RefCounted
+
+	var rects: Array[Rect2i] = []
+
 var state: BoardStateScript = null
 var layout: BoardLayoutScript = null
 var high_contrast_grid: bool = false:
@@ -92,12 +103,55 @@ var preview_valid: bool:
 		if _preview_status != mapped:
 			_preview_status = mapped
 			queue_redraw()
+var hint_rect: Rect2i = Rect2i():
+	set(value):
+		if hint_rect != value:
+			hint_rect = value
+			if _has_hint_rect():
+				_hint_pulse_time = 0.0
+			_sync_processing()
+			_request_redraw()
+var hint_cat: Vector2i = Vector2i(-1, -1):
+	set(value):
+		if hint_cat != value:
+			hint_cat = value
+			if _has_hint_cat():
+				_hint_pulse_time = 0.0
+			_sync_processing()
+			_request_redraw()
+var show_mistakes: bool = false:
+	set(value):
+		if show_mistakes != value:
+			show_mistakes = value
+			_refresh_mistakes()
+			_request_redraw()
+var sure_glow: bool = false:
+	set(value):
+		if sure_glow != value:
+			sure_glow = value
+			if sure_glow:
+				if _sure_glow_dirty:
+					_recompute_sure_glow()
+			else:
+				_sure_glow_cats.clear()
+				_sure_glow_dirty = true
+			_request_redraw()
 
 var _cat_views: Dictionary[Vector2i, CatViewScript] = {}
 var _known_blankets: Array[BlanketScript] = []
 var _place_anims: Dictionary[int, _PlaceAnim] = {}
 var _remove_ghosts: Array[_RemoveGhost] = []
 var _invalid_flashes: Array[_InvalidFlash] = []
+var _hint_pulse_time: float = 0.0
+var _redraw_requests: int = 0
+var _mistake_timer: Timer = null
+var _blanket_placed_ms: Dictionary[int, int] = {}
+var _mistake_marked: Dictionary[int, bool] = {}
+var _base_candidates: Dictionary[Vector2i, _CatCandidates] = {}
+var _base_candidates_built: bool = false
+var _sure_glow_cats: Dictionary[Vector2i, bool] = {}
+var _sure_glow_dirty: bool = true
+var _sure_glow_recompute_count: int = 0
 
 
 func _init() -> void:
@@ -109,17 +163,25 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	if not resized.is_connected(_on_resized):
 		resized.connect(_on_resized)
+	_mistake_timer = Timer.new()
+	_mistake_timer.name = "MistakeTimer"
+	_mistake_timer.one_shot = true
+	_mistake_timer.timeout.connect(_on_mistake_timer_timeout)
+	add_child(_mistake_timer)
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if not palette_node.theme_changed.is_connected(_on_theme_changed):
 			palette_node.theme_changed.connect(_on_theme_changed)
 	if state != null:
 		_recompute_layout()
+	_refresh_mistakes()
 	_sync_processing()
 
 
 func _exit_tree() -> void:
 	set_process(false)
+	if _mistake_timer != null:
+		_mistake_timer.stop()
 	if state != null and state.changed.is_connected(_on_state_changed):
 		state.changed.disconnect(_on_state_changed)
 	var palette_node: Node = _get_palette()
@@ -152,7 +214,10 @@ func _process(delta: float) -> void:
 		if flash.elapsed >= flash.duration:
 			_invalid_flashes.remove_at(i)
 
-	queue_redraw()
+	if _is_hint_pulsing():
+		_hint_pulse_time += dt
+
+	_request_redraw()
 	_sync_processing()
 
 
@@ -167,6 +232,17 @@ func set_board(s: BoardStateScript) -> void:
 			old_view.queue_free()
 	_cat_views.clear()
 	_clear_animations()
+	hint_rect = Rect2i()
+	hint_cat = Vector2i(-1, -1)
+	_hint_pulse_time = 0.0
+	_blanket_placed_ms.clear()
+	_mistake_marked.clear()
+	if _mistake_timer != null:
+		_mistake_timer.stop()
+	_base_candidates.clear()
+	_base_candidates_built = false
+	_sure_glow_cats.clear()
+	_sure_glow_dirty = true
 
 	state = s
 	if state == null or state.level == null:
@@ -177,6 +253,9 @@ func set_board(s: BoardStateScript) -> void:
 		return
 
 	_snapshot_blankets()
+	for b: BlanketScript in state.blankets:
+		if b != null:
+			_blanket_placed_ms[b.get_instance_id()] = -1
 
 	if not state.changed.is_connected(_on_state_changed):
 		state.changed.connect(_on_state_changed)
@@ -188,12 +267,37 @@ func set_board(s: BoardStateScript) -> void:
 		add_child(cv)
 		_cat_views[cat_data.pos] = cv
 
+	_refresh_mistakes()
+	if sure_glow:
+		_recompute_sure_glow()
 	_recompute_layout()
 	_sync_processing()
 
 
 func is_animating() -> bool:
-	return not _place_anims.is_empty() or not _remove_ghosts.is_empty() or not _invalid_flashes.is_empty()
+	return (
+		not _place_anims.is_empty()
+		or not _remove_ghosts.is_empty()
+		or not _invalid_flashes.is_empty()
+		or _is_hint_pulsing()
+	)
+
+
+func is_mistake_marked(b: BlanketScript) -> bool:
+	if b == null or not show_mistakes:
+		return false
+	return _mistake_marked.has(b.get_instance_id())
+
+
+func sure_glow_cats() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for pos: Vector2i in _sure_glow_cats.keys():
+		out.append(pos)
+	return out
+
+
+func is_sure_glow_cat(p: Vector2i) -> bool:
+	return sure_glow and _sure_glow_cats.has(p)
 
 
 func flash_invalid(r: Rect2i) -> void:
@@ -235,6 +339,14 @@ func _on_state_changed() -> void:
 	if state == null:
 		_clear_animations()
 		_known_blankets.clear()
+		_blanket_placed_ms.clear()
+		_mistake_marked.clear()
+		if _mistake_timer != null:
+			_mistake_timer.stop()
+		_base_candidates.clear()
+		_base_candidates_built = false
+		_sure_glow_cats.clear()
+		_sure_glow_dirty = true
 		_sync_processing()
 		queue_redraw()
 		return
@@ -263,6 +375,7 @@ func _on_state_changed() -> void:
 			removed_blankets.append(prev_b)
 
 	var reduced: bool = _should_reduce_motion()
+	var now_ms: int = Time.get_ticks_msec()
 
 	if not removed_blankets.is_empty():
 		if removed_blankets.size() > 1 and not reduced:
@@ -275,12 +388,16 @@ func _on_state_changed() -> void:
 			var rem_b: BlanketScript = removed_blankets[i]
 			var rem_id: int = rem_b.get_instance_id()
 			_place_anims.erase(rem_id)
+			_blanket_placed_ms.erase(rem_id)
+			_mistake_marked.erase(rem_id)
 			var stagger: float = float(i) * CLEAR_STAGGER_SEC if (removed_blankets.size() > 1 and not reduced) else 0.0
 			_spawn_remove_ghost(rem_b, stagger, reduced)
 
 	for add_b: BlanketScript in added_blankets:
 		var add_id: int = add_b.get_instance_id()
 		_cancel_ghost_for_blanket(add_id)
+		_blanket_placed_ms[add_id] = now_ms
+		_mistake_marked.erase(add_id)
 		var anim: _PlaceAnim = _PlaceAnim.new()
 		anim.elapsed = 0.0
 		anim.reduce_motion = reduced
@@ -288,8 +405,119 @@ func _on_state_changed() -> void:
 		_place_anims[add_id] = anim
 
 	_snapshot_blankets()
+	_refresh_mistakes()
+	if sure_glow:
+		_recompute_sure_glow()
+	else:
+		_sure_glow_dirty = true
 	_sync_processing()
 	queue_redraw()
+
+
+func _has_hint_rect() -> bool:
+	return hint_rect.size.x > 0 and hint_rect.size.y > 0
+
+
+func _has_hint_cat() -> bool:
+	return hint_cat.x >= 0 and hint_cat.y >= 0
+
+
+func _is_hint_pulsing() -> bool:
+	return (_has_hint_rect() or _has_hint_cat()) and not _should_reduce_motion()
+
+
+func _is_wrong_blanket(b: BlanketScript) -> bool:
+	if b == null or b.fixed or state == null or state.level == null:
+		return false
+	if state.level.solution.is_empty():
+		return false
+	return not state.level.solution.has(b.rect)
+
+
+func _refresh_mistakes() -> void:
+	_mistake_marked.clear()
+	if _mistake_timer != null:
+		_mistake_timer.stop()
+	if not show_mistakes or state == null or state.level == null:
+		return
+	if state.level.solution.is_empty():
+		return
+
+	var now_ms: int = Time.get_ticks_msec()
+	var next_wait_ms: int = -1
+	for b: BlanketScript in state.blankets:
+		if not _is_wrong_blanket(b):
+			continue
+		var bid: int = b.get_instance_id()
+		var placed_ms: int = int(_blanket_placed_ms.get(bid, -1))
+		if placed_ms < 0:
+			_mistake_marked[bid] = true
+			continue
+		var age_ms: int = now_ms - placed_ms
+		if age_ms >= MISTAKE_DELAY_MS:
+			_mistake_marked[bid] = true
+		else:
+			var rem_ms: int = MISTAKE_DELAY_MS - age_ms
+			if next_wait_ms < 0 or rem_ms < next_wait_ms:
+				next_wait_ms = rem_ms
+
+	if next_wait_ms > 0 and _mistake_timer != null and _mistake_timer.is_inside_tree():
+		_mistake_timer.start(maxf(float(next_wait_ms) / 1000.0, 0.01))
+
+
+func _on_mistake_timer_timeout() -> void:
+	_refresh_mistakes()
+	_request_redraw()
+
+
+func _request_redraw() -> void:
+	_redraw_requests += 1
+	queue_redraw()
+
+
+func _ensure_base_candidates() -> void:
+	if _base_candidates_built:
+		return
+	_base_candidates.clear()
+	_base_candidates_built = true
+	if state == null or state.level == null:
+		return
+	for cat: CatDataScript in state.level.cats:
+		if cat == null:
+			continue
+		var entry: _CatCandidates = _CatCandidates.new()
+		entry.rects = SolverScript.candidates(state.level, cat)
+		_base_candidates[cat.pos] = entry
+
+
+func _recompute_sure_glow() -> void:
+	_sure_glow_cats.clear()
+	_sure_glow_dirty = false
+	_sure_glow_recompute_count += 1
+	if not sure_glow or state == null or state.level == null:
+		return
+	_ensure_base_candidates()
+	for cat: CatDataScript in state.level.cats:
+		if cat == null:
+			continue
+		if state.blanket_at(cat.pos) != null:
+			continue
+		if not _base_candidates.has(cat.pos):
+			continue
+		var entry: _CatCandidates = _base_candidates[cat.pos]
+		var valid_count: int = 0
+		for cand: Rect2i in entry.rects:
+			var overlaps_any: bool = false
+			for b: BlanketScript in state.blankets:
+				if b != null and b.overlaps(cand):
+					overlaps_any = true
+					break
+			if not overlaps_any:
+				valid_count += 1
+				if valid_count > 1:
+					break
+		if valid_count == 1:
+			_sure_glow_cats[cat.pos] = true
 
 
 func _snapshot_blankets() -> void:
@@ -435,6 +663,15 @@ func _outline_color() -> Color:
 	return Color("#4A3B32")
 
 
+func _lamp_color() -> Color:
+	var palette_node: Node = _get_palette()
+	if palette_node != null:
+		var night_dict: Variant = palette_node.get("NIGHT")
+		if night_dict is Dictionary and (night_dict as Dictionary).has("lamp"):
+			return (night_dict as Dictionary)["lamp"] as Color
+	return PaletteScript.NIGHT["lamp"]
+
+
 func _draw() -> void:
 	if state == null or state.level == null or layout == null or layout.cell_size <= 0.0:
 		return
@@ -450,6 +687,9 @@ func _draw() -> void:
 	_draw_obstacles(level, outline, is_night)
 	_draw_remove_ghost_bodies(outline, text_col, is_night)
 	_draw_blankets(outline, text_col, is_night)
+	_draw_sure_glow(is_night)
+	_draw_hint_rect(is_night)
+	_draw_hint_cat(is_night)
 	_draw_remove_ghost_puffs(is_night)
 	_draw_preview(is_night)
 	_draw_invalid_flashes(is_night)
@@ -762,6 +1002,7 @@ func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 				if anim.elapsed < PLACE_RIPPLE_SEC:
 					ripple_t = clampf(anim.elapsed / PLACE_RIPPLE_SEC, 0.0, 1.0)
 					ripple_elapsed = anim.elapsed
+		var show_mistake_edge: bool = show_mistakes and _mistake_marked.has(bid)
 		_draw_single_blanket(
 			b.rect,
 			b.color_index,
@@ -773,7 +1014,8 @@ func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 			anim_scale,
 			anim_alpha,
 			ripple_t,
-			ripple_elapsed
+			ripple_elapsed,
+			show_mistake_edge
 		)
 
 
@@ -788,7 +1030,8 @@ func _draw_single_blanket(
 	anim_scale: float = 1.0,
 	anim_alpha: float = 1.0,
 	ripple_t: float = -1.0,
-	ripple_elapsed: float = 0.0
+	ripple_elapsed: float = 0.0,
+	show_mistake_edge: bool = false
 ) -> void:
 	if anim_alpha <= 0.002 or anim_scale <= 0.01:
 		return
@@ -855,12 +1098,146 @@ func _draw_single_blanket(
 		var border_w: float = 2.6 if is_fixed else 1.8
 		draw_polyline(closed_pts, border_col, border_w, true)
 
+	# Help setting 15.3 (show_mistakes): dotted warning edge on wrong blankets 1.5 s after placement.
+	if show_mistake_edge and not is_fixed:
+		var warn_base: Color = _palette_color("warning", Color("#E57373"))
+		var dot_base: Color = warn_base.lightened(0.06) if is_night else warn_base.darkened(0.10)
+		var dot_col: Color = Color(dot_base.r, dot_base.g, dot_base.b, 0.96 * anim_alpha)
+		var halo_base: Color = _palette_color("grid", Color("#3A3155")).darkened(0.25) if is_night else _palette_color("bg", Color("#FFF6EC")).lightened(0.65)
+		var halo_col: Color = Color(halo_base.r, halo_base.g, halo_base.b, 0.82 * anim_alpha)
+		_draw_dotted_rounded_rect(br, rad, dot_col, halo_col, 2.7, 10.5)
+
 	# Small "?" marker in the middle of a NO_CAT blanket.
 	if is_no_cat:
 		_draw_no_cat_marker(br, fill_col, outline, text_col, is_night, anim_alpha)
 
 	if has_scale:
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_sure_glow(is_night: bool) -> void:
+	if not sure_glow or _sure_glow_cats.is_empty():
+		return
+	var pos_col: Color = _palette_color("positive", Color("#7BC47F"))
+	var lamp_col: Color = _lamp_color()
+	var glow_col: Color = pos_col.lerp(lamp_col, 0.42 if is_night else 0.35)
+	var base_r: float = layout.cell_size * 0.43
+
+	for cat_pos: Vector2i in _sure_glow_cats.keys():
+		if not state.level.in_bounds(cat_pos):
+			continue
+		var cell_r: Rect2 = layout.cell_rect(cat_pos)
+		var center: Vector2 = cell_r.get_center() + Vector2(0.0, cell_r.size.y * 0.06)
+		var outer_a: float = 0.22 if is_night else 0.20
+		var mid_a: float = 0.26 if is_night else 0.22
+		var rim_a: float = 0.50 if is_night else 0.44
+		draw_circle(center, base_r * 1.06, Color(glow_col.r, glow_col.g, glow_col.b, outer_a))
+		draw_circle(center, base_r * 0.78, Color(glow_col.r, glow_col.g, glow_col.b, mid_a))
+		draw_arc(center, base_r * 0.92, 0.0, TAU, 32, Color(glow_col.r, glow_col.g, glow_col.b, rim_a), 2.2, true)
+
+
+func _draw_hint_rect(is_night: bool) -> void:
+	if not _has_hint_rect():
+		return
+	var hr: Rect2 = layout.rect_to_local(hint_rect).grow(-BLANKET_INSET)
+	if hr.size.x <= 4.0 or hr.size.y <= 4.0:
+		return
+
+	var pulse: float = 0.65 if _should_reduce_motion() else (0.5 + 0.5 * sin(_hint_pulse_time * HINT_PULSE_SPEED))
+	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(hr.size.x, hr.size.y) * 0.24)
+	var lamp_col: Color = _lamp_color()
+	var outline: Color = _outline_color()
+	var warm_white: Color
+	if is_night:
+		warm_white = _palette_color("text", Color("#F1E4D3")).lightened(0.28)
+	else:
+		warm_white = _palette_color("bg", Color("#FFF6EC")).lightened(0.68)
+
+	# Gentle warm interior tint so the target footprint reads clearly on both day and night floors.
+	var fill_pts: PackedVector2Array = _rounded_rect_points(hr, rad, rad, rad, rad)
+	var fill_alpha: float = lerpf(0.11, 0.21, pulse) if is_night else lerpf(0.10, 0.19, pulse)
+	draw_colored_polygon(fill_pts, Color(lamp_col.r, lamp_col.g, lamp_col.b, fill_alpha))
+
+	var dash_len: float = 13.0
+	var gap_len: float = 8.0
+	if is_night:
+		var halo_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.24, 0.42, pulse))
+		var main_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.84, 1.0, pulse))
+		var core_col: Color = Color(warm_white.r, warm_white.g, warm_white.b, lerpf(0.55, 0.85, pulse))
+		_draw_dashed_rounded_rect(hr, rad, halo_col, lerpf(7.4, 9.2, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, main_col, lerpf(3.6, 4.4, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, core_col, 1.8, dash_len, gap_len)
+	else:
+		var contrast_col: Color = Color(outline.r, outline.g, outline.b, lerpf(0.26, 0.38, pulse))
+		var lamp_warm: Color = lamp_col.darkened(0.10)
+		var main_col: Color = Color(lamp_warm.r, lamp_warm.g, lamp_warm.b, lerpf(0.84, 1.0, pulse))
+		var core_col: Color = Color(warm_white.r, warm_white.g, warm_white.b, lerpf(0.80, 0.96, pulse))
+		_draw_dashed_rounded_rect(hr, rad, contrast_col, lerpf(6.6, 7.8, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, main_col, lerpf(4.4, 5.2, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, core_col, 2.2, dash_len, gap_len)
+
+
+func _draw_hint_cat(is_night: bool) -> void:
+	if not _has_hint_cat() or not state.level.in_bounds(hint_cat):
+		return
+	var cell_r: Rect2 = layout.cell_rect(hint_cat)
+	var center: Vector2 = cell_r.get_center() + Vector2(0.0, cell_r.size.y * 0.07)
+	var pulse: float = 0.65 if _should_reduce_motion() else (0.5 + 0.5 * sin(_hint_pulse_time * HINT_PULSE_SPEED))
+	var ring_r: float = layout.cell_size * lerpf(0.39, 0.425, pulse)
+	var lamp_col: Color = _lamp_color()
+	var outline: Color = _outline_color()
+	var ring_core: Color = lamp_col.lightened(0.28) if is_night else lamp_col.darkened(0.06)
+
+	draw_circle(center, ring_r * 1.14, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.14, 0.26, pulse)))
+	draw_circle(center, ring_r * 0.86, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.16, 0.28, pulse)))
+	if not is_night:
+		draw_arc(center, ring_r, 0.0, TAU, 36, Color(outline.r, outline.g, outline.b, lerpf(0.18, 0.28, pulse)), 5.8, true)
+	draw_arc(center, ring_r, 0.0, TAU, 36, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.38, 0.60, pulse)), lerpf(6.4, 8.2, pulse), true)
+	draw_arc(center, ring_r, 0.0, TAU, 36, Color(ring_core.r, ring_core.g, ring_core.b, lerpf(0.86, 1.0, pulse)), lerpf(3.0, 3.8, pulse), true)
+
+
+func _draw_dotted_rounded_rect(
+	rect: Rect2,
+	radius: float,
+	color: Color,
+	halo_color: Color,
+	dot_radius: float,
+	spacing: float
+) -> void:
+	var pts: PackedVector2Array = _close_polyline(
+		_rounded_rect_points(rect, radius, radius, radius, radius)
+	)
+	if pts.size() < 2:
+		return
+
+	var seg_count: int = pts.size() - 1
+	var seg_lens: PackedFloat32Array = PackedFloat32Array()
+	seg_lens.resize(seg_count)
+	var total_len: float = 0.0
+	for i: int in range(seg_count):
+		var seg_l: float = pts[i].distance_to(pts[i + 1])
+		seg_lens[i] = seg_l
+		total_len += seg_l
+	if total_len <= 1.0:
+		return
+
+	var dot_count: int = maxi(int(roundf(total_len / maxf(spacing, 4.0))), 8)
+	var step: float = total_len / float(dot_count)
+	var seg_idx: int = 0
+	var seg_start_dist: float = 0.0
+
+	for k: int in range(dot_count):
+		var target_dist: float = float(k) * step
+		while seg_idx < seg_count - 1 and seg_start_dist + seg_lens[seg_idx] < target_dist:
+			seg_start_dist += seg_lens[seg_idx]
+			seg_idx += 1
+		var seg_l: float = seg_lens[seg_idx]
+		var local_t: float = 0.0
+		if seg_l > 0.0001:
+			local_t = clampf((target_dist - seg_start_dist) / seg_l, 0.0, 1.0)
+		var pt: Vector2 = pts[seg_idx].lerp(pts[seg_idx + 1], local_t)
+		draw_circle(pt, dot_radius + 1.3, halo_color)
+		draw_circle(pt, dot_radius, color)
 
 
 func _draw_invalid_flashes(is_night: bool) -> void:

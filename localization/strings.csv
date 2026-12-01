@@ -85,3 +85,14 @@ ROOM_24,Dream Palace,Rüya Sarayı
 CONTINUE,Continue - Level %d,Devam et - Bölüm %d
 ROOM_PROGRESS,%d / %d,%d / %d
 TIME_LABEL,Time,Süre
+HINT_WRONG,This blanket is in the wrong place.,Bu battaniye yanlış yerde.
+HINT_SINGLE,This cat has only one spot left.,Bu kedinin tek bir yeri kaldı.
+HINT_OWNER,Only this cat can cover this square.,Bu kareyi sadece bu kedi örtebilir.
+HINT_OVERLAP,These squares surely belong to this cat.,Bu kareler kesin bu kedinin.
+HINT_DEAD_END,"Placed another way, a square would be left empty.",Böyle serersen bir kare boşta kalır.
+HINT_RULE,Look at this cat's own rule.,Bu kedinin kendi kuralına bak.
+HINT_LOOKAHEAD,Think a little ahead: one way leads to a dead end.,Biraz ileriyi düşün: bu yol çıkmaza gider.
+HINT_SHOW,Show (%d),Göster (%d)
+HINT_PLACE,Place it,Ser
+HINT_LIFT,Lift it,Kaldır
+SOON,soon,yakında

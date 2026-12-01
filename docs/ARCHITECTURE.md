@@ -959,3 +959,95 @@ but players are not started (no errors). Never crash if a setting key is missing
   on _ready start_music(Rooms.room_index(level), Palette.is_night()) if not playing.
 - MainMenu: start_music on _ready; PLAY/other buttons -> `&"ui_tap"`.
 - Haptics.purr and the other haptics stay as they are (design 18.4 already covered).
+
+---
+
+# Day 12 — Three-step hint with Pamuk (Nudge, Show, Place)
+
+Design reference: 15.1 (Nudge free once per level: Pamuk walks to the next logical step's cat and looks at it, one
+short reason line; Show costs 1 hint: that cat's blanket place drawn dashed; Place with the same hint: the blanket is
+laid automatically), 15.2 (first a wrong blanket on the board is pointed out: "This blanket is in the wrong place";
+otherwise correct blankets are kept and the next EASIEST logic step is shown), 15.3 (help settings, both default
+OFF: show mistakes = blankets not matching the solution get a dotted edge after 1.5 s; sure-move glow = cats with
+exactly one remaining place glow softly), 15.4 (90 s idle -> hint button glows, no text), 15.5 (out of hints ->
+[Watch video, 1 hint] [60 fish] [Close], never forced), 2.2 (Pamuk: white, chubby, sleepy guide cat).
+Ads are Day 25: the video option is shown but disabled with a small "soon" state.
+
+## LogicSolver addition
+```gdscript
+static func solve_from(level: LevelData, placed: Array[Rect2i], allow_lookahead: bool = true) -> LogicResult
+	# same as solve() but the given rects (assumed correct) are placed first without steps
+```
+`solve()` must behave exactly as before (test_logic must keep passing).
+
+## `res://scripts/core/hint_engine.gd` — `class_name HintEngine` (static)
+```gdscript
+enum Kind { NONE, WRONG_BLANKET, STEP }
+static func next_hint(state: BoardState) -> Dictionary
+	# {"kind": Kind, "rect": Rect2i (WRONG_BLANKET: the wrong blanket; STEP: the solution rect of the target cat),
+	#  "cat": Vector2i (target cat position; for WRONG_BLANKET the cat inside it if any, else rect.position),
+	#  "tech": int (LogicSolver.Tech of the reason, -1 for WRONG_BLANKET), "text_key": String}
+static func text_key_for(tech: int) -> String
+```
+Rules: (1) any non-fixed blanket that is not exactly a solution rect -> WRONG_BLANKET (the first by row-major
+position), text_key "HINT_WRONG". (2) Otherwise run `LogicSolver.solve_from(level, correct_rects)`: the target is the
+cat of the FIRST placement step (fixed rects excluded); tech = the hardest technique among the steps before and
+including that placement which touched that cat (fallback SINGLE_CANDIDATE). If the logic solver cannot place
+anything (needs lookahead or unsolvable) use the first cat (row-major) without a blanket, tech LOOKAHEAD.
+(3) Board complete -> NONE. text keys: SINGLE_CANDIDATE "HINT_SINGLE", SINGLE_OWNER "HINT_OWNER", OVERLAP
+"HINT_OVERLAP", DEAD_CELL "HINT_DEAD_END", PAIR_RULE/NEIGHBOUR_RULE "HINT_RULE", LOOKAHEAD "HINT_LOOKAHEAD".
+
+## `res://scripts/board/pamuk_view.gd` — `class_name PamukView extends Control`
+```gdscript
+signal arrived
+func walk_to(target_local: Vector2, look_at_local: Vector2) -> void   # hops along to a spot next to the target
+	# (just outside the board edge closest to the cat, or beside the cat if there is no room) and looks at it
+func say(text: String) -> void             # speech bubble above Pamuk (2 lines max), stays until hide_pamuk()
+func hide_pamuk() -> void                  # walks/fades out
+func is_shown() -> bool
+```
+Full rect, mouse_filter IGNORE, draw_* only: a round white chubby sleepy cat (cream-white fur, dark-brown outline,
+half-closed eyes, pink cheeks, small tail swish), clearly different from the board cats (bigger, ~1.2 cell or 96 px,
+whichever is smaller). reduce_motion: appears directly at the spot (fade), no hopping.
+
+## BoardView additions
+```gdscript
+var hint_rect: Rect2i = Rect2i()        # size 0 = none; drawn as a dashed warm-white/lamp-colour outline with a
+                                        # gentle pulse (the "Show" step); setter redraws
+var hint_cat: Vector2i = Vector2i(-1, -1) # soft glowing ring under that cat while a hint is active
+var show_mistakes: bool = false          # 15.3: blankets not in level.solution get a dotted edge 1.5 s after placement
+var sure_glow: bool = false              # 15.3: cats with exactly one candidate left (given current blankets) glow
+```
+GameScreen sets show_mistakes / sure_glow from SaveManager settings "show_mistakes" / "sure_glow" (default false).
+
+## `res://scripts/ui/hint_controller.gd` — `class_name HintController extends Node`
+```gdscript
+const IDLE_GLOW_SEC := 90.0
+const FISH_PRICE := 60
+signal hint_used(paid: bool)
+func setup(screen_root: Control, view: BoardView, input: BoardInput, state: BoardState, pamuk: PamukView,
+		hint_button: Button, session: LevelSession) -> void
+func on_hint_pressed() -> void
+func cancel() -> void          # hides Pamuk, clears hint_rect/hint_cat
+func is_active() -> bool
+```
+Flow: press -> HintEngine.next_hint. Nudge (free if not used yet this level, else costs 1 hint): Pamuk walks to the
+cat and says tr(text_key); a small action card appears at the bottom (HintActionCard, built by the controller):
+[Show (1 hint)] (only for STEP; label shows the hint count) or [Lift it] for WRONG_BLANKET (lifts that blanket, free).
+Show -> GameState.use_hint() (if 0 hints -> OutOfHintsPopup) -> view.hint_rect = rect; the card changes to [Place].
+Place -> state.place(rect) (no extra cost) and record undo via the screen (emit through a callable or signal the
+GameScreen connects), then cancel(). Any player touch on the board or any board change cancels the active hint
+(the paid Show stays paid). session.hints_used += 1 for each paid hint; a free nudge does not count.
+OutOfHintsPopup (inside the controller file or res://scripts/ui/out_of_hints_popup.gd): tr("HINT_NONE_LEFT"), a
+disabled [Watch video] button (tr("WATCH_AD_HINT") + tr("SOON")), [tr("BUY_HINT") % 60] -> GameState.spend_fish(60)
+then add_hints(1) and continue Show, [tr("CLOSE")].
+Idle: no touch / board change / hint for IDLE_GLOW_SEC -> the hint button glows softly (modulate pulse) until pressed
+or the board changes. Tutorial levels 1-4: the director stays in charge; the hint button still works.
+New localization keys (en + tr): HINT_WRONG ("This blanket is in the wrong place." / "Bu battaniye yanlış yerde."),
+HINT_SINGLE ("This cat has only one spot left." / "Bu kedinin tek bir yeri kaldı."), HINT_OWNER ("Only this cat can
+cover this square." / "Bu kareyi sadece bu kedi örtebilir."), HINT_OVERLAP ("These squares surely belong to this cat."
+/ "Bu kareler kesin bu kedinin."), HINT_DEAD_END ("Placed another way, a square would be left empty." / "Böyle
+serersen bir kare boşta kalır."), HINT_RULE ("Look at this cat's own rule." / "Bu kedinin kendi kuralına bak."),
+HINT_LOOKAHEAD ("Think a little ahead: one way leads to a dead end." / "Biraz ileriyi düşün: bu yol çıkmaza gider."),
+HINT_SHOW ("Show (%d)" / "Göster (%d)"), HINT_PLACE ("Place it" / "Ser"), HINT_LIFT ("Lift it" / "Kaldır"),
+SOON ("soon" / "yakında").

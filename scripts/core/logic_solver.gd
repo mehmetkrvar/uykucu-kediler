@@ -94,17 +94,31 @@ class _State:
 
 
 static func solve(level: LevelData, allow_lookahead: bool = true) -> LogicResult:
+	var empty: Array[Rect2i] = []
+	return solve_from(level, empty, allow_lookahead)
+
+
+## Same as solve(), except the given rects (assumed correct) are placed first
+## without recording deduction steps.
+static func solve_from(
+	level: LevelData,
+	placed: Array[Rect2i],
+	allow_lookahead: bool = true
+) -> LogicResult:
 	var t0: int = Time.get_ticks_usec()
 	var result: LogicResult = LogicResult.new()
 	var s: _State = _build(level, result)
 	if s != null and not s.contradiction:
-		_propagate(s, allow_lookahead)
-		result.solved = (
-			not s.contradiction
-			and s.placed_count == s.cat_count
-			and s.uncovered == 0
-			and _final_ok(s)
-		)
+		if not placed.is_empty():
+			_apply_placed(s, placed)
+		if not s.contradiction:
+			_propagate(s, allow_lookahead)
+			result.solved = (
+				not s.contradiction
+				and s.placed_count == s.cat_count
+				and s.uncovered == 0
+				and _final_ok(s)
+			)
 	result.ms = int((Time.get_ticks_usec() - t0) / 1000.0)
 	return result
 
@@ -253,6 +267,49 @@ static func _build(level: LevelData, result: LogicResult) -> _State:
 				if s.contradiction:
 					break
 	return s
+
+
+## Pre-places already-known correct rects (from solve_from) without recording
+## steps. Already-placed matching rects (such as fixed SLEEPY blankets or
+## duplicates) are skipped cleanly; invalid or conflicting rects set contradiction.
+static func _apply_placed(s: _State, placed: Array[Rect2i]) -> void:
+	for r: Rect2i in placed:
+		if r.size.x <= 0 or r.size.y <= 0:
+			s.contradiction = true
+			return
+		var owner_k: int = -1
+		for k: int in range(s.cat_count):
+			if r.has_point(s.cats[k].pos):
+				if owner_k != -1:
+					s.contradiction = true
+					return
+				owner_k = k
+		if owner_k == -1:
+			s.contradiction = true
+			return
+		if s.cat_placed[owner_k] != -1:
+			if s.cand_rect[s.cat_placed[owner_k]] == r:
+				continue
+			s.contradiction = true
+			return
+		var cid: int = -1
+		for c: int in range(s.cat_cand_start[owner_k], s.cat_cand_end[owner_k]):
+			if s.cand_rect[c] == r:
+				cid = c
+				break
+		if cid == -1 or s.cand_alive[cid] == 0:
+			s.contradiction = true
+			return
+		var p: int = s.cat_partner[owner_k]
+		if p != -1 and s.cat_placed[p] != -1:
+			var rp: Rect2i = s.cand_rect[s.cat_placed[p]]
+			if not KindRules.pair_ok(s.level, s.cats[owner_k], r, s.cats[p], rp) \
+					or not KindRules.pair_ok(s.level, s.cats[p], rp, s.cats[owner_k], r):
+				s.contradiction = true
+				return
+		_place(s, cid)
+		if s.contradiction:
+			return
 
 
 # ---------------------------------------------------------------------------
