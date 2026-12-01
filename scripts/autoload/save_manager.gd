@@ -1,7 +1,8 @@
 extends Node
 
 const SAVE_PATH := "user://save.json"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
+const BACKUP_SUFFIX := ".bak"
 const SAVE_DEBOUNCE_SECONDS := 0.5
 
 signal saved
@@ -36,27 +37,32 @@ func load_data() -> Dictionary:
 		_dirty = false
 		return _data.duplicate(true)
 
-	var file: FileAccess = FileAccess.open(save_path, FileAccess.READ)
-	if file == null:
-		push_warning("SaveManager: Could not open %s (err %d); using defaults." % [save_path, FileAccess.get_open_error()])
-		_data = defaults
-		_dirty = false
-		return _data.duplicate(true)
+	var loaded: Variant = _read_save_file(save_path, true)
+	var from_backup: bool = false
+	if loaded == null:
+		var bak_path: String = backup_path()
+		if FileAccess.file_exists(bak_path):
+			loaded = _read_save_file(bak_path, true)
+			if loaded != null:
+				from_backup = true
+				push_warning("SaveManager: Restored the previous good save from %s." % bak_path)
+		if loaded == null:
+			push_warning("SaveManager: No usable save at %s; falling back to defaults." % save_path)
+			_data = defaults
+			_dirty = false
+			return _data.duplicate(true)
 
-	var raw_text: String = file.get_as_text()
-	file.close()
-
-	var json: JSON = JSON.new()
-	var parse_err: Error = json.parse(raw_text)
-	if parse_err != OK or not (json.data is Dictionary):
-		push_warning("SaveManager: Corrupt save file at %s; falling back to defaults." % save_path)
-		_data = defaults
-		_dirty = false
-		return _data.duplicate(true)
-
-	_data = _deep_merge(defaults, json.data as Dictionary)
-	_dirty = false
+	_data = _deep_merge(defaults, _migrate(loaded as Dictionary))
+	# A save restored from the backup is written back soon (the corrupt file is never copied over the backup).
+	_dirty = from_backup
+	if from_backup and _debounce_timer != null and _debounce_timer.is_inside_tree():
+		_debounce_timer.start(SAVE_DEBOUNCE_SECONDS)
 	return _data.duplicate(true)
+
+
+## Path of the previous good save, kept next to the save file.
+func backup_path() -> String:
+	return save_path + BACKUP_SUFFIX
 
 
 func save_data(data: Dictionary) -> void:
@@ -78,6 +84,12 @@ func save_data(data: Dictionary) -> void:
 	file.store_string(json_text)
 	file.flush()
 	file.close()
+
+	# Keep the previous good save as a backup before it is replaced.
+	if FileAccess.file_exists(save_path) and _read_save_file(save_path, false) != null:
+		var copy_err: Error = DirAccess.copy_absolute(save_path, backup_path())
+		if copy_err != OK:
+			push_warning("SaveManager: Could not back up %s (err %d)." % [save_path, copy_err])
 
 	var rename_err: Error = DirAccess.rename_absolute(tmp_path, save_path)
 	if rename_err != OK:
@@ -158,7 +170,51 @@ func _default_data() -> Dictionary:
 			"language": "",
 		},
 		"board_in_progress": null,
+		"stats": _default_stats(),
+		"recent": [],
 	}
+
+
+func _default_stats() -> Dictionary:
+	return {"levels_completed": 0, "play_ms": 0, "best": {}}
+
+
+## Upgrades loaded save data to SAVE_VERSION (runs on every load, before merging with the defaults).
+## v1 -> v2: adds "stats" and "recent"; an in-progress board without a "session" gets a fresh one.
+func _migrate(data: Dictionary) -> Dictionary:
+	var d: Dictionary = data.duplicate(true)
+	var raw_version: Variant = d.get("version", 1)
+	var version: int = int(raw_version) if (raw_version is int or raw_version is float) else 1
+	if version < 2:
+		if not (d.get("stats", null) is Dictionary):
+			d["stats"] = _default_stats()
+		if not (d.get("recent", null) is Array):
+			d["recent"] = []
+		var board: Variant = d.get("board_in_progress", null)
+		if board is Dictionary and not (board as Dictionary).has("session"):
+			var b: Dictionary = board as Dictionary
+			var fresh: LevelSession = LevelSession.new(int(b.get("level_number", 0)), str(b.get("level_id", "")))
+			b["session"] = fresh.to_dict()
+		version = 2
+	d["version"] = maxi(version, SAVE_VERSION)
+	return d
+
+
+## Parsed save file as a Dictionary, or null when it cannot be opened or is not a JSON object.
+func _read_save_file(path: String, warn: bool) -> Variant:
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		if warn:
+			push_warning("SaveManager: Could not open %s (err %d)." % [path, FileAccess.get_open_error()])
+		return null
+	var raw_text: String = file.get_as_text()
+	file.close()
+	var json: JSON = JSON.new()
+	if json.parse(raw_text) != OK or not (json.data is Dictionary):
+		if warn:
+			push_warning("SaveManager: Corrupt save file at %s." % path)
+		return null
+	return json.data as Dictionary
 
 
 func _deep_merge(defaults: Dictionary, loaded: Dictionary) -> Dictionary:

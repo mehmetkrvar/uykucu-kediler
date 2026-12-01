@@ -33,6 +33,7 @@ var backdrop: ColorRect = null
 var card: PanelContainer = null
 var headline_label: Label = null
 var level_title_label: Label = null
+var time_label: Label = null
 var next_button: Button = null
 var menu_button: Button = null
 
@@ -40,6 +41,7 @@ var _ui_built: bool = false
 var _is_open: bool = false
 var _level_number: int = 1
 var _raw_title_text: String = ""
+var _time_ms: int = -1
 var _medallion: _CelebrationCatMedallion = null
 var _fade_tween: Tween = null
 
@@ -81,10 +83,12 @@ func _notification(what: int) -> void:
 		_refresh_texts()
 
 
-func open(level_number: int, title_text: String) -> void:
+## time_ms >= 0 shows a "Time 1:23" line under the level title; -1 hides it.
+func open(level_number: int, title_text: String, time_ms: int = -1) -> void:
 	_ensure_ui()
 	_level_number = level_number
 	_raw_title_text = title_text
+	_time_ms = time_ms
 
 	_refresh_texts()
 	_apply_palette()
@@ -190,6 +194,15 @@ func _ensure_ui() -> void:
 	level_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_vbox.add_child(level_title_label)
 
+	time_label = Label.new()
+	time_label.name = "TimeLabel"
+	time_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	time_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
+	time_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	time_label.visible = false
+	card_vbox.add_child(time_label)
+
 	var action_spacer: Control = Control.new()
 	action_spacer.name = "ActionSpacer"
 	action_spacer.custom_minimum_size = Vector2(0.0, 10.0)
@@ -271,10 +284,19 @@ func _refresh_texts() -> void:
 		headline_label.text = tr("RESULT_ALL_ASLEEP")
 	if level_title_label != null:
 		level_title_label.text = _format_level_title()
+	if time_label != null:
+		time_label.visible = _time_ms >= 0
+		time_label.text = "%s  %s" % [tr("TIME_LABEL"), format_time(_time_ms)] if _time_ms >= 0 else ""
 	if next_button != null:
 		next_button.text = tr("NEXT_LEVEL")
 	if menu_button != null:
 		menu_button.text = tr("MAIN_MENU")
+
+
+## "m:ss" (minutes are not wrapped into hours): 83000 -> "1:23", 5000 -> "0:05".
+static func format_time(ms: int) -> String:
+	var total_s: int = floori(maxi(0, ms) / 1000.0)
+	return "%d:%02d" % [floori(total_s / 60.0), total_s % 60]
 
 
 func _format_level_title() -> String:
@@ -344,6 +366,9 @@ func _apply_palette() -> void:
 			"font_color",
 			Color(text_col.r, text_col.g, text_col.b, 0.80)
 		)
+
+	if time_label != null:
+		time_label.add_theme_color_override("font_color", text_col)
 
 	if next_button != null:
 		var next_text_col: Color = bg_col if is_night else text_col

@@ -36,7 +36,12 @@ var undo_stack: UndoStack
 var confirm_popup: ConfirmPopup
 var complete_overlay: LevelCompleteOverlay
 var won: bool = false
+var session: LevelSession = null   # play time and counters of this attempt (saved with the board)
 var _played_level: int = 0
+var _app_paused: bool = false      # app in background / window lost focus
+var _exiting: bool = false
+var _gesture_pending: bool = false # a touch began; its blanket_placed/removed has not arrived yet
+var _move_precounted: bool = false # the winning move was counted before its blanket_placed arrived
 
 const SLEEP_WAVE_STEP := 0.08
 const OVERLAY_DELAY := 0.7
@@ -53,15 +58,29 @@ func _ready() -> void:
 	_connect_signals()
 	_load_level()
 	refresh()
+	_update_session_running()
 
 
 func _exit_tree() -> void:
+	_exiting = true
+	_update_session_running()   # pauses and saves the time when leaving mid-level
 	_disconnect_signals()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		_refresh_texts()
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT \
+			or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_app_paused = true
+		if is_node_ready():
+			_update_session_running()
+			SaveManager.flush()   # the autoload flushed before this screen saved the session
+	elif what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_IN \
+			or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_app_paused = false
+		if is_node_ready():
+			_update_session_running()
 
 
 func refresh() -> void:
@@ -183,12 +202,14 @@ func _build_ui() -> void:
 	confirm_popup = ConfirmPopup.new()
 	confirm_popup.name = "ConfirmPopup"
 	confirm_popup.confirmed.connect(_on_restart_confirmed)
+	confirm_popup.visibility_changed.connect(_update_session_running)
 	add_child(confirm_popup)
 
 	complete_overlay = LevelCompleteOverlay.new()
 	complete_overlay.name = "LevelCompleteOverlay"
 	complete_overlay.next_pressed.connect(_on_next_pressed)
 	complete_overlay.menu_pressed.connect(_on_back_pressed)
+	complete_overlay.visibility_changed.connect(_update_session_running)
 	add_child(complete_overlay)
 
 
@@ -234,8 +255,13 @@ func _load_level() -> void:
 	board_state = BoardState.new(level)
 	# Resume an interrupted board (phone call, app closed) if it belongs to this level.
 	var saved: Variant = SaveManager.get_value("board_in_progress", null)
-	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id 			and int((saved as Dictionary).get("level_number", -1)) == _played_level:
+	session = null
+	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id \
+			and int((saved as Dictionary).get("level_number", -1)) == _played_level:
 		board_state.load_dict(saved as Dictionary)
+		session = _restore_session((saved as Dictionary).get("session", null))
+	if session == null:
+		session = LevelSession.new(_played_level, level.id)
 	if _played_level == 0:
 		board_state.clear()
 		if demo:
@@ -247,6 +273,8 @@ func _load_level() -> void:
 	board_input.setup(board_view)
 	board_input.blanket_placed.connect(_on_blanket_placed)
 	board_input.blanket_removed.connect(_on_blanket_removed)
+	board_input.drag_started.connect(_on_drag_started)
+	board_input.drag_cancelled.connect(_on_drag_cancelled)
 	_refresh_cat_states()
 	_refresh_buttons()
 	if _played_level > 0:
@@ -273,22 +301,82 @@ func _place_demo_blankets() -> void:
 			return
 
 
+## The saved session counts only if it belongs to the same level number and id.
+func _restore_session(data: Variant) -> LevelSession:
+	if not (data is Dictionary):
+		return null
+	var s: LevelSession = LevelSession.from_dict(data as Dictionary)
+	if s.level_number != _played_level or s.level_id != level.id:
+		return null
+	return s
+
+
+## Time runs only while the board is really in front of the player: not after the win, not behind a
+## popup or the result card, not while the app is in the background, not after leaving the screen.
+func _session_should_run() -> bool:
+	if session == null or won or _exiting or _app_paused or not is_inside_tree():
+		return false
+	if confirm_popup != null and confirm_popup.visible:
+		return false
+	if complete_overlay != null and complete_overlay.visible:
+		return false
+	return true
+
+
+func _update_session_running() -> void:
+	if session == null:
+		return
+	if _session_should_run():
+		session.start()
+	elif session.running:
+		session.pause()
+		_save_board()   # so the time survives the app being killed
+
+
+## Writes board + session into board_in_progress (never for debug level files or after the win).
+func _save_board() -> void:
+	if won or _played_level <= 0 or level == null or board_state == null:
+		return
+	var d: Dictionary = board_state.to_dict()
+	d["level_id"] = level.id
+	d["level_number"] = _played_level
+	if session != null:
+		d["session"] = session.to_dict()
+	SaveManager.set_value("board_in_progress", d)
+
+
+func _on_drag_started(_cell: Vector2i) -> void:
+	_gesture_pending = true
+
+
+func _on_drag_cancelled() -> void:
+	_gesture_pending = false
+
+
+func _count_move() -> void:
+	_gesture_pending = false
+	if _move_precounted:
+		_move_precounted = false
+		return
+	if session != null:
+		session.moves += 1
+	_save_board()
+
+
 func _on_blanket_placed(b: Blanket, removed: Array) -> void:
 	undo_stack.record_place(b, removed)
+	_count_move()
 
 
 func _on_blanket_removed(b: Blanket) -> void:
 	undo_stack.record_remove(b)
+	_count_move()
 
 
 func _on_board_changed() -> void:
 	if won:
 		return
-	if _played_level > 0:   # debug level files never touch the real save
-		var d: Dictionary = board_state.to_dict()
-		d["level_id"] = level.id
-		d["level_number"] = _played_level
-		SaveManager.set_value("board_in_progress", d)
+	_save_board()   # debug level files never touch the real save
 	_refresh_cat_states()
 	_refresh_status()
 	if RuleChecker.is_solved(board_state):
@@ -338,6 +426,11 @@ func _on_undo_pressed() -> void:
 	if won or undo_stack == null:
 		return
 	board_input.cancel_drag()
+	_gesture_pending = false
+	if not undo_stack.can_undo():
+		return
+	if session != null:
+		session.undos += 1
 	undo_stack.undo()
 
 
@@ -349,6 +442,8 @@ func _on_restart_pressed() -> void:
 
 
 func _on_restart_confirmed() -> void:
+	if confirm_popup.visible:
+		confirm_popup.close()
 	if won or board_state == null:
 		return
 	var removed: Array[Blanket] = []
@@ -357,6 +452,8 @@ func _on_restart_confirmed() -> void:
 			removed.append(b)
 	if removed.is_empty():
 		return
+	if session != null:
+		session.restarts += 1
 	board_state.clear()
 	undo_stack.record_clear(removed)
 
@@ -364,10 +461,19 @@ func _on_restart_confirmed() -> void:
 ## Every cell covered and every blanket follows its cat's rule: the cats fall asleep in a wave
 ## from the top-left corner, progress is saved, then the result card appears.
 func _on_level_solved() -> void:
+	if won:
+		return
 	won = true
 	board_input.enabled = false
+	if session != null:
+		# The winning blanket's blanket_placed signal arrives after this; count that move now.
+		if _gesture_pending:
+			session.moves += 1
+			_move_precounted = true
+		session.pause()
 	if _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
+		Progress.record_completion(level, _played_level, session)
 		GameState.complete_level()
 	_refresh_buttons()
 	var order: Array[CatData] = level.cats.duplicate()
@@ -385,7 +491,7 @@ func _on_level_solved() -> void:
 func _show_complete_overlay() -> void:
 	if not is_inside_tree():
 		return
-	complete_overlay.open(_played_level, _level_title())
+	complete_overlay.open(_played_level, _level_title(), session.elapsed_ms if session != null else -1)
 
 
 func _on_next_pressed() -> void:
@@ -585,6 +691,9 @@ func _on_back_pressed() -> void:
 
 
 func _on_debug_complete_pressed() -> void:
+	won = true   # stops the clock without saving the board again
+	if session != null:
+		session.pause()
 	SaveManager.set_value("board_in_progress", null)
 	GameState.complete_level()
 	Router.go_to("main_menu")

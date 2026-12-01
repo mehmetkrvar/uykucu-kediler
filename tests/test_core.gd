@@ -89,10 +89,12 @@ func _run_tests() -> void:
 	_check(merged.get("fish") == 77 and merged.get("hints") == 3 and merged.get("current_level") == 1, "Deep-merge keeps saved values and fills missing top-level defaults")
 	_check(merged_settings.get("haptics") == false and merged_settings.get("reduce_motion") == false and is_equal_approx(float(merged_settings.get("music", 0.0)), 0.8), "Deep-merge fills missing nested settings keys")
 
-	# 3) Corrupt file falls back to defaults
+	# 3) Corrupt file falls back to defaults (no .bak backup present; backup recovery is in test_session.gd)
+	if FileAccess.file_exists(TEST_SAVE_PATH + ".bak"):
+		DirAccess.remove_absolute(TEST_SAVE_PATH + ".bak")
 	_write_raw_file(TEST_SAVE_PATH, "{corrupt json!!!")
 	var fallback: Dictionary = sm.call("load_data") as Dictionary
-	_check(fallback.get("version") == 1 and fallback.get("current_level") == 1 and fallback.get("fish") == 100 and fallback.get("hints") == 3, "Corrupt JSON falls back to defaults")
+	_check(fallback.get("version") == sm.get("SAVE_VERSION") and fallback.get("current_level") == 1 and fallback.get("fish") == 100 and fallback.get("hints") == 3, "Corrupt JSON falls back to defaults")
 
 	_write_raw_file(TEST_SAVE_PATH, "[1, 2, 3]")
 	var array_fallback: Dictionary = sm.call("load_data") as Dictionary
@@ -162,6 +164,8 @@ func _delete_test_files() -> void:
 		DirAccess.remove_absolute(TEST_SAVE_PATH)
 	if FileAccess.file_exists(TEST_SAVE_PATH + ".tmp"):
 		DirAccess.remove_absolute(TEST_SAVE_PATH + ".tmp")
+	if FileAccess.file_exists(TEST_SAVE_PATH + ".bak"):
+		DirAccess.remove_absolute(TEST_SAVE_PATH + ".bak")
 
 
 func _check(condition: bool, label: String) -> void:

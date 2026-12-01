@@ -23,6 +23,9 @@ func _run() -> void:
 	_check(play != null and not play.text.is_empty(), "play button text: %s" % (play.text if play else ""))
 	# Start from an empty board; the real in-progress board is restored at the end.
 	var saved_board: Variant = sm.get_value("board_in_progress", null)
+	var saved_stats: Variant = _copy(sm.get_value("stats", null))
+	var saved_recent: Variant = _copy(sm.get_value("recent", null))
+	var completed_before: int = Progress.levels_completed()
 	sm.set_value("board_in_progress", null)
 	play.pressed.emit()
 
@@ -32,14 +35,23 @@ func _run() -> void:
 	await _check_undo_restart(current_scene)
 	await _check_solve(current_scene)
 	_check(int(gs.current_level) == start_level + 1, "level advanced on solve")
+	_check(Progress.levels_completed() == completed_before + 1, "Progress.levels_completed increased")
+	var last: Array = Progress.recent(1)
+	_check(last.size() == 1 and int((last[0] as Dictionary).get("n", 0)) == start_level, "recent result recorded for the level")
+	var sess: LevelSession = current_scene.get("session") as LevelSession
+	_check(sess != null and not sess.running, "session stopped on win")
+	_check(sm.get_value("board_in_progress", null) == null, "board_in_progress cleared on win")
 	var overlay: Control = current_scene.get("complete_overlay") as Control
 	await create_timer(2.0).timeout
 	_check(overlay != null and overlay.visible, "level complete overlay shown")
+	var time_label: Label = overlay.get("time_label") as Label if overlay != null else null
+	_check(time_label != null and time_label.visible and time_label.text.contains(":"), 			"overlay shows the time (%s)" % (time_label.text if time_label else ""))
 	overlay.emit_signal("next_pressed")
 
 	await create_timer(STEP_WAIT).timeout
 	_check(_scene_name() == "GameScreen", "next level game screen (scene=%s)" % _scene_name())
 	_check(int(current_scene.get("_played_level")) == start_level + 1, "next level loaded")
+	await _check_resume(sm)
 	var dbg: Button = current_scene.get("debug_complete_button") as Button
 	dbg.pressed.emit()
 
@@ -51,6 +63,8 @@ func _run() -> void:
 	gs.current_level = start_level
 	sm.set_value("current_level", start_level)
 	sm.set_value("board_in_progress", saved_board)
+	sm.set_value("stats", saved_stats)
+	sm.set_value("recent", saved_recent)
 	sm.flush()
 	print("SMOKE %s" % ("FAILED" if _failed else "PASSED"))
 	quit(1 if _failed else 0)
@@ -84,6 +98,52 @@ func _check_drawing(screen: Node) -> void:
 	_touch(input, a, false)
 	_check(state.blanket_at(cat.pos) == null, "tap removes blanket")
 	_check(cv != null and cv.state == CatView.State.WAITING, "cat wakes after removal")
+
+
+## Leave the game screen mid-level with a blanket and some play time, come back: same board, same time.
+func _check_resume(sm: Node) -> void:
+	var screen: Node = current_scene
+	var input: BoardInput = screen.get("board_input") as BoardInput
+	var level: LevelData = screen.get("level") as LevelData
+	var sess: LevelSession = screen.get("session") as LevelSession
+	_check(sess != null and sess.running, "session runs on the new level")
+	if input == null or level == null or sess == null or level.solution.is_empty():
+		return
+	_drag(input, level.solution[0])
+	await _wait_ms(300)
+	var before: int = sess.current_ms()
+	_check(before >= 250 and sess.moves == 1, "session counts time and moves (%d ms, %d moves)" % [before, sess.moves])
+	(screen.get("back_button") as Button).pressed.emit()
+	await create_timer(STEP_WAIT).timeout
+	_check(_scene_name() == "MainMenu", "back to main menu mid-level (scene=%s)" % _scene_name())
+	var board: Variant = sm.get_value("board_in_progress", null)
+	var saved_ms: int = -1
+	if board is Dictionary and (board as Dictionary).get("session") is Dictionary:
+		saved_ms = int(((board as Dictionary).get("session") as Dictionary).get("ms", -1))
+	_check(saved_ms >= before, "board_in_progress keeps the session time (%d >= %d)" % [saved_ms, before])
+	var play: Button = current_scene.get("play_button") as Button
+	play.pressed.emit()
+	await create_timer(STEP_WAIT).timeout
+	_check(_scene_name() == "GameScreen", "game screen again (scene=%s)" % _scene_name())
+	var again: LevelSession = current_scene.get("session") as LevelSession
+	var state: BoardState = current_scene.get("board_state") as BoardState
+	_check(again != null and again.elapsed_ms == saved_ms and again.current_ms() >= before and again.moves == 1, 			"resumed session keeps its time (%d ms)" % (again.current_ms() if again else -1))
+	_check(again != null and again.running, "resumed session runs again")
+	_check(state != null and state.blanket_at(level.solution[0].position) != null, "resumed board keeps the blanket")
+
+
+func _wait_ms(ms: int) -> void:
+	var t0: int = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < ms:
+		await process_frame
+
+
+func _copy(v: Variant) -> Variant:
+	if v is Dictionary:
+		return (v as Dictionary).duplicate(true)
+	if v is Array:
+		return (v as Array).duplicate(true)
+	return v
 
 
 func _check_undo_restart(screen: Node) -> void:

@@ -700,3 +700,81 @@ New `static func clear_cache() -> void`.
 ## `res://scripts/tools/level_report.gd` (CLI)
 `-- from=6 to=120 step=1 [nocache]`: one line per level (n, size, target tier, measured tier, cats, kinds,
 obstacles, attempts, ms) + summary (avg/max ms, tier match rate). Never writes the real cache with nocache.
+
+---
+
+# Day 8 — Level progression, save (resume mid-level, same time), main screen PLAY
+
+Design reference: 11.1 (PLAY opens the next level directly, no map, an unfinished level always resumes),
+4.8 (interruptions: same board, same blankets, SAME TIME; nothing is lost), 8.2/8.5 (rooms of 50 levels,
+room progress visible on the main screen), 7.6 (invisible help needs the last results — stored now, used Day 13).
+
+## `res://scripts/core/level_session.gd` — `class_name LevelSession` (RefCounted)
+```gdscript
+var level_number: int
+var level_id: String
+var elapsed_ms: int = 0        # active play time only
+var moves: int = 0             # blankets placed + removed by the player
+var undos: int = 0
+var restarts: int = 0
+var hints_used: int = 0
+var running: bool = false
+func _init(number: int = 0, id: String = "") -> void
+func start() -> void           # begin/resume counting (uses Time.get_ticks_msec)
+func pause() -> void           # add the running span to elapsed_ms
+func current_ms() -> int       # elapsed including the running span
+func to_dict() -> Dictionary   # {"n","id","ms","moves","undos","restarts","hints"}
+static func from_dict(d: Dictionary) -> LevelSession
+```
+A single running span is capped at 10 minutes (a phone left on the table must not add hours).
+
+## `res://scripts/core/progress.gd` — `class_name Progress` (static, works on the SaveManager autoload)
+```gdscript
+const RECENT_MAX := 20
+static func record_completion(level: LevelData, number: int, session: LevelSession) -> void
+	# save keys: "stats" {"levels_completed": int, "play_ms": int, "best": {"<n>": {"ms","moves","hints"}}},
+	# "recent": Array of {"n","tier","ms","hints","undos","restarts"} newest last, max RECENT_MAX
+static func recent(count: int) -> Array          # newest last
+static func levels_completed() -> int
+static func best_for(number: int) -> Dictionary  # {} if never finished
+```
+Never calls GameState.complete_level (GameScreen does that). Uses `SaveManager.set_value`.
+
+## SaveManager changes (`res://scripts/autoload/save_manager.gd`)
+- `SAVE_VERSION := 2`; `_migrate(data: Dictionary) -> Dictionary` runs on load (v1 -> v2 adds "stats" and
+  "recent" defaults and moves an old board_in_progress without "session" to one with a fresh session).
+- Keeps `save.json.bak` = the previous good save (copied before each successful rename). On a corrupt or unreadable
+  save.json, load save.json.bak before falling back to defaults (and push_warning).
+- Defaults gain "stats" and "recent".
+board_in_progress format (v2): {"level_id","level_number","blankets":[...], "session": LevelSession.to_dict()}.
+
+## GameScreen changes (`res://scripts/ui/game_screen.gd`)
+- Creates/restores a LevelSession with the board (restored only if level id/number match).
+- start() when the board is shown; pause() on NOTIFICATION_APPLICATION_PAUSED / FOCUS_OUT / WM_WINDOW_FOCUS_OUT,
+  while ConfirmPopup or LevelCompleteOverlay is open, and in _exit_tree; start() again on resume/focus in.
+- moves += 1 on blanket_placed / blanket_removed; undos += 1 on undo; restarts += 1 on confirmed restart.
+- The session is saved inside board_in_progress on every board change AND when pausing (so time survives a kill).
+- On win: session.pause(), Progress.record_completion(...) before GameState.complete_level(); the overlay shows
+  the time ("1:23") via `LevelCompleteOverlay.open(level_number, title_text, time_ms)` (time_ms default -1 = hidden).
+- Debug level files (_played_level == 0) never record progress.
+
+## `res://scripts/core/rooms.gd` — `class_name Rooms` (static)
+```gdscript
+const ROOM_LENGTH := 50
+static func room_index(level_number: int) -> int        # 0-based; 1-50 -> 0 ... 1151-1200 -> 23; 1201+ cycles 0..23
+static func room_name_key(index: int) -> String         # "ROOM_1" .. "ROOM_24" (8.5 list)
+static func level_in_room(level_number: int) -> int     # 1..50
+static func room_count() -> int                         # 24
+```
+Localization: ROOM_1..ROOM_24 (tr names from 8.5, en translations e.g. Living Room, Kitchen, Library, Garden,
+Attic, Winter Cabin, Beach House, Istanbul Balcony, Kyoto House, Paris Rooftop Studio, Marrakesh Courtyard,
+Nordic Forest House, Venice House, Cappadocia Cave, New York Loft, Jaipur Pink Palace, Amazon Treehouse,
+Northern Lights Igloo, Night Train, Lighthouse, Cloud Castle, Star Observatory, Moon Base, Dream Palace),
+plus CONTINUE ("Continue - Level %d" / "Devam et - Bölüm %d"), ROOM_PROGRESS ("%d / %d"), TIME_LABEL ("Time" / "Süre").
+
+## Main menu (`res://scripts/ui/main_menu.gd`)
+- Big PLAY button text: tr("PLAY_LEVEL") or tr("CONTINUE") when board_in_progress belongs to the current level
+  (same level_number and at least one blanket); under it a tier chip tr("TIER_%d") of that level (only if the
+  level is cached/handmade: use LevelRepository.load_cached or the handmade file — never build on the main thread).
+- Room card above PLAY: room name + level_in_room bar ("12 / 50") using Palette colours, cozy rounded panel.
+- Keeps prebuild of the current level. All existing node names / signals used by tests stay (play_button etc.).

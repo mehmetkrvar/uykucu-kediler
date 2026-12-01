@@ -56,3 +56,30 @@ MAIN_MENU,Menu,Menü
 YES,Yes,Evet
 NO,No,Hayır
 SLEEPING_PROGRESS,%d / %d asleep,%d / %d uyuyor
+ROOM_1,Living Room,Oturma Odası
+ROOM_2,Kitchen,Mutfak
+ROOM_3,Library,Kütüphane
+ROOM_4,Garden,Bahçe
+ROOM_5,Attic,Çatı Katı
+ROOM_6,Winter Cabin,Kış Kulübesi
+ROOM_7,Beach House,Sahil Evi
+ROOM_8,Istanbul Balcony,İstanbul Balkonu
+ROOM_9,Kyoto House,Kyoto Evi
+ROOM_10,Paris Rooftop Studio,Paris Çatı Atölyesi
+ROOM_11,Marrakesh Courtyard,Marakeş Avlusu
+ROOM_12,Nordic Forest House,İskandinav Orman Evi
+ROOM_13,Venice House,Venedik Evi
+ROOM_14,Cappadocia Cave,Kapadokya Mağarası
+ROOM_15,New York Loft,New York Loftu
+ROOM_16,Jaipur Pink Palace,Jaipur Pembe Sarayı
+ROOM_17,Amazon Treehouse,Amazon Ağaç Evi
+ROOM_18,Northern Lights Igloo,Kuzey Işıkları İglosu
+ROOM_19,Night Train,Gece Treni
+ROOM_20,Lighthouse,Deniz Feneri
+ROOM_21,Cloud Castle,Bulut Şatosu
+ROOM_22,Star Observatory,Yıldız Gözlemevi
+ROOM_23,Moon Base,Ay Üssü
+ROOM_24,Dream Palace,Rüya Sarayı
+CONTINUE,Continue - Level %d,Devam et - Bölüm %d
+ROOM_PROGRESS,%d / %d,%d / %d
+TIME_LABEL,Time,Süre
