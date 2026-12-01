@@ -3,7 +3,7 @@ extends RefCounted
 
 ## Static filter that rejects repetitive, trivial, or unbalanced generated levels.
 ## Uses LevelData.solution and LevelData.tier; uses Solver.candidates for
-## auto-placed cat detection.
+## auto-placed cat detection and Difficulty (LogicSolver) for the corner rule.
 
 const ONE_CELL_RATIO: float = 0.08 # tier >= 6: 0.04; boards with < 30 playable cells: at most 1 one-cell blanket
 const SAME_SIZE_RATIO: float = 1.0 / 3.0 # same (w,h) in the same orientation; 2 of a size are always fine
@@ -11,12 +11,14 @@ const THIN_STRIP_RATIO: float = 0.25 # rects with min side 1 and area >= 3; 2 ar
 const CLUSTER_MAX: int = 4 # cats in any 3x3 window
 const DOMINANT_RATIO: float = 0.25 # largest blanket area / playable cells (boards with >= 36 playable cells)
 const AUTO_PLACED_RATIO: float = 0.2 # tier >= 3: cats with exactly one candidate rect at the start
+const CORNER_RATIO: float = 0.6 # tier >= 3: share of non-trivial logic steps in the busiest quadrant (Day 7)
 
 const _ONE_CELL_RATIO_TIER6: float = 0.04
 const _ONE_CELL_HIGH_TIER: int = 6
 const _SMALL_BOARD_CELLS: int = 30
 const _DOMINANT_MIN_CELLS: int = 36
 const _AUTO_PLACED_MIN_TIER: int = 3
+const _CORNER_MIN_TIER: int = 3
 const _EPS: float = 1e-9
 const _ALWAYS_OK_COUNT: int = 2   # small boards: two blankets of one size / two strips never count as boring
 
@@ -77,6 +79,10 @@ static func reasons(level: LevelData, recent_signatures: PackedStringArray = Pac
 
 	if level.tier >= _AUTO_PLACED_MIN_TIER and auto_placed_ratio(level) > AUTO_PLACED_RATIO + _EPS:
 		codes.append("auto_placed")
+
+	if level.tier >= _CORNER_MIN_TIER and not level.cats.is_empty():
+		if Difficulty.corner_share(level) > CORNER_RATIO + _EPS:
+			codes.append("corner")
 
 	if not recent_signatures.is_empty():
 		var sig: String = signature(level)

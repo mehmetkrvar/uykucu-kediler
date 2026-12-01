@@ -610,3 +610,93 @@ Performance targets (average, headless): 6x6 < 150 ms, 8x8 < 500 ms, 10x10 < 2 s
 `godot --headless --path . --script res://scripts/tools/gen_batch.gd -- count=20 w=8 h=8 seed=1 obstacles=2 kinds=box:1,twin:1 tier=3 out=user://gen/`
 One line per level (id, size, cats, attempts, ms, area histogram) plus a summary (avg/max ms, reject counts).
 With `out=` writes each level JSON (LevelData.to_dict) to that folder. Exit 1 if any level failed.
+
+---
+
+# Day 7 — Logical solver, difficulty tiers (T1–T10), level number -> same level on every device
+
+Design reference: 3.3 (solvable by logic, no guessing; only the hardest tiers may need "one step ahead"),
+6.1 (board sizes by level), 7.1–7.4 (tiers, what makes difficulty, base curve), 7.3 corner rule, 5.x (kind
+intro levels), 5.13 (mixing rules). The level rhythm (sawtooth, Big Bed, room finale, invisible help) is Day 13
+and shaped boards are later: Day 7 only builds the base mapping, but keep LevelPlan easy to extend.
+
+## `res://scripts/core/logic_result.gd` — `class_name LogicResult` (RefCounted)
+```gdscript
+var solved: bool = false
+var placements: Array[Rect2i] = []        # in the order they were deduced (fixed rects first)
+var steps: Array[Dictionary] = []         # {"tech": int, "rect": Rect2i, "cat": Vector2i} one per placement/elimination batch
+var tech_counts: PackedInt32Array         # size = LogicSolver.Tech size
+var max_tech: int = -1
+var lookahead_count: int = 0
+var ms: int = 0
+```
+
+## `res://scripts/core/logic_solver.gd` — `class_name LogicSolver` (static)
+```gdscript
+enum Tech { SINGLE_CANDIDATE, SINGLE_OWNER, OVERLAP, DEAD_CELL, PAIR_RULE, NEIGHBOUR_RULE, LOOKAHEAD }
+static func solve(level: LevelData, allow_lookahead: bool = true) -> LogicResult
+```
+Human-style propagation over candidate rects (start from `Solver.candidates`), applying the cheapest
+technique that makes progress, then restarting from the cheapest:
+- SINGLE_CANDIDATE: a cat has one candidate left -> place it.
+- SINGLE_OWNER: an uncovered cell can only be covered by candidates of one cat -> drop that cat's candidates
+  not covering it ("tek sahip").
+- OVERLAP: cells covered by all candidates of a cat belong to it -> drop other cats' candidates touching them ("ortak alan").
+- DEAD_CELL: drop a candidate if placing it leaves some uncovered cell with no remaining candidate of any cat
+  ("boşluk çıkmazı" / "komşu çıkmazı").
+- PAIR_RULE / NEIGHBOUR_RULE: kind rules (twin/mirror/kitten partner compatibility; grumpy/social/window)
+  prune candidates (KindRules).
+- LOOKAHEAD (only if allowed): assume a candidate, propagate with the techniques above; contradiction -> drop it.
+Deterministic order (cats by index, cells row-major). `solved` only when every cat is placed and the result is
+a valid tiling. Speed: 10x10 < 100 ms, 12x16 < 500 ms headless.
+
+## `res://scripts/core/difficulty.gd` — `class_name Difficulty` (static)
+```gdscript
+static func measure(level: LevelData) -> Dictionary
+	# {"solvable": bool, "lookahead": bool, "score": float, "tier": int (1..10), "steps": int,
+	#  "max_tech": int, "corner": float (share of non-trivial steps in the busiest board quadrant), "ms": int}
+static func tier_for_score(score: float) -> int
+```
+Score grows with playable cells, cat count, number of non-trivial steps (tech >= OVERLAP), technique weights
+and lookahead. Calibrate the tier boundaries so random generator levels of the 7.1 "typical board" sizes land
+in their tier: T1 5x5/6x6, T2 6x6/6x7, T3 6x7-7x8, T4 7x8/8x8, T5 8x9/8x10, T6 9x9/9x10, T7 10x10/10x11,
+T8 10x12/10x13, T9 10x13+ (needs lookahead allowed), T10 11x14-12x16. A level not solvable without
+lookahead is at least T7; not solvable even with lookahead -> solvable=false (never shipped).
+BoringFilter gets code "corner": tier >= 3 and corner > 0.6 (computed via Difficulty).
+
+## `res://scripts/core/level_plan.gd` — `class_name LevelPlan` (static)
+```gdscript
+const VERSION := 1                                  # bump only when the mapping changes on purpose
+static func seed_for(n: int, attempt: int) -> int   # FNV-1a 32-bit over "sleepycats|VERSION|n|attempt" bytes (own code,
+                                                    # do NOT use String.hash()); same on every platform
+static func board_size(n: int) -> Vector2i          # 6.1 table; inside each range grows smoothly (never more than +1
+                                                    # column or +2 rows from level to level), deterministic
+static func target_tier(n: int) -> int              # 7.4 base curve: 1-20 T1, 50 ~T2, 100 ~T3, 300 ~T6, 700 ~T8,
+                                                    # 2000+ ~T9 (piecewise linear, rounded); never T10 here
+static func obstacles(n: int) -> int                # 0 before 56; afterwards about playable/14, capped at 6, varying by n
+static func kinds(n: int) -> Dictionary             # GenParams.kinds. Intro levels: mystery 106, box 206, long 306,
+                                                    # twin 456, kitten 556, grumpy 656, social 756, window 856,
+                                                    # sleepy 956, mirror 1056 -> exactly one of that kind (one pair);
+                                                    # later levels mix unlocked kinds: max 3 special kinds per level,
+                                                    # grumpy+social together only at 900+, about half the levels have none
+static func params(n: int, attempt: int = 0) -> GenParams
+```
+
+## `res://scripts/core/level_builder.gd` — `class_name LevelBuilder` (static)
+```gdscript
+const MAX_ATTEMPTS := 24
+static func build(n: int) -> LevelData
+```
+For attempt 0..MAX_ATTEMPTS-1: `LevelGenerator.generate(LevelPlan.params(n, attempt))` (no recent-signature
+history: it would break determinism), `Difficulty.measure`; must be solvable (lookahead only allowed when target
+tier >= 7) and not boring; accept the first whose tier == target; otherwise keep the closest (ties: lower attempt)
+and return it after all attempts. Sets `level.id = "lvl_%d" % n` and `level.tier` = measured tier.
+
+## LevelRepository changes
+`load_level(n)`: handmade `level_%03d.json` for 1..handmade_count(); otherwise `user://levels/v<VERSION>/<n>.json`
+if cached, else `LevelBuilder.build(n)` and cache it. Samples are no longer used for play (tests only).
+New `static func clear_cache() -> void`.
+
+## `res://scripts/tools/level_report.gd` (CLI)
+`-- from=6 to=120 step=1 [nocache]`: one line per level (n, size, target tier, measured tier, cats, kinds,
+obstacles, attempts, ms) + summary (avg/max ms, tier match rate). Never writes the real cache with nocache.

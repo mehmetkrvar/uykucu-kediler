@@ -1,11 +1,18 @@
 class_name LevelRepository
 extends RefCounted
 
-## Loads handmade levels by 1-based index and cycles through sample levels
-## once handmade levels are exhausted. Uses FileAccess only (mobile-export safe).
+## Level source by 1-based number (Day 7): handmade level_%03d.json for 1..handmade_count(),
+## otherwise the cached generated level user://levels/v<LevelPlan.VERSION>/<n>.json, else
+## LevelBuilder.build(n) which is then cached. Samples are kept for tests only.
+## Uses FileAccess only for res:// (mobile-export safe: JSON files are not resources).
 
 const HANDMADE_DIR := "res://levels/handmade/"
 const SAMPLE_DIR := "res://levels/samples/"
+const CACHE_ROOT := "user://levels/"
+
+static var _build_mutex: Mutex = Mutex.new()
+static var _prebuilding: Dictionary = {}
+static var _state_mutex: Mutex = Mutex.new()
 
 
 static func load_level(number: int) -> LevelData:
@@ -13,19 +20,46 @@ static func load_level(number: int) -> LevelData:
 		push_error("LevelRepository.load_level: level number must be >= 1, got %d" % number)
 		return null
 
-	var handmade_path: String = _handmade_path(number)
-	if FileAccess.file_exists(handmade_path):
-		return LevelData.load_file(handmade_path)
+	if number <= handmade_count():
+		return LevelData.load_file(_handmade_path(number))
 
-	var s_count: int = _sample_count()
-	if s_count <= 0:
-		push_error("LevelRepository.load_level: no sample levels found in %s" % SAMPLE_DIR)
+	# One build at a time: a background prebuild of this level may be running; then we wait for it
+	# and read its cache instead of building twice (LevelGenerator/LevelBuilder keep static stats).
+	_build_mutex.lock()
+	var cached: LevelData = load_cached(number)
+	if cached != null:
+		_build_mutex.unlock()
+		return cached
+
+	var built: LevelData = LevelBuilder.build(number)
+	if built == null:
+		_build_mutex.unlock()
+		push_error("LevelRepository.load_level: could not build level %d" % number)
 		return null
+	_write_cache(number, built)
+	_build_mutex.unlock()
+	return built
 
-	var h_count: int = handmade_count()
-	var offset: int = maxi(0, number - h_count - 1)
-	var sample_index: int = (offset % s_count) + 1
-	return LevelData.load_file(_sample_path(sample_index))
+
+## Builds and caches level `number` on a worker thread if it is not cached yet, so opening it later
+## is instant (big boards can take seconds to build on a phone). Safe to call repeatedly.
+static func prebuild(number: int) -> void:
+	if number <= handmade_count() or FileAccess.file_exists(cache_path(number)):
+		return
+	_state_mutex.lock()
+	var busy: bool = _prebuilding.has(number)
+	_prebuilding[number] = true
+	_state_mutex.unlock()
+	if busy:
+		return
+	WorkerThreadPool.add_task(_prebuild_task.bind(number), true, "prebuild level %d" % number)
+
+
+static func _prebuild_task(number: int) -> void:
+	load_level(number)
+	_state_mutex.lock()
+	_prebuilding.erase(number)
+	_state_mutex.unlock()
 
 
 static func handmade_count() -> int:
@@ -35,11 +69,74 @@ static func handmade_count() -> int:
 	return count
 
 
-static func _sample_count() -> int:
-	var count: int = 0
-	while FileAccess.file_exists(_sample_path(count + 1)):
-		count += 1
-	return count
+## Cached generated level, or null when missing / unreadable / invalid / from another mapping.
+static func load_cached(number: int) -> LevelData:
+	var path: String = cache_path(number)
+	if not FileAccess.file_exists(path):
+		return null
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return null
+	var text: String = file.get_as_text()
+	file.close()
+	var json: JSON = JSON.new()
+	if json.parse(text) != OK: # silent: a broken cache file is simply rebuilt
+		return null
+	var parsed: Variant = json.data
+	if not parsed is Dictionary:
+		return null
+	var level: LevelData = LevelData.from_dict(parsed as Dictionary)
+	if level == null or level.id != "lvl_%d" % number or not level.validate().is_empty():
+		return null
+	return level
+
+
+static func cache_dir() -> String:
+	return "%sv%d/" % [CACHE_ROOT, LevelPlan.VERSION]
+
+
+static func cache_path(number: int) -> String:
+	return "%s%d.json" % [cache_dir(), number]
+
+
+## Deletes every cached generated level (all mapping versions). Never touches user://save.json.
+static func clear_cache() -> void:
+	_remove_dir_contents(CACHE_ROOT)
+
+
+static func _write_cache(number: int, level: LevelData) -> void:
+	var dir_path: String = cache_dir()
+	var err: Error = DirAccess.make_dir_recursive_absolute(dir_path)
+	if err != OK and not DirAccess.dir_exists_absolute(dir_path):
+		push_warning("LevelRepository: cannot create cache dir %s (err=%d)" % [dir_path, err])
+		return
+	var path: String = cache_path(number)
+	var tmp_path: String = path + ".tmp"
+	var file: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
+	if file == null:
+		push_warning("LevelRepository: cannot write %s (err=%d)" % [tmp_path, FileAccess.get_open_error()])
+		return
+	file.store_string(JSON.stringify(level.to_dict()))
+	file.close()
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	err = DirAccess.rename_absolute(tmp_path, path)
+	if err != OK:
+		push_warning("LevelRepository: cannot move %s to %s (err=%d)" % [tmp_path, path, err])
+		DirAccess.remove_absolute(tmp_path)
+
+
+static func _remove_dir_contents(dir_path: String) -> void:
+	var dir: DirAccess = DirAccess.open(dir_path)
+	if dir == null:
+		return
+	dir.include_hidden = true
+	for sub: String in dir.get_directories():
+		var sub_path: String = dir_path.path_join(sub)
+		_remove_dir_contents(sub_path)
+		DirAccess.remove_absolute(sub_path)
+	for f: String in dir.get_files():
+		DirAccess.remove_absolute(dir_path.path_join(f))
 
 
 static func _handmade_path(index: int) -> String:

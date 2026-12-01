@@ -132,13 +132,9 @@ func _test_level_repository() -> void:
 		"handmade_003",
 		"handmade_004",
 		"handmade_005",
-		"sample_01",
-		"sample_02",
-		"sample_03",
-		"sample_04",
-		"sample_05",
-		"sample_06",
-		"sample_01",
+		"lvl_6",
+		"lvl_7",
+		"lvl_8",
 	]
 
 	for i: int in range(expected_ids.size()):

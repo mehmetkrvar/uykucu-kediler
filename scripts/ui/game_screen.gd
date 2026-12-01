@@ -249,6 +249,8 @@ func _load_level() -> void:
 	board_input.blanket_removed.connect(_on_blanket_removed)
 	_refresh_cat_states()
 	_refresh_buttons()
+	if _played_level > 0:
+		LevelRepository.prebuild(_played_level + 1)   # next level ready before the player gets there
 	# A resumed board may already be solved (e.g. saved before the win check existed).
 	if RuleChecker.is_solved(board_state):
 		_on_level_solved.call_deferred()

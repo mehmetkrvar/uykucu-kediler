@@ -44,6 +44,8 @@ func _ready() -> void:
 	_build_ui()
 	_connect_signals()
 	refresh()
+	# Build the level behind PLAY while the player looks at the menu.
+	LevelRepository.prebuild(GameState.current_level)
 
 
 func _exit_tree() -> void:
