@@ -80,6 +80,24 @@ static func measure(level: LevelData) -> Dictionary:
 	}
 
 
+## Day 13: target score for a quarter tier (q = 4 * tier, e.g. 13 = T3.25). Piecewise linear between the
+## middles of the tier bands, so tier_for_score(score_for_tier_q(4 * t)) == t for whole tiers.
+const LOWEST_SCORE: float = 30.0    # below T1 (tiny tutorial boards score 12-48)
+const HIGHEST_SCORE: float = 300.0  # top of the T10 band in calibration
+static func score_for_tier_q(q: int) -> float:
+	var mids: Array[float] = []
+	var lo: float = LOWEST_SCORE
+	for b: float in TIER_BOUNDS:
+		mids.append((lo + b) * 0.5)
+		lo = b
+	mids.append((lo + HIGHEST_SCORE) * 0.5)   # T10
+	var t: float = clampf(float(q) / 4.0, 1.0, float(MAX_TIER))
+	var i: int = clampi(int(floor(t)), 1, MAX_TIER)
+	if i >= MAX_TIER:
+		return mids[MAX_TIER - 1]
+	return lerpf(mids[i - 1], mids[i], t - float(i))
+
+
 static func tier_for_score(score: float) -> int:
 	for i: int in range(TIER_BOUNDS.size()):
 		if score < TIER_BOUNDS[i]:

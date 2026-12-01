@@ -87,6 +87,7 @@ var _active: bool = false
 var _reduce_motion: bool = false
 var _elapsed: float = 0.0
 var _duration: float = DURATION_SEC
+var _speed: float = 1.0
 var _sky_rect: Rect2 = Rect2()
 var _dim_alpha: float = 0.0
 var _lamp_alpha: float = 0.0
@@ -124,10 +125,11 @@ func _exit_tree() -> void:
 			palette_node.disconnect("theme_changed", _on_theme_changed)
 
 
-func play(sky_rect: Rect2, cat_points: Array[Vector2]) -> void:
+func play(sky_rect: Rect2, cat_points: Array[Vector2], speed: float = 1.0) -> void:
 	_reset_state()
 	_reduce_motion = _should_reduce_motion()
 	_duration = REDUCE_MOTION_DURATION_SEC if _reduce_motion else DURATION_SEC
+	_speed = maxf(speed, 0.1)
 	_sky_rect = _resolve_sky_rect(sky_rect)
 	_build_stars(_sky_rect)
 	if not _reduce_motion:
@@ -160,12 +162,13 @@ func _process(delta: float) -> void:
 	if delta < 0.0:
 		return
 
-	_elapsed += delta
+	var scaled_delta: float = delta * _speed
+	_elapsed += scaled_delta
 	if _elapsed >= _duration:
 		_finish_playback()
 		return
 
-	_update_visuals(delta)
+	_update_visuals(scaled_delta)
 	queue_redraw()
 
 
@@ -175,6 +178,7 @@ func _reset_state() -> void:
 	_reduce_motion = false
 	_elapsed = 0.0
 	_duration = DURATION_SEC
+	_speed = 1.0
 	_sky_rect = Rect2()
 	_dim_alpha = 0.0
 	_lamp_alpha = 0.0

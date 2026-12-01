@@ -15,6 +15,8 @@ var cells: PackedByteArray = PackedByteArray()
 var cats: Array[CatData] = []
 var solution: Array[Rect2i] = []
 var fixed: Array[Rect2i] = []
+## Day 13 rhythm tag: "", "intro", "breath", "peak", "big_bed", "finale".
+var tag: String = ""
 
 var _parse_errors: PackedStringArray = PackedStringArray()
 
@@ -25,6 +27,7 @@ static func from_dict(d: Dictionary) -> LevelData:
 	level.width = int(d.get("width", 0))
 	level.height = int(d.get("height", 0))
 	level.tier = int(d.get("tier", 1))
+	level.tag = str(d.get("tag", ""))
 
 	if d.has("rows") and d["rows"] is Array:
 		var raw_rows: Array = d["rows"] as Array
@@ -176,6 +179,8 @@ func to_dict() -> Dictionary:
 				"h": rect.size.y,
 			})
 		out["fixed"] = fixed_arr
+	if not tag.is_empty():
+		out["tag"] = tag
 	return out
 
 

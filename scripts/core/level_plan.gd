@@ -11,7 +11,7 @@ extends RefCounted
 ## board_size / target_tier / obstacles / kinds are separate small functions; params()
 ## only assembles them.
 
-const VERSION := 1
+const VERSION := 2   # Day 13: rhythm, help levels, shaped finals
 
 const FNV_OFFSET_BASIS: int = 2166136261
 const FNV_PRIME: int = 16777619
@@ -106,8 +106,10 @@ const DEFAULT_MIN_AREA: int = 1
 const DEFAULT_MAX_AREA: int = 9
 
 
-## FNV-1a 32-bit over the UTF-8 bytes of "sleepycats|VERSION|n|attempt".
-static func seed_for(n: int, attempt: int) -> int:
+## FNV-1a 32-bit over the UTF-8 bytes of "sleepycats|VERSION|n|attempt" (+ "|h<help>" when help != 0).
+static func seed_for(n: int, attempt: int, help: int = 0) -> int:
+	if help != 0:
+		return fnv1a_32("sleepycats|%d|%d|%d|h%d" % [VERSION, n, attempt, help])
 	return fnv1a_32("sleepycats|%d|%d|%d" % [VERSION, n, attempt])
 
 
@@ -253,19 +255,149 @@ static func kinds(n: int) -> Dictionary:
 	return out
 
 
-static func params(n: int, attempt: int = 0) -> GenParams:
+static func params(n: int, attempt: int = 0, help: int = 0) -> GenParams:
 	var p: GenParams = GenParams.new()
-	var size: Vector2i = board_size(n)
-	p.seed = seed_for(n, attempt)
+	var size: Vector2i = board_size_for(n)
+	p.seed = seed_for(n, attempt, help)
 	p.width = size.x
 	p.height = size.y
-	p.tier = target_tier(n)
+	p.tier = clampi((target_tier_q(n, help) + 2) / 4, 1, 10)
 	p.id = "lvl_%d" % n
+	var shape: String = shape_for(n)
+	if not shape.is_empty():
+		p.mask_rows = ShapeLibrary.mask(shape, size.x, size.y)
 	p.obstacles = obstacles(n)
+	if not shape.is_empty():
+		p.obstacles = mini(p.obstacles, 3)   # the silhouette already shapes the board
 	p.kinds = kinds(n)
+	if level_tag(n) == "finale":
+		p.kinds = _finale_kinds(n)
 	p.min_area = DEFAULT_MIN_AREA
 	p.max_area = DEFAULT_MAX_AREA
 	return p
+
+
+# --- Day 13: rhythm (design 7.5, 6.2, 6.3, 7.6) -------------------------------------------------------
+
+const RHYTHM_Q: Array[int] = [0, 0, 2, 2, -4, 0, 4, 2, 6, 2]   # quarter tiers by position 1..10 in the cycle
+const INTRO_Q: int = -6
+const AFTER_INTRO_Q: int = -2
+const FINALE_Q: int = 4
+const HELP_MIN_Q: int = -4
+const HELP_MAX_Q: int = 3
+const SHAPED_REGULAR_FROM: int = 501
+const SHAPED_REGULAR_EVERY: int = 6
+
+
+## "", "intro", "breath", "peak", "big_bed", "finale". Tutorial levels 1-5 have no tag.
+static func level_tag(n: int) -> String:
+	if n <= TUTORIAL_SIZES.size():
+		return ""
+	if n % ROOM_LENGTH == 0:
+		return "finale"
+	if n % 10 == 0:
+		return "big_bed"
+	if _intro_distance(n) >= 0:
+		return "intro"
+	var pos: int = (n - 1) % 10 + 1
+	if pos == 5:
+		return "breath"
+	if pos == 9:
+		return "peak"
+	return ""
+
+
+static func tier_offset_quarters(n: int) -> int:
+	if n <= TUTORIAL_SIZES.size():
+		return 0
+	var tag: String = level_tag(n)
+	if tag == "finale":
+		return FINALE_Q
+	if tag == "intro":
+		return INTRO_Q if _intro_distance(n) == 0 else AFTER_INTRO_Q
+	return RHYTHM_Q[(n - 1) % 10]
+
+
+## Target difficulty in quarter tiers (4 = T1 ... 40 = T10). Only finals may go above T9.
+static func target_tier_q(n: int, help: int = 0) -> int:
+	var q: int = 4 * target_tier(n) + tier_offset_quarters(n) + clampi(help, HELP_MIN_Q, HELP_MAX_Q)
+	var top: int = 40 if level_tag(n) == "finale" else 4 * MAX_PLAN_TIER
+	return clampi(q, 4, top)
+
+
+## Board for level n: the smooth base size, adjusted by the rhythm. Breath levels are one ladder step
+## smaller, Big Beds two rows taller, finals two steps above the room's biggest base board.
+static func board_size_for(n: int) -> Vector2i:
+	var base: Vector2i = board_size(n)
+	match level_tag(n):
+		"breath":
+			var bi: int = SIZE_LADDER.find(base)
+			return SIZE_LADDER[maxi(bi - 1, 1)] if bi >= 0 else base
+		"big_bed":
+			return Vector2i(base.x, base.y + 2)
+		"finale":
+			var biggest: int = 0
+			var first: int = n - ROOM_LENGTH + 1
+			for k: int in range(maxi(first, 1), n + 1):
+				biggest = maxi(biggest, SIZE_LADDER.find(board_size(k)))
+			if shape_for(n).is_empty():
+				return SIZE_LADDER[mini(biggest + 2, SIZE_LADDER.size() - 1)]
+			# A silhouette leaves ~60% of the rectangle playable: pick the board whose playable part is
+			# about 1.1x the room's biggest regular board, so the final still feels like the biggest.
+			var want: Vector2i = SIZE_LADDER[biggest]
+			return _shaped_size(int(ceil(float(want.x * want.y) * FINALE_AREA_FACTOR)))
+	if not shape_for(n).is_empty():
+		return _shaped_size(base.x * base.y)   # regular shaped levels keep their usual playable area
+	return base
+
+
+const SHAPE_FILL_ESTIMATE: float = 0.62
+const FINALE_AREA_FACTOR: float = 1.1
+
+
+static func _shaped_size(playable_wanted: int) -> Vector2i:
+	for s: Vector2i in SIZE_LADDER:
+		if float(s.x * s.y) * SHAPE_FILL_ESTIMATE >= float(playable_wanted):
+			return s
+	return SIZE_LADDER[SIZE_LADDER.size() - 1]
+
+
+## Silhouette name for level n, or "". Finals are shaped from room 2 on (memory fix: before level 501 only
+## finals); from 501 about one regular level in six is shaped too (Marrakesh room introduces it).
+static func shape_for(n: int) -> String:
+	if n <= TUTORIAL_SIZES.size():
+		return ""
+	var room: int = Rooms.room_index(n)
+	var tag: String = level_tag(n)
+	var shaped: bool = false
+	if tag == "finale":
+		shaped = n > ROOM_LENGTH
+	elif n >= SHAPED_REGULAR_FROM and tag != "breath" and tag != "intro" and tag != "big_bed":
+		shaped = _mix("shape_pick", n) % SHAPED_REGULAR_EVERY == 0
+	if not shaped:
+		return ""
+	var list: Array[String] = ShapeLibrary.room_shapes(room)
+	return list[_mix("shape_name", n) % list.size()]
+
+
+## Finals: the room's kinds but at most two, never a brand-new combination (design 6.3: "a tier harder").
+static func _finale_kinds(n: int) -> Dictionary:
+	var out: Dictionary = kinds(n - 1)
+	while out.size() > 2:
+		out.erase(out.keys()[out.size() - 1])
+	return out
+
+
+## 0 for a kind intro level (and the obstacle intro), 1-2 for the two after it, -1 otherwise.
+static func _intro_distance(n: int) -> int:
+	var intros: Array[int] = [OBSTACLE_START]
+	for intro: Array in KIND_INTROS:
+		intros.append(int(intro[0]))
+	for first: int in intros:
+		var d: int = n - first
+		if d >= 0 and d <= KIND_ALONE_AFTER_INTRO:
+			return d
+	return -1
 
 
 ## Index of a kind's intro level, 0 when unknown (handy for tests and later days).

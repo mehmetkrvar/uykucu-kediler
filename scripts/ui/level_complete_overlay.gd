@@ -34,6 +34,9 @@ var card: PanelContainer = null
 var headline_label: Label = null
 var level_title_label: Label = null
 var time_label: Label = null
+## Day 13: extra line (peak "You did it!", Big Bed / finale "Triple reward!"); key-based so it re-translates.
+var extra_label: Label = null
+var _extra_keys: PackedStringArray = PackedStringArray()
 var next_button: Button = null
 var menu_button: Button = null
 
@@ -84,6 +87,11 @@ func _notification(what: int) -> void:
 
 
 ## time_ms >= 0 shows a "Time 1:23" line under the level title; -1 hides it.
+## Day 13: extra lines for the next open() (e.g. ["PEAK_DONE"], ["REWARD_X3"]); [] clears.
+func set_extra(keys: PackedStringArray) -> void:
+	_extra_keys = keys
+
+
 func open(level_number: int, title_text: String, time_ms: int = -1) -> void:
 	_ensure_ui()
 	_level_number = level_number
@@ -203,6 +211,15 @@ func _ensure_ui() -> void:
 	time_label.visible = false
 	card_vbox.add_child(time_label)
 
+	extra_label = Label.new()
+	extra_label.name = "ExtraLabel"
+	extra_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	extra_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	extra_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE + 4)
+	extra_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	extra_label.visible = false
+	card_vbox.add_child(extra_label)
+
 	var action_spacer: Control = Control.new()
 	action_spacer.name = "ActionSpacer"
 	action_spacer.custom_minimum_size = Vector2(0.0, 10.0)
@@ -286,6 +303,12 @@ func _refresh_texts() -> void:
 		headline_label.text = tr("RESULT_ALL_ASLEEP")
 	if level_title_label != null:
 		level_title_label.text = _format_level_title()
+	if extra_label != null:
+		var parts: PackedStringArray = PackedStringArray()
+		for k: String in _extra_keys:
+			parts.append(tr(k))
+		extra_label.text = "  ·  ".join(parts)
+		extra_label.visible = not _extra_keys.is_empty()
 	if time_label != null:
 		time_label.visible = _time_ms >= 0
 		time_label.text = "%s  %s" % [tr("TIME_LABEL"), format_time(_time_ms)] if _time_ms >= 0 else ""
@@ -371,6 +394,8 @@ func _apply_palette() -> void:
 
 	if time_label != null:
 		time_label.add_theme_color_override("font_color", text_col)
+	if extra_label != null:
+		extra_label.add_theme_color_override("font_color", text_col)
 
 	if next_button != null:
 		var next_text_col: Color = bg_col if is_night else text_col

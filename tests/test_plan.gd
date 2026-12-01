@@ -45,15 +45,15 @@ func _test_seed() -> void:
 	_check(LevelPlan.fnv1a_32("") == 2166136261, "fnv1a_32(\"\") == 0x811C9DC5")
 	_check(LevelPlan.fnv1a_32("a") == 3826002220, "fnv1a_32(\"a\") == 0xE40C292C")
 	_check(LevelPlan.fnv1a_32("foobar") == 3214735720, "fnv1a_32(\"foobar\") == 0xBF9CF968")
-	# Values computed once with VERSION 1: a change here means every device gets other levels.
+	# Values computed once with VERSION 2 (Day 13): a change here means every device gets other levels.
 	var known: Array[Array] = [
-		[1, 0, 3316238],
-		[6, 0, 3843156023],
-		[25, 0, 140261570],
-		[57, 1, 1250652884],
-		[107, 1, 267176724],
-		[1000, 0, 3515724906],
-		[2000, 1, 490175742],
+		[1, 0, 616737859],
+		[6, 0, 3869869298],
+		[25, 0, 553212057],
+		[57, 1, 474719483],
+		[107, 1, 1660414253],
+		[1000, 0, 1076673849],
+		[2000, 1, 3307290469],
 	]
 	for k: Array in known:
 		var got: int = LevelPlan.seed_for(k[0], k[1])
@@ -231,10 +231,10 @@ func _test_kinds() -> void:
 
 func _test_params() -> void:
 	var p: GenParams = LevelPlan.params(457, 3)
-	var s: Vector2i = LevelPlan.board_size(457)
+	var s: Vector2i = LevelPlan.board_size_for(457)
 	_check(p.seed == LevelPlan.seed_for(457, 3), "params seed == seed_for")
-	_check(p.width == s.x and p.height == s.y, "params size == board_size")
-	_check(p.tier == LevelPlan.target_tier(457), "params tier == target_tier")
+	_check(p.width == s.x and p.height == s.y, "params size == board_size_for")
+	_check(p.tier == clampi((LevelPlan.target_tier_q(457) + 2) / 4, 1, 10), "params tier == rounded target_tier_q")
 	_check(p.obstacles == LevelPlan.obstacles(457), "params obstacles == obstacles()")
 	_check(p.kinds == LevelPlan.kinds(457), "params kinds == kinds()")
 	_check(p.id == "lvl_457", "params id lvl_457")
@@ -269,7 +269,7 @@ func _test_builder_spread() -> void:
 			continue
 		count += 1
 		var st: Dictionary = LevelBuilder.last_stats
-		var target: int = LevelPlan.target_tier(n)
+		var target: int = clampi((LevelPlan.target_tier_q(n) + 2) / 4, 1, 10)
 		var label: String = "lvl %d (%dx%d T%d target T%d)" % [n, lvl.width, lvl.height, lvl.tier, target]
 		var ms: int = int(_build_ms.get(n, 0))
 		print("INFO: %s built in %d ms, %d attempts%s" % [label, ms, int(st.get("attempts", 0)),
@@ -278,8 +278,8 @@ func _test_builder_spread() -> void:
 			small_ms += ms
 			small_count += 1
 		_check(lvl.id == "lvl_%d" % n, "%s id" % label)
-		var size: Vector2i = LevelPlan.board_size(n)
-		_check(lvl.width == size.x and lvl.height == size.y, "%s size == board_size" % label)
+		var size: Vector2i = LevelPlan.board_size_for(n)
+		_check(lvl.width == size.x and lvl.height == size.y, "%s size == board_size_for" % label)
 		var errors: PackedStringArray = lvl.validate()
 		_check(errors.is_empty(), "%s validate() %s" % [label, str(errors)])
 		var sols: int = Solver.count_solutions(lvl, 2)
@@ -291,13 +291,16 @@ func _test_builder_spread() -> void:
 		_check(int(m.get("tier", 0)) == lvl.tier, "%s stored tier == measured tier" % label)
 		var codes: PackedStringArray = BoringFilter.reasons(lvl)
 		_check(codes.is_empty(), "%s not boring %s" % [label, str(codes)])
-		_check(absi(lvl.tier - target) <= 1, "%s tier within +-1 of target" % label)
+		# Tiny boards cannot reach the sawtooth's harder targets (a 5x5 peak) - allow 2 there.
+		var tol: int = 2 if lvl.width * lvl.height <= 36 else 1
+		_check(absi(lvl.tier - target) <= tol, "%s tier within +-%d of target" % [label, tol])
 		if lvl.tier == target:
 			tier_hits += 1
 		if not bool(st.get("fallback", false)):
-			_check(_count_obstacles(lvl) == LevelPlan.obstacles(n), "%s obstacles == plan (%d)" % [label, LevelPlan.obstacles(n)])
-			_check(_kinds_of(lvl) == _expected_cats(LevelPlan.kinds(n)),
-					"%s kinds %s == plan %s" % [label, str(_kinds_of(lvl)), str(LevelPlan.kinds(n))])
+			var plan_p: GenParams = LevelPlan.params(n)
+			_check(_count_obstacles(lvl) == plan_p.obstacles, "%s obstacles == plan (%d)" % [label, plan_p.obstacles])
+			_check(_kinds_of(lvl) == _expected_cats(plan_p.kinds),
+					"%s kinds %s == plan %s" % [label, str(_kinds_of(lvl)), str(plan_p.kinds)])
 	if count > 0:
 		print("INFO: spread tier match %d / %d (%.0f%%)" % [tier_hits, count, 100.0 * tier_hits / count])
 	if small_count > 0:

@@ -70,7 +70,7 @@ func _ready() -> void:
 	refresh()
 	_start_music(Rooms.room_index(GameState.current_level), Palette.is_night())
 	# Build the level behind PLAY while the player looks at the menu (worker thread).
-	LevelRepository.prebuild(GameState.current_level)
+	LevelRepository.prebuild(GameState.current_level, current_help())
 
 
 func _exit_tree() -> void:
@@ -342,6 +342,16 @@ func _refresh_texts() -> void:
 
 ## True when the saved unfinished board belongs to `level_number` and has at least one blanket the
 ## player placed (pre-placed sleepy blankets do not count).
+## Help level the level behind PLAY is built with: the one stored with a board in progress, else the
+## current invisible help level (Day 13).
+static func current_help() -> int:
+	var saved: Variant = SaveManager.get_value("board_in_progress", null)
+	if saved is Dictionary and int((saved as Dictionary).get("level_number", -1)) == GameState.current_level \
+			and (saved as Dictionary).has("help"):
+		return int((saved as Dictionary).get("help", 0))
+	return InvisibleHelp.help_level()
+
+
 static func has_board_in_progress(level_number: int) -> bool:
 	var saved: Variant = SaveManager.get_value("board_in_progress", null)
 	if not saved is Dictionary:
@@ -349,6 +359,8 @@ static func has_board_in_progress(level_number: int) -> bool:
 	var d: Dictionary = saved as Dictionary
 	if int(d.get("level_number", -1)) != level_number:
 		return false
+	if level_number > LevelRepository.handmade_count() and int(d.get("plan", -1)) != LevelPlan.VERSION:
+		return false   # made by an older level mapping: that board no longer exists
 	var list: Variant = d.get("blankets", [])
 	if not list is Array:
 		return false
@@ -389,8 +401,8 @@ static func _known_tier(level_number: int) -> int:
 	var level: LevelData = null
 	if level_number >= 1 and level_number <= LevelRepository.handmade_count():
 		level = LevelData.load_file("%slevel_%03d.json" % [LevelRepository.HANDMADE_DIR, level_number])
-	elif level_number >= 1 and FileAccess.file_exists(LevelRepository.cache_path(level_number)):
-		level = LevelRepository.load_cached(level_number)
+	elif level_number >= 1 and FileAccess.file_exists(LevelRepository.cache_path(level_number, current_help())):
+		level = LevelRepository.load_cached(level_number, current_help())
 	if level == null:
 		return 0
 	return clampi(level.tier, 1, 10)
@@ -605,7 +617,7 @@ func _on_level_changed(_level: int) -> void:
 	_refresh_texts()
 	_refresh_room()
 	_refresh_tier_chip()
-	LevelRepository.prebuild(GameState.current_level)
+	LevelRepository.prebuild(GameState.current_level, current_help())
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -622,7 +634,7 @@ func _on_save_updated() -> void:
 func _on_tier_poll() -> void:
 	if not is_inside_tree():
 		return
-	if FileAccess.file_exists(LevelRepository.cache_path(GameState.current_level)):
+	if FileAccess.file_exists(LevelRepository.cache_path(GameState.current_level, current_help())):
 		_refresh_tier_chip()
 		_refresh_texts()
 

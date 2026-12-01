@@ -1051,3 +1051,90 @@ serersen bir kare boşta kalır."), HINT_RULE ("Look at this cat's own rule." / 
 HINT_LOOKAHEAD ("Think a little ahead: one way leads to a dead end." / "Biraz ileriyi düşün: bu yol çıkmaza gider."),
 HINT_SHOW ("Show (%d)" / "Göster (%d)"), HINT_PLACE ("Place it" / "Ser"), HINT_LIFT ("Lift it" / "Kaldır"),
 SOON ("soon" / "yakında").
+
+---
+
+# Day 13 — Level rhythm: sawtooth, Big Bed, Room Finale, invisible help
+
+Design reference: 7.5 (10-level sawtooth), 6.2 (Big Bed every 10th level: one size taller board, 3x reward, special
+wave), 6.3 / 8.6 (Room Finale every 50th: the room's biggest and fanciest board, usually SHAPED — finals may be shaped
+before 501, regular shaped boards only from 501 — one tier harder, 3x reward, final celebration, room owner's
+thank-you card), 7.6 (invisible help: quarter tiers, max one tier easier / three quarters harder, at most one step
+per level, eases back to normal in a new room, same level number + same help level = same level on every device),
+15.4 (3 hints in one level -> the next level a bit easier). Rewards (fish) are Day 17: only flag them now.
+
+## Level identity
+A level is identified by (n, help). `help` is an int in quarter tiers, -4..+3 (InvisibleHelp). `LevelPlan.VERSION`
+becomes 2 (mapping changes). Cache: `user://levels/v2/<n>_h<help>.json` (help 0 -> "<n>_h0").
+
+## LevelData addition
+`var tag: String = ""` — "", "intro", "breath", "peak", "big_bed", "finale". JSON key "tag" (written only if not "").
+
+## LevelPlan changes (`res://scripts/core/level_plan.gd`)
+```gdscript
+const VERSION := 2
+static func level_tag(n: int) -> String
+	# n <= 5: ""; n % 50 == 0: "finale"; n % 10 == 0: "big_bed"; kind intro level or the two after: "intro";
+	# position p = (n - 1) % 10 + 1: p == 5 -> "breath", p == 9 -> "peak"; else ""
+static func tier_offset_quarters(n: int) -> int
+	# sawtooth 7.5 by p: [0, 0, +2, +2, -4, 0, +4, +2, +6, +2] quarters (p = 1..10; p 10 = Big Bed)
+	# intro level -6, the two after -2 (replace the sawtooth offset); finale +4
+static func target_tier_q(n: int, help: int = 0) -> int
+	# quarter tiers: 4 * base target_tier(n) + tier_offset_quarters(n) + clamp(help, -4, 3); clamped to [4, 40]
+	# (T1..T10); only finals may exceed 4*9
+static func board_size_for(n: int) -> Vector2i
+	# board_size(n) (unchanged smooth base) adjusted: breath one SIZE_LADDER step smaller; big_bed height + 2;
+	# finale: rectangular = two ladder steps bigger than the room's largest base size; shaped = the ladder size whose ~62% playable part is 1.1x that board (impl note)
+static func shape_for(n: int) -> String   # "" or a ShapeLibrary name; finals only before 501 (always shaped from room 2
+	# on; room 1 finale may stay rectangular), from 501 also ~1 in 6 regular levels (Marrakesh room introduces it)
+static func params(n: int, attempt: int = 0, help: int = 0) -> GenParams   # uses board_size_for, shape mask, kinds
+```
+`board_size(n)` keeps its Day 7 meaning (smooth base growth) so test_plan's smoothness test stays valid.
+
+## `res://scripts/core/shape_library.gd` — `class_name ShapeLibrary` (static)
+```gdscript
+const NAMES: Array[String] = ["heart", "cat_head", "paw", "fish", "moon", "cup", "house", "star", "cloud", "leaf"]
+static func mask(name: String, width: int, height: int) -> PackedStringArray   # rows of "." / "_" for GenParams.mask_rows
+static func room_shapes(room_index: int) -> Array[String]                      # 2-3 shapes that fit the room theme (6.4)
+```
+Silhouettes are recognisable, 4-connected, keep >= 50% of the rectangle playable (Day 13 impl: 70% made every shape a blob), no playable cell with fewer than 2
+playable neighbours, symmetric where natural; deterministic (pure functions of name and size).
+
+## Difficulty / LevelBuilder
+- `Difficulty.score_for_tier_q(q: int) -> float`: target score for a quarter tier (piecewise linear between the
+  midpoints of the TIER_BOUNDS bands; inverse of tier_for_score at whole tiers).
+- `LevelBuilder.build(n: int, help: int = 0) -> LevelData`: target = score_for_tier_q(LevelPlan.target_tier_q(n, help));
+  accept the candidate whose score is closest to the target among acceptable ones (same acceptability rules as Day 7;
+  lookahead allowed when target tier >= 7); early accept when |score - target| <= 6% of target after at least 4
+  attempts. Sets level.id "lvl_%d" % n (help in the cache name only), level.tier = measured tier, level.tag.
+- `LevelRepository.load_level(n, help := 0)`, `prebuild(n, help := 0)`, `load_cached(n, help := 0)`,
+  `cache_path(n, help := 0)`.
+
+## `res://scripts/core/invisible_help.gd` — `class_name InvisibleHelp` (static, save key "help_level", int)
+```gdscript
+const MIN_Q := -4
+const MAX_Q := 3
+const EXPECTED_SEC := [45, 75, 112, 150, 210, 270, 345, 420, 540, 660]   # T1..T10 (7.1 targets)
+static func help_level() -> int
+static func update_after(level_number: int, tier: int, session: LevelSession) -> int   # returns the new level
+```
+Rules after each completed level (uses Progress.recent(5) which already includes this level): struggling = average
+time ratio (ms / expected) over the last 5 > 1.6, OR hints used in the last 5 >= 3, OR this level used >= 3 hints
+-> step -1. Flying = last 5 all hintless AND average ratio < 0.6 (needs 5 results) -> step +1. Otherwise if the
+level is the first 3 of a new room (level_in_room <= 3) step one toward 0. One step per level max; clamp. Levels
+1..5 never change it.
+
+## Ceremony (UI)
+- GameScreen title gets a small chip after the tier for tags: big_bed -> tr("BIG_BED"), finale -> tr("ROOM_FINALE")
+  (other tags show nothing — the rhythm stays invisible).
+- Big Bed win: before the end scene, the blankets "unfold" again one after another in a wave (reuse BoardView place
+  animation via `BoardView.play_wave(order: Array[Rect2i], step: float)`).
+- Peak win: the end scene plays ~40% longer and the result card shows tr("PEAK_DONE").
+- Finale win: after the end scene, a RoomOwnerCard (`res://scripts/ui/room_owner_card.gd`, class RoomOwnerCard extends
+  Control, `open(room_index: int)`, signal closed) shows the owner's one-sentence handwritten-style thank you
+  (tr("OWNER_%d" % (room_index + 1))) on a paper card, then the result card.
+- Result card: big_bed and finale show tr("REWARD_X3") under the title.
+New strings (en + tr): BIG_BED (Big Bed / Büyük Yatak), ROOM_FINALE (Room Finale / Oda Finali), PEAK_DONE (You did
+it! / Başardın!), REWARD_X3 (Triple reward! / 3 kat ödül!), OWNER_1..OWNER_24 (one warm sentence each, signed by the
+room's owner, ending with "Sleep Keeper" / "Uyku Bekçisi", e.g. library: "Kitaplarım hiç bu kadar sessiz olmamıştı.
+Teşekkürler, Uyku Bekçisi."). Rooms list: section 8.5.

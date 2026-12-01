@@ -40,6 +40,11 @@ var complete_overlay: LevelCompleteOverlay
 var won: bool = false
 var session: LevelSession = null   # play time and counters of this attempt (saved with the board)
 var _played_level: int = 0
+var _help: int = 0   # Day 13 invisible help level this board was built with
+var owner_card: RoomOwnerCard = null
+var _owner_card_done: bool = false
+const BIG_BED_WAVE_STEP := 0.06
+const PEAK_END_SPEED := 0.7   # the peak level's end scene plays ~40% longer (design 7.5)
 var _app_paused: bool = false      # app in background / window lost focus
 var _exiting: bool = false
 var _gesture_pending: bool = false # a touch began; its blanket_placed/removed has not arrived yet
@@ -140,6 +145,9 @@ func _build_ui() -> void:
 	level_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	level_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# Never let a long title widen the top bar off screen (narrow phones, long translations).
+	level_label.clip_text = true
+	level_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	level_label.add_theme_font_size_override("font_size", LEVEL_FONT_SIZE)
 	top_bar.add_child(level_label)
 
@@ -249,6 +257,12 @@ func _build_ui() -> void:
 	complete_overlay.visibility_changed.connect(_on_overlay_visibility_changed)
 	add_child(complete_overlay)
 
+	# Day 13: the room owner's thank-you card after a room finale (above the result card).
+	owner_card = RoomOwnerCard.new()
+	owner_card.name = "RoomOwnerCard"
+	owner_card.closed.connect(_on_owner_card_closed)
+	add_child(owner_card)
+
 
 func _make_action_button(node_name: String) -> Button:
 	var btn: Button = Button.new()
@@ -273,12 +287,27 @@ func _disconnect_signals() -> void:
 		Palette.theme_changed.disconnect(_on_theme_changed)
 
 
+## A saved board belongs to level n only if it was made by the current level mapping (handmade 1-5 never change).
+static func _resume_matches(saved: Variant, n: int) -> bool:
+	if not saved is Dictionary:
+		return false
+	var d: Dictionary = saved
+	if int(d.get("level_number", -1)) != n:
+		return false
+	return n <= LevelRepository.handmade_count() or int(d.get("plan", -1)) == LevelPlan.VERSION
+
+
 func _load_level() -> void:
 	_last_cat_sleep_sfx_ms = -CAT_SLEEP_SFX_COOLDOWN_MS
 	if level_end_scene != null:
 		level_end_scene.clear()
 	_played_level = GameState.current_level
-	level = LevelRepository.load_level(_played_level)
+	# Day 13: the level is (number, help level). A board in progress keeps the help level it was built with.
+	_help = InvisibleHelp.help_level()
+	var resume: Variant = SaveManager.get_value("board_in_progress", null)
+	if _resume_matches(resume, _played_level):
+		_help = int((resume as Dictionary).get("help", _help))
+	level = LevelRepository.load_level(_played_level, _help)
 	# Debug builds only: `-- level_file=res://levels/tests/kinds_box.json [demo]` opens any level file;
 	# `demo` pre-places part of the solution plus one wrong blanket (for screenshots).
 	var demo: bool = false
@@ -299,8 +328,7 @@ func _load_level() -> void:
 	# Resume an interrupted board (phone call, app closed) if it belongs to this level.
 	var saved: Variant = SaveManager.get_value("board_in_progress", null)
 	session = null
-	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id \
-			and int((saved as Dictionary).get("level_number", -1)) == _played_level:
+	if _resume_matches(saved, _played_level) and str((saved as Dictionary).get("level_id", "")) == level.id:
 		board_state.load_dict(saved as Dictionary)
 		session = _restore_session((saved as Dictionary).get("session", null))
 	if session == null:
@@ -328,7 +356,7 @@ func _load_level() -> void:
 	_refresh_buttons()
 	_setup_tutorial()
 	if _played_level > 0:
-		LevelRepository.prebuild(_played_level + 1)   # next level ready before the player gets there
+		LevelRepository.prebuild(_played_level + 1, _help)   # next level ready before the player gets there
 	# A resumed board may already be solved (e.g. saved before the win check existed).
 	if RuleChecker.is_solved(board_state):
 		_on_level_solved.call_deferred()
@@ -438,6 +466,8 @@ func _save_board() -> void:
 	var d: Dictionary = board_state.to_dict()
 	d["level_id"] = level.id
 	d["level_number"] = _played_level
+	d["help"] = _help
+	d["plan"] = LevelPlan.VERSION
 	if session != null:
 		d["session"] = session.to_dict()
 	SaveManager.set_value("board_in_progress", d)
@@ -616,6 +646,8 @@ func _on_level_solved() -> void:
 	if _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
+		var next_help: int = InvisibleHelp.update_after(_played_level, level.tier, session)
+		LevelRepository.prebuild(_played_level + 1, next_help)
 		GameState.complete_level()
 	_refresh_buttons()
 	var order: Array[CatData] = _sorted_cats()
@@ -626,6 +658,12 @@ func _on_level_solved() -> void:
 			cv.badge_warn = false
 			cv.play_sleep(i * SLEEP_WAVE_STEP)
 	var wave_wait: float = float(order.size()) * SLEEP_WAVE_STEP
+	if level.tag == "big_bed" and board_view != null:
+		# Design 6.2: the Big Bed's blankets unfold again one after another, like a wave.
+		var rects: Array[Rect2i] = level.solution.duplicate()
+		rects.sort_custom(func(a: Rect2i, b: Rect2i) -> bool: return a.position.x + a.position.y < b.position.x + b.position.y)
+		board_view.play_wave(rects, BIG_BED_WAVE_STEP)
+		wave_wait = maxf(wave_wait, float(rects.size()) * BIG_BED_WAVE_STEP + BoardView.PLACE_ANIM_SEC)
 	if wave_wait > 0.0:
 		get_tree().create_timer(wave_wait).timeout.connect(_start_level_end_scene)
 	else:
@@ -660,7 +698,7 @@ func _start_level_end_scene() -> void:
 			global_center = board_view.get_global_transform() * board_view.cell_center_local(cat.pos)
 		cat_points.append(to_end_local * global_center)
 		cv.spawn_zzz()
-	level_end_scene.play(sky_rect, cat_points)
+	level_end_scene.play(sky_rect, cat_points, PEAK_END_SPEED if level.tag == "peak" else 1.0)
 
 
 func _end_scene_sky_rect(to_end_local: Transform2D) -> Rect2:
@@ -683,7 +721,22 @@ func _end_scene_sky_rect(to_end_local: Transform2D) -> Rect2:
 func _show_complete_overlay() -> void:
 	if not is_inside_tree() or _exiting:
 		return
+	# Design 8.6: a room finale first shows the room owner's thank-you card.
+	if level != null and level.tag == "finale" and _played_level > 0 and not _owner_card_done and owner_card != null:
+		owner_card.open(Rooms.room_index(_played_level))
+		return
+	var extra: PackedStringArray = PackedStringArray()
+	if level != null and level.tag == "peak":
+		extra.append("PEAK_DONE")
+	if level != null and (level.tag == "big_bed" or level.tag == "finale"):
+		extra.append("REWARD_X3")
+	complete_overlay.set_extra(extra)
 	complete_overlay.open(_played_level, _level_title(), session.elapsed_ms if session != null else -1)
+
+
+func _on_owner_card_closed() -> void:
+	_owner_card_done = true
+	_show_complete_overlay()
 
 
 func _on_next_pressed() -> void:
@@ -693,7 +746,14 @@ func _on_next_pressed() -> void:
 func _level_title() -> String:
 	var title: String = _format_tr("LEVEL_N", _played_level if _played_level > 0 else GameState.current_level)
 	if level != null:
-		title += "  ·  " + tr("TIER_%d" % clampi(level.tier, 1, 10))
+		# Day 13: special boards show their name instead of the tier (keeps the title one short line);
+		# breath/peak stay invisible (design 7.5).
+		if level.tag == "big_bed":
+			title += "  ·  " + tr("BIG_BED")
+		elif level.tag == "finale":
+			title += "  ·  " + tr("ROOM_FINALE")
+		else:
+			title += "  ·  " + tr("TIER_%d" % clampi(level.tier, 1, 10))
 	return title
 
 

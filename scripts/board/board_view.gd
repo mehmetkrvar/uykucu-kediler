@@ -319,6 +319,34 @@ func flash_invalid(r: Rect2i) -> void:
 	queue_redraw()
 
 
+func play_wave(order: Array[Rect2i], step: float = 0.06) -> void:
+	if state == null or order.is_empty():
+		return
+	var reduced: bool = _should_reduce_motion()
+	var eff_step: float = 0.0 if reduced else maxf(step, 0.0)
+	var anim_dur: float = REDUCE_MOTION_ANIM_SEC if reduced else maxf(PLACE_ANIM_SEC, PLACE_RIPPLE_SEC)
+	var seen_ids: Dictionary[int, bool] = {}
+	var wave_idx: int = 0
+	for r: Rect2i in order:
+		for b: BlanketScript in state.blankets:
+			if b == null or b.rect != r:
+				continue
+			var bid: int = b.get_instance_id()
+			if seen_ids.has(bid):
+				break
+			seen_ids[bid] = true
+			var anim: _PlaceAnim = _PlaceAnim.new()
+			anim.elapsed = -float(wave_idx) * eff_step
+			anim.duration = anim_dur
+			anim.reduce_motion = reduced
+			_place_anims[bid] = anim
+			wave_idx += 1
+			break
+	if wave_idx > 0:
+		_sync_processing()
+		_request_redraw()
+
+
 func cat_view_at(p: Vector2i) -> CatViewScript:
 	if _cat_views.has(p):
 		return _cat_views[p]
@@ -993,15 +1021,16 @@ func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 		var bid: int = b.get_instance_id()
 		if _place_anims.has(bid):
 			var anim: _PlaceAnim = _place_anims[bid]
-			if anim.reduce_motion:
-				anim_alpha = clampf(anim.elapsed / maxf(anim.duration, 0.001), 0.0, 1.0)
-			else:
-				var st: float = clampf(anim.elapsed / PLACE_ANIM_SEC, 0.0, 1.0)
-				anim_scale = lerpf(0.9, 1.0, _ease_out_back(st))
-				anim_alpha = lerpf(0.72, 1.0, clampf(st / 0.35, 0.0, 1.0))
-				if anim.elapsed < PLACE_RIPPLE_SEC:
-					ripple_t = clampf(anim.elapsed / PLACE_RIPPLE_SEC, 0.0, 1.0)
-					ripple_elapsed = anim.elapsed
+			if anim.elapsed >= 0.0:
+				if anim.reduce_motion:
+					anim_alpha = clampf(anim.elapsed / maxf(anim.duration, 0.001), 0.0, 1.0)
+				else:
+					var st: float = clampf(anim.elapsed / PLACE_ANIM_SEC, 0.0, 1.0)
+					anim_scale = lerpf(0.9, 1.0, _ease_out_back(st))
+					anim_alpha = lerpf(0.72, 1.0, clampf(st / 0.35, 0.0, 1.0))
+					if anim.elapsed < PLACE_RIPPLE_SEC:
+						ripple_t = clampf(anim.elapsed / PLACE_RIPPLE_SEC, 0.0, 1.0)
+						ripple_elapsed = anim.elapsed
 		var show_mistake_edge: bool = show_mistakes and _mistake_marked.has(bid)
 		_draw_single_blanket(
 			b.rect,
