@@ -520,3 +520,93 @@ pair rules on full solutions. Performance targets (headless, this PC): 7x7 < 50 
 Without args: every handmade level, every sample and every `res://levels/tests/kinds_*.json` (names listed in a
 const array, no DirAccess needed). Prints one line per level: id, size, cats, validate errors, solution count
 (limit 2), ms, stored solution matches. Exit code 1 if any level is invalid or not unique.
+
+---
+
+# Day 6 — Level generator and boring-level filter
+
+Design reference: 6.1 (board sizes), 7.3 (boring filter), 3.3 (exactly one solution). Determinism matters:
+the same seed must give the identical level on every device (Day 7 maps level numbers to seeds). So: only
+use a `RandomNumberGenerator` seeded from the params, never global `randi()/randf()`, never time, never
+iterate anything whose order could differ. Difficulty measurement / tier targeting is Day 7 (not here).
+
+## `res://scripts/core/gen_params.gd` — `class_name GenParams` (RefCounted)
+```gdscript
+var seed: int = 0
+var width: int = 6
+var height: int = 6
+var tier: int = 1
+var id: String = ""                       # default "gen_<seed>"
+var obstacles: int = 0
+var mask_rows: PackedStringArray = []     # optional shape: "." playable, "_" void; size must match width/height
+var kinds: Dictionary = {}                # kind name -> count. box/long/grumpy/social/window/sleepy/mystery = cats;
+                                          # twin/mirror/kitten = PAIRS (kitten pair = one kitten + one mother)
+var min_area: int = 1
+var max_area: int = 9
+var require_kind_relevance: bool = true   # with kinds: turning special cats into normal ones must give > 1 solution
+var max_attempts: int = 300
+func to_dict() -> Dictionary
+static func from_dict(d: Dictionary) -> GenParams
+func duplicate_params() -> GenParams
+```
+
+## `res://scripts/core/board_mask.gd` — `class_name BoardMask` (static)
+```gdscript
+static func make_cells(width: int, height: int, mask_rows: PackedStringArray, obstacles: int,
+		rng: RandomNumberGenerator) -> PackedByteArray   # LevelData.CELL_* values, row-major; empty on failure
+static func playable_connected(width: int, height: int, cells: PackedByteArray) -> bool   # playable cells 4-connected
+```
+Obstacles: only on playable cells, never 4-adjacent to another obstacle, never on the outer border row/col of
+small boards (< 7x7), never leave a playable cell with zero playable neighbours, playable area stays connected.
+
+## `res://scripts/core/tiling.gd` — `class_name Tiling` (static)
+```gdscript
+static func partition(width: int, height: int, cells: PackedByteArray, rng: RandomNumberGenerator,
+		min_area: int, max_area: int, pre: Array[Rect2i] = []) -> Array[Rect2i]
+	# rectangles covering every playable cell exactly once (pre rects kept as given); empty on failure.
+	# Mixed sizes: weight areas so 2..6 are common, 1 rare, larger ones occasional; avoid long thin strips
+	# (prefer min side >= 2 when area >= 4). Must be fast: 12x16 in < 20 ms.
+static func carve_mirror_pair(width: int, height: int, cells: PackedByteArray, rng: RandomNumberGenerator,
+		area: int, taken: Array[Rect2i]) -> Array[Rect2i]
+	# [r, mirror] with r fully left of the vertical centre line (KindRules.mirror_rect), both playable and not
+	# overlapping taken; empty if impossible
+static func neighbours(rects: Array[Rect2i]) -> Array[PackedInt32Array]   # edge-touching indices per rect
+static func touches_window(width: int, height: int, cells: PackedByteArray, r: Rect2i) -> bool
+```
+
+## `res://scripts/core/boring_filter.gd` — `class_name BoringFilter` (static)
+```gdscript
+const ONE_CELL_RATIO := 0.08            # tier >= 6: 0.04; boards with < 30 playable cells: at most 1 one-cell blanket
+const SAME_SIZE_RATIO := 1.0 / 3.0      # same (w,h) in the same orientation; 2 of one size always fine
+const THIN_STRIP_RATIO := 0.25          # rects with min side 1 and area >= 3; 2 always fine; ignored with LONG cats
+const CLUSTER_MAX := 4                  # cats in any 3x3 window
+const DOMINANT_RATIO := 0.25            # largest blanket area / playable cells (boards with >= 36 playable cells)
+const AUTO_PLACED_RATIO := 0.2          # tier >= 3: cats with exactly one candidate rect at the start
+static func reasons(level: LevelData, recent_signatures: PackedStringArray = []) -> PackedStringArray
+	# uses level.solution and level.tier; returns codes: "one_cell", "same_size", "thin_strips", "cluster",
+	# "dominant", "auto_placed", "duplicate"; empty = acceptable
+static func signature(level: LevelData) -> String   # "WxH|cats|<sorted area list>"
+static func auto_placed_ratio(level: LevelData) -> float
+```
+(The "difficulty all in one corner" rule needs Day 7's logical solver and is added then.)
+
+## `res://scripts/core/level_generator.gd` — `class_name LevelGenerator` (static)
+```gdscript
+static var last_stats: Dictionary   # attempts, tilings, placements, solver_calls, ms, rejects {code: count}
+static func generate(p: GenParams, recent_signatures: PackedStringArray = []) -> LevelData   # null when attempts run out
+```
+Pipeline per attempt: BoardMask.make_cells -> pre-place special rects (mirror pairs via carve_mirror_pair,
+sleepy fixed rects) -> Tiling.partition -> choose rects for the requested kinds so the kind rule holds on the
+tiling (box: square area >= 4; long: line area >= 3; twin: two rects of identical size; kitten: edge-touching
+pair; grumpy: <= 2 neighbours; social: >= 3; window: touches the outside; mystery/sleepy: any; max 3 special
+kinds per level is the caller's job) -> place one cat per rect (random cell) -> Solver.count_solutions(2);
+while 2: take the second solution (Solver.solve_all) and move one cat whose rect differs to a cell of its own
+rect that kills that alternative (up to ~12 moves), else re-place / re-tile -> kind relevance check ->
+BoringFilter.reasons -> accept. Numbers come from the rect areas; groups numbered 1, 2, ... per pair.
+The resulting LevelData has id, tier, cells, cats, fixed (sleepy), solution, and passes validate().
+Performance targets (average, headless): 6x6 < 150 ms, 8x8 < 500 ms, 10x10 < 2 s.
+
+## `res://scripts/tools/gen_batch.gd` (CLI)
+`godot --headless --path . --script res://scripts/tools/gen_batch.gd -- count=20 w=8 h=8 seed=1 obstacles=2 kinds=box:1,twin:1 tier=3 out=user://gen/`
+One line per level (id, size, cats, attempts, ms, area histogram) plus a summary (avg/max ms, reject counts).
+With `out=` writes each level JSON (LevelData.to_dict) to that folder. Exit 1 if any level failed.
