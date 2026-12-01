@@ -8,6 +8,9 @@ const SAVE_DEBOUNCE_SECONDS := 0.5
 signal saved
 
 var save_path: String = SAVE_PATH
+## false = play without saving anything (debug builds, launch with `-- nosave`): starts from a fresh
+## default save (level 1) in memory and never writes save.json.
+var persist: bool = true
 
 var _data: Dictionary = {}
 var _dirty: bool = false
@@ -20,6 +23,11 @@ func _ready() -> void:
 	_debounce_timer.wait_time = SAVE_DEBOUNCE_SECONDS
 	_debounce_timer.timeout.connect(_on_debounce_timeout)
 	add_child(_debounce_timer)
+	if OS.is_debug_build() and OS.get_cmdline_user_args().has("nosave"):
+		persist = false
+		_data = _default_data()
+		print("SaveManager: nosave mode - starting fresh, nothing will be written.")
+		return
 	load_data()
 
 
@@ -67,6 +75,9 @@ func backup_path() -> String:
 
 func save_data(data: Dictionary) -> void:
 	_data = data.duplicate(true)
+	if not persist:
+		_dirty = false
+		return
 	if _debounce_timer != null and not _debounce_timer.is_stopped():
 		_debounce_timer.stop()
 
