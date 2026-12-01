@@ -21,11 +21,13 @@ func _run() -> void:
 	var start_level: int = int(gs.current_level)
 	var play: Button = current_scene.get("play_button") as Button
 	_check(play != null and not play.text.is_empty(), "play button text: %s" % (play.text if play else ""))
+	# Start from an empty board; the real in-progress board is restored at the end.
+	var saved_board: Variant = sm.get_value("board_in_progress", null)
+	sm.set_value("board_in_progress", null)
 	play.pressed.emit()
 
 	await create_timer(STEP_WAIT).timeout
 	_check(_scene_name() == "GameScreen", "game screen after PLAY (scene=%s)" % _scene_name())
-	var saved_board: Variant = sm.get_value("board_in_progress", null)
 	await _check_drawing(current_scene)
 	await _check_undo_restart(current_scene)
 	await _check_solve(current_scene)
