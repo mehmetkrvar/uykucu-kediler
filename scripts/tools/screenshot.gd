@@ -11,7 +11,11 @@ func _run() -> void:
 	var scene_path: String = args[0] if args.size() > 0 else "res://scenes/main_menu.tscn"
 	var out_path: String = args[1] if args.size() > 1 else "user://screenshot.png"
 	change_scene_to_file(scene_path)
-	await create_timer(1.0).timeout
+	var wait_sec: float = 1.0
+	for a: String in OS.get_cmdline_user_args():
+		if a.begins_with("wait="):
+			wait_sec = float(a.substr(5))
+	await create_timer(wait_sec).timeout
 	await RenderingServer.frame_post_draw
 	var img: Image = root.get_texture().get_image()
 	img.save_png(out_path)

@@ -16,6 +16,10 @@ const BLINK_MAX_SEC: float = 6.0
 const BLINK_DURATION_SEC: float = 0.14
 const LOOK_UP_DURATION_SEC: float = 0.7
 const YAWN_DURATION_SEC: float = 0.8
+const EAR_FLICK_WAIT_SEC: float = 0.95
+const EAR_FLICK_MAX_RAD: float = 0.24
+const BREATH_MAX_SCALE: float = 1.03
+const BREATH_HALF_CYCLE_SEC: float = 1.5
 
 const FUR_PALETTE: Array[Color] = [
 	Color("#FFF6E5"), # warm cream
@@ -28,6 +32,11 @@ const FUR_PALETTE: Array[Color] = [
 
 var cat: CatDataScript = null
 var state: State = State.WAITING
+var badge_text: String = "":
+	set(value):
+		if badge_text != value:
+			badge_text = value
+			queue_redraw()
 
 var _blink_timer: Timer = null
 var _is_blinking: bool = false
@@ -39,6 +48,27 @@ var _reaction_amount: float = 0.0:
 			queue_redraw()
 var _reaction_timer: Timer = null
 var _reaction_tween: Tween = null
+var _ear_flick_timer: Timer = null
+var _ear_flick_tween: Tween = null
+var _ear_flick_angle: float = 0.0:
+	set(value):
+		if not is_equal_approx(_ear_flick_angle, value):
+			_ear_flick_angle = value
+			queue_redraw()
+var _ear_flick_side: int = 1
+var _breath_tween: Tween = null
+var _breath_scale: float = 1.0:
+	set(value):
+		if not is_equal_approx(_breath_scale, value):
+			_breath_scale = value
+			queue_redraw()
+var _sleep_delay_tween: Tween = null
+var _settle_tween: Tween = null
+var _settle_scale: Vector2 = Vector2.ONE:
+	set(value):
+		if not _settle_scale.is_equal_approx(value):
+			_settle_scale = value
+			queue_redraw()
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -66,16 +96,27 @@ func _ready() -> void:
 	_reaction_timer.timeout.connect(_on_reaction_timeout)
 	add_child(_reaction_timer)
 
+	_ear_flick_timer = Timer.new()
+	_ear_flick_timer.name = "EarFlickTimer"
+	_ear_flick_timer.one_shot = true
+	_ear_flick_timer.timeout.connect(_on_ear_flick_timeout)
+	add_child(_ear_flick_timer)
+
 	if _reaction != _Reaction.NONE:
 		var dur: float = YAWN_DURATION_SEC if _reaction == _Reaction.YAWN else LOOK_UP_DURATION_SEC
 		_start_reaction(_reaction, dur)
 
+	_sync_state_animations()
 	_schedule_next_blink(true)
 	queue_redraw()
 
 
 func _exit_tree() -> void:
 	_kill_reaction_tween()
+	_kill_breath_tween()
+	_kill_ear_flick_tween()
+	_kill_sleep_delay_tween()
+	_kill_settle_tween()
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if palette_node.theme_changed.is_connected(_on_theme_changed):
@@ -88,6 +129,7 @@ func setup(c: CatDataScript) -> void:
 
 
 func set_state(s: State) -> void:
+	_kill_sleep_delay_tween()
 	if state == s:
 		return
 	state = s
@@ -95,7 +137,23 @@ func set_state(s: State) -> void:
 		_is_blinking = false
 	if state == State.SLEEPING:
 		_clear_reaction()
+	else:
+		_stop_settle_bounce()
+	_sync_state_animations()
 	queue_redraw()
+
+
+func play_sleep(delay: float) -> void:
+	_kill_sleep_delay_tween()
+	if not is_inside_tree():
+		set_state(State.SLEEPING)
+		return
+	if delay <= 0.0:
+		_execute_play_sleep()
+		return
+	_sleep_delay_tween = create_tween()
+	_sleep_delay_tween.tween_interval(delay)
+	_sleep_delay_tween.tween_callback(_execute_play_sleep)
 
 
 func look_up() -> void:
@@ -108,6 +166,126 @@ func yawn() -> void:
 	if state == State.SLEEPING:
 		return
 	_start_reaction(_Reaction.YAWN, YAWN_DURATION_SEC)
+
+
+func _execute_play_sleep() -> void:
+	_sleep_delay_tween = null
+	set_state(State.SLEEPING)
+	_trigger_settle_bounce()
+
+
+func _trigger_settle_bounce() -> void:
+	_kill_settle_tween()
+	_settle_scale = Vector2.ONE
+	if not is_inside_tree() or _should_reduce_motion():
+		return
+	_settle_tween = create_tween()
+	_settle_tween.tween_property(self, "_settle_scale", Vector2(1.10, 0.90), 0.08) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_settle_tween.tween_property(self, "_settle_scale", Vector2(0.97, 1.04), 0.11) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_settle_tween.tween_property(self, "_settle_scale", Vector2.ONE, 0.13) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _stop_settle_bounce() -> void:
+	_kill_settle_tween()
+	_settle_scale = Vector2.ONE
+
+
+func _kill_sleep_delay_tween() -> void:
+	if _sleep_delay_tween != null and _sleep_delay_tween.is_valid():
+		_sleep_delay_tween.kill()
+	_sleep_delay_tween = null
+
+
+func _kill_settle_tween() -> void:
+	if _settle_tween != null and _settle_tween.is_valid():
+		_settle_tween.kill()
+	_settle_tween = null
+
+
+func _sync_state_animations() -> void:
+	if state == State.SLEEPING:
+		_stop_ear_flick()
+		_start_breathing()
+	elif state == State.RESTLESS:
+		_stop_breathing()
+		_start_ear_flick_schedule()
+	else:
+		_stop_breathing()
+		_stop_ear_flick()
+
+
+func _start_breathing() -> void:
+	_kill_breath_tween()
+	_breath_scale = 1.0
+	if state != State.SLEEPING or not is_inside_tree() or _should_reduce_motion():
+		return
+	_breath_tween = create_tween()
+	_breath_tween.set_loops()
+	_breath_tween.tween_property(self, "_breath_scale", BREATH_MAX_SCALE, BREATH_HALF_CYCLE_SEC) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_breath_tween.tween_property(self, "_breath_scale", 1.0, BREATH_HALF_CYCLE_SEC) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _stop_breathing() -> void:
+	_kill_breath_tween()
+	_breath_scale = 1.0
+
+
+func _kill_breath_tween() -> void:
+	if _breath_tween != null and _breath_tween.is_valid():
+		_breath_tween.kill()
+	_breath_tween = null
+
+
+func _start_ear_flick_schedule() -> void:
+	_stop_ear_flick()
+	if state != State.RESTLESS or not is_inside_tree() or _should_reduce_motion():
+		return
+	if _ear_flick_timer != null:
+		_ear_flick_timer.start(EAR_FLICK_WAIT_SEC)
+
+
+func _stop_ear_flick() -> void:
+	_kill_ear_flick_tween()
+	if _ear_flick_timer != null:
+		_ear_flick_timer.stop()
+	_ear_flick_angle = 0.0
+
+
+func _kill_ear_flick_tween() -> void:
+	if _ear_flick_tween != null and _ear_flick_tween.is_valid():
+		_ear_flick_tween.kill()
+	_ear_flick_tween = null
+
+
+func _on_ear_flick_timeout() -> void:
+	if state != State.RESTLESS or not is_inside_tree() or _should_reduce_motion():
+		_ear_flick_angle = 0.0
+		return
+	_kill_ear_flick_tween()
+	_ear_flick_tween = create_tween()
+	_ear_flick_tween.tween_property(self, "_ear_flick_angle", EAR_FLICK_MAX_RAD, 0.06) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_ear_flick_tween.tween_property(self, "_ear_flick_angle", -EAR_FLICK_MAX_RAD * 0.35, 0.07) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_ear_flick_tween.tween_property(self, "_ear_flick_angle", EAR_FLICK_MAX_RAD * 0.55, 0.06) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_ear_flick_tween.tween_property(self, "_ear_flick_angle", 0.0, 0.09) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_ear_flick_tween.tween_callback(_on_ear_flick_finished)
+
+
+func _on_ear_flick_finished() -> void:
+	_ear_flick_tween = null
+	_ear_flick_angle = 0.0
+	_ear_flick_side = -_ear_flick_side
+	if state == State.RESTLESS and is_inside_tree() and not _should_reduce_motion():
+		if _ear_flick_timer != null:
+			_ear_flick_timer.start(EAR_FLICK_WAIT_SEC)
 
 
 func _start_reaction(kind: _Reaction, duration: float) -> void:
@@ -192,6 +370,8 @@ func _schedule_next_blink(initial: bool) -> void:
 
 
 func _should_reduce_motion() -> bool:
+	if not is_inside_tree():
+		return false
 	var sm: Node = get_node_or_null("/root/SaveManager")
 	if sm != null and sm.has_method("get_value"):
 		return bool(sm.call("get_value", "settings.reduce_motion", false))
@@ -273,12 +453,24 @@ func _draw() -> void:
 	var body_scale: float = 0.90 if cat.kind == CatDataScript.Kind.KITTEN else 1.0
 	var ground_y: float = top_y + s * 0.89
 
+	var has_settle: bool = not _settle_scale.is_equal_approx(Vector2.ONE)
+	if has_settle:
+		var pivot_tx: Vector2 = Vector2(
+			cx * (1.0 - _settle_scale.x),
+			ground_y * (1.0 - _settle_scale.y)
+		)
+		draw_set_transform(pivot_tx, 0.0, _settle_scale)
+
 	_draw_shadow(Vector2(cx, ground_y), s * 0.29 * body_scale, s * 0.060 * body_scale, outline)
 	_draw_tail(cx, top_y, s, body_scale, fur, outline, lw)
 	_draw_body(cx, top_y, s, body_scale, fur, outline, lw)
 	_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw)
-	_draw_badge(cx, top_y, s, outline, lw)
-	_draw_kind_badge(cx, top_y, s, outline, lw)
+
+	if has_settle:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	var badge_half_w: float = _draw_badge(cx, top_y, s, outline, lw)
+	_draw_kind_badge(cx, top_y, s, badge_half_w, outline, lw)
 	if state == State.SLEEPING:
 		_draw_sleep_z(cx, top_y, s, outline)
 
@@ -347,9 +539,13 @@ func _draw_body(
 	outline: Color,
 	lw: float
 ) -> void:
-	var body_y: float = top_y + s * (0.765 if state == State.SLEEPING else 0.75)
-	var rx: float = s * (0.285 if state == State.SLEEPING else 0.262) * body_scale
-	var ry: float = s * (0.148 if state == State.SLEEPING else 0.158) * body_scale
+	var breath: float = _breath_scale if state == State.SLEEPING else 1.0
+	var base_body_y: float = top_y + s * (0.765 if state == State.SLEEPING else 0.75)
+	var base_rx: float = s * (0.285 if state == State.SLEEPING else 0.262) * body_scale
+	var base_ry: float = s * (0.148 if state == State.SLEEPING else 0.158) * body_scale
+	var rx: float = base_rx * breath
+	var ry: float = base_ry * breath
+	var body_y: float = base_body_y - (ry - base_ry) * 0.65
 	var body_center: Vector2 = Vector2(cx, body_y)
 
 	var body_pts: PackedVector2Array = _ellipse_points(body_center, rx, ry, 28)
@@ -370,8 +566,8 @@ func _draw_body(
 	# Two tiny tucked front paws at the base of the loaf.
 	var paw_rx: float = s * 0.062 * body_scale
 	var paw_ry: float = s * 0.042 * body_scale
-	var paw_y: float = body_y + ry * 0.78
-	var paw_dx: float = rx * 0.40
+	var paw_y: float = base_body_y + base_ry * 0.78
+	var paw_dx: float = base_rx * 0.40
 	var paw_col: Color = fur.lightened(0.22)
 	for side: float in [-1.0, 1.0]:
 		var paw_center: Vector2 = Vector2(cx + side * paw_dx, paw_y)
@@ -391,9 +587,14 @@ func _draw_head_and_face(
 ) -> void:
 	var look_amt: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
 	var yawn_amt: float = _reaction_amount if _reaction == _Reaction.YAWN else 0.0
+	var breath_phase: float = (
+		clampf((_breath_scale - 1.0) / (BREATH_MAX_SCALE - 1.0), 0.0, 1.0)
+		if state == State.SLEEPING
+		else 0.0
+	)
 
 	var head_y_frac: float = 0.635 if state == State.SLEEPING else 0.615
-	head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt
+	head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt + 0.007 * breath_phase
 	var hc: Vector2 = Vector2(cx, top_y + s * head_y_frac)
 	var rx: float = s * 0.238 * body_scale * (1.0 + 0.035 * yawn_amt)
 	var ry: float = s * 0.180 * body_scale * (1.0 + 0.02 * look_amt)
@@ -407,9 +608,20 @@ func _draw_head_and_face(
 	var left_tip: Vector2
 	var right_tip: Vector2
 	if state == State.RESTLESS:
-		# Flattened "airplane" ears pinned sideways/back.
+		# Flattened "airplane" ears pinned sideways/back, with periodic ear flick rotation.
 		left_tip = hc + Vector2(-rx * 1.24, -ry * 0.84)
 		right_tip = hc + Vector2(rx * 1.24, -ry * 0.84)
+		if not is_zero_approx(_ear_flick_angle):
+			var left_base: Vector2 = (
+				_ellipse_pt(hc, rx, ry, t_l_outer) + _ellipse_pt(hc, rx, ry, t_l_inner)
+			) * 0.5
+			var right_base: Vector2 = (
+				_ellipse_pt(hc, rx, ry, t_r_inner) + _ellipse_pt(hc, rx, ry, t_r_outer)
+			) * 0.5
+			var left_weight: float = 1.0 if _ear_flick_side < 0 else 0.55
+			var right_weight: float = 1.0 if _ear_flick_side > 0 else 0.55
+			left_tip = _rotate_point(left_tip, left_base, _ear_flick_angle * left_weight)
+			right_tip = _rotate_point(right_tip, right_base, -_ear_flick_angle * right_weight)
 	elif state == State.SLEEPING:
 		# Soft slightly relaxed ears.
 		left_tip = hc + Vector2(-rx * 0.84, -ry * 1.34)
@@ -604,49 +816,93 @@ func _draw_head_and_face(
 		draw_polyline(right_m, outline, mouth_w, true)
 
 
+func _badge_label() -> String:
+	if not badge_text.is_empty():
+		return badge_text
+	if cat == null:
+		return ""
+	return "?" if cat.kind == CatDataScript.Kind.MYSTERY else str(cat.number)
+
+
 func _draw_badge(
 	cx: float,
 	top_y: float,
 	s: float,
 	outline: Color,
 	lw: float
-) -> void:
+) -> float:
 	var badge_r: float = clampf(s * 0.16, 11.2, 20.5)
 	var badge_c: Vector2 = Vector2(cx, top_y + maxf(s * 0.195, badge_r + 3.0))
+	var label: String = _badge_label()
+	var font: Font = ThemeDB.fallback_font
+	var is_pill: bool = label.length() > 1
 
 	var fill: Color = _badge_fill_color()
-	if cat.kind == CatDataScript.Kind.MYSTERY:
+	if badge_text.is_empty() and cat.kind == CatDataScript.Kind.MYSTERY:
 		# Subtle lavender tint on the badge for mystery cats while keeping high contrast.
 		fill = fill.lerp(Color("#DDD0F7"), 0.35)
 
-	# Soft drop shadow under badge for separation over any blanket.
-	draw_circle(badge_c + Vector2(0.0, maxf(s * 0.014, 1.0)), badge_r, Color(outline.r, outline.g, outline.b, 0.18))
-	draw_circle(badge_c, badge_r, fill)
-	draw_arc(badge_c, badge_r, 0.0, TAU, 32, outline, lw, true)
+	var font_size: int = maxi(int(round(badge_r * 1.40)), 12)
+	var text_size: Vector2 = Vector2.ZERO
+	var pill_h: float = badge_r * 2.0
+	var pill_w: float = pill_h
 
-	var label: String = "?" if cat.kind == CatDataScript.Kind.MYSTERY else str(cat.number)
-	var font: Font = ThemeDB.fallback_font
-	if font == null:
-		return
+	if is_pill:
+		var scale_factor: float = 1.06 if label.length() <= 3 else 0.94
+		font_size = maxi(int(round(badge_r * scale_factor)), 10)
+		var pad_x: float = maxf(badge_r * 0.56, 6.0)
+		var max_pill_w: float = maxf(size.x - 6.0, pill_h)
+		if font != null:
+			text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+			while font_size > 9 and text_size.x + pad_x * 2.0 > max_pill_w:
+				font_size -= 1
+				text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+			pill_w = clampf(maxf(pill_h, text_size.x + pad_x * 2.0), pill_h, max_pill_w)
+		else:
+			pill_w = minf(pill_h * 1.55, max_pill_w)
 
-	var size_scale: float = 1.40 if label.length() == 1 else 1.12
-	var font_size: int = maxi(int(round(badge_r * size_scale)), 12)
-	var text_size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
-	var ascent: float = font.get_ascent(font_size)
-	var descent: float = font.get_descent(font_size)
-	var text_pos: Vector2 = Vector2(
-		badge_c.x - text_size.x * 0.5,
-		badge_c.y + (ascent - descent) * 0.44
-	)
-	# Subtle 1 px same-color stroke makes digits look warm and bold at small cell sizes.
-	draw_string_outline(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 1, outline)
-	draw_string(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, outline)
+		var pill_rect: Rect2 = Rect2(
+			Vector2(badge_c.x - pill_w * 0.5, badge_c.y - pill_h * 0.5),
+			Vector2(pill_w, pill_h)
+		)
+		var shadow_offset: Vector2 = Vector2(0.0, maxf(s * 0.014, 1.0))
+		var shadow_rect: Rect2 = Rect2(pill_rect.position + shadow_offset, pill_rect.size)
+		var shadow_pts: PackedVector2Array = _pill_points(shadow_rect, badge_r)
+		draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, 0.18))
+		var pill_pts: PackedVector2Array = _pill_points(pill_rect, badge_r)
+		draw_colored_polygon(pill_pts, fill)
+		draw_polyline(_close_polyline(pill_pts), outline, lw, true)
+	else:
+		if font != null:
+			text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+		# Soft drop shadow under badge for separation over any blanket.
+		draw_circle(
+			badge_c + Vector2(0.0, maxf(s * 0.014, 1.0)),
+			badge_r,
+			Color(outline.r, outline.g, outline.b, 0.18)
+		)
+		draw_circle(badge_c, badge_r, fill)
+		draw_arc(badge_c, badge_r, 0.0, TAU, 32, outline, lw, true)
+
+	if font != null and not label.is_empty():
+		var ascent: float = font.get_ascent(font_size)
+		var descent: float = font.get_descent(font_size)
+		var text_pos: Vector2 = Vector2(
+			badge_c.x - text_size.x * 0.5,
+			badge_c.y + (ascent - descent) * 0.44
+		)
+		# Subtle 1 px same-color stroke makes digits look warm and bold at small cell sizes.
+		draw_string_outline(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 1, outline)
+		draw_string(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, outline)
+
+	return pill_w * 0.5
 
 
 func _draw_kind_badge(
 	cx: float,
 	top_y: float,
 	s: float,
+	badge_half_w: float,
 	outline: Color,
 	lw: float
 ) -> void:
@@ -657,8 +913,8 @@ func _draw_kind_badge(
 	var mini_r: float = clampf(s * 0.10, 7.0, 12.8)
 	var badge_y: float = top_y + maxf(s * 0.195, badge_r + 3.0)
 	var gap: float = maxf(s * 0.024, 1.5)
-	var mini_x: float = cx - badge_r - mini_r - gap
-	mini_x = maxf(mini_x, mini_r + 4.0)
+	var mini_x: float = cx - badge_half_w - mini_r - gap
+	mini_x = maxf(mini_x, mini_r + 3.0)
 	var c: Vector2 = Vector2(mini_x, badge_y)
 
 	var fill: Color = _badge_fill_color()
@@ -836,3 +1092,22 @@ func _sample_cubic_bezier(
 			+ (3.0 * u * t * t) * p2 \
 			+ (t * t * t) * p3
 	return pts
+
+
+func _pill_points(rect: Rect2, radius: float) -> PackedVector2Array:
+	var r: float = minf(radius, minf(rect.size.x, rect.size.y) * 0.5)
+	var pts: PackedVector2Array = PackedVector2Array()
+	var segs: int = 12
+	var right_c: Vector2 = Vector2(rect.end.x - r, rect.position.y + r)
+	var left_c: Vector2 = Vector2(rect.position.x + r, rect.position.y + r)
+	for i: int in range(segs + 1):
+		var ang: float = lerpf(-PI * 0.5, PI * 0.5, float(i) / float(segs))
+		pts.append(right_c + Vector2(cos(ang) * r, sin(ang) * r))
+	for i: int in range(segs + 1):
+		var ang: float = lerpf(PI * 0.5, PI * 1.5, float(i) / float(segs))
+		pts.append(left_c + Vector2(cos(ang) * r, sin(ang) * r))
+	return pts
+
+
+func _rotate_point(pt: Vector2, pivot: Vector2, angle: float) -> Vector2:
+	return pivot + (pt - pivot).rotated(angle)

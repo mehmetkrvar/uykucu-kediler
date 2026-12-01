@@ -1,9 +1,12 @@
 extends Control
 
-## Standalone visual preview scene for Day 2/3 BoardView, CatView, and AreaBadge verification.
-## Builds a 6x6 LevelData with 2 obstacles, 7 cats across multiple kinds,
-## 3 placed blankets via BoardState.place(), SLEEPING and RESTLESS cat states,
-## a CORRECT 4/4 drag preview with an AreaBadge, plus look_up() and yawn() cat reactions.
+## Standalone visual preview scene for Day 2/3/4 BoardView, CatView, and AreaBadge verification.
+## Builds a 6x6 LevelData showcasing Day 4 feedback visuals:
+## - sleeping cats under OK blankets (breathing + "z"),
+## - one NO_CAT desaturated grey blanket with "?",
+## - one MULTI_CAT blanket (3 px warning border) with two RESTLESS ear-flicking cats,
+## - one WRONG_AREA cat (eyes open, pill badge_text "3/4"),
+## - plus the Day 3 CORRECT 4/4 drag preview, AreaBadge, and look_up()/yawn() reactions.
 ## Pass user arg "night" to force Palette night mode.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
@@ -11,8 +14,10 @@ const BoardViewScript = preload("res://scripts/board/board_view.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
 const AreaBadgeScript = preload("res://scripts/board/area_badge.gd")
 const LevelDataScript = preload("res://scripts/core/level_data.gd")
+const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const BoardStateScript = preload("res://scripts/core/board_state.gd")
 const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
+const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
 
 const REACTION_INITIAL_DELAY_SEC: float = 0.72
 const REACTION_REPEAT_SEC: float = 1.15
@@ -117,31 +122,42 @@ func _populate_preview_board() -> void:
 		"cats": [
 			{"x": 0, "y": 0, "n": 4, "kind": "box"},
 			{"x": 4, "y": 0, "n": 4, "kind": "long"},
-			{"x": 3, "y": 1, "n": 6, "kind": "mystery"},
-			{"x": 1, "y": 3, "n": 6, "kind": "normal"},
-			{"x": 3, "y": 4, "n": 6, "kind": "grumpy"},
+			{"x": 3, "y": 1, "n": 4, "kind": "normal"},
+			{"x": 2, "y": 3, "n": 4, "kind": "normal"},
+			{"x": 0, "y": 4, "n": 4, "kind": "normal"},
 			{"x": 5, "y": 3, "n": 4, "kind": "normal"},
-			{"x": 2, "y": 5, "n": 4, "kind": "normal"},
+			{"x": 2, "y": 5, "n": 6, "kind": "normal"},
+			{"x": 5, "y": 5, "n": 4, "kind": "mystery"},
 		],
 	}
 
 	var level: LevelDataScript = LevelDataScript.from_dict(level_dict)
 	var state: BoardStateScript = BoardStateScript.new(level)
 
-	# Three pairwise edge-touching blankets so BoardState assigns 3 distinct colors/patterns.
-	state.place(Rect2i(Vector2i(0, 0), Vector2i(2, 2)))
+	# OK blankets (two sleeping cats at (4,0) and (0,0)), NO_CAT empty blanket at (0,2),
+	# MULTI_CAT blanket at (0,3)-(2,4) covering two RESTLESS cats, and WRONG_AREA blanket
+	# at (2,1)-(4,1) giving the cat at (3,1) a "3/4" pill badge.
 	state.place(Rect2i(Vector2i(2, 0), Vector2i(4, 1)))
-	state.place(Rect2i(Vector2i(2, 1), Vector2i(3, 2)))
+	state.place(Rect2i(Vector2i(0, 0), Vector2i(2, 2)))
+	state.place(Rect2i(Vector2i(0, 2), Vector2i(2, 1)))
+	state.place(Rect2i(Vector2i(0, 3), Vector2i(3, 2)))
+	state.place(Rect2i(Vector2i(2, 1), Vector2i(3, 1)))
 
 	board_view.set_board(state)
 
-	var sleeping_cat: CatViewScript = board_view.cat_view_at(Vector2i(0, 0))
-	if sleeping_cat != null:
-		sleeping_cat.set_state(CatViewScript.State.SLEEPING)
-
-	var restless_cat: CatViewScript = board_view.cat_view_at(Vector2i(1, 3))
-	if restless_cat != null:
-		restless_cat.set_state(CatViewScript.State.RESTLESS)
+	for cat_data: CatDataScript in level.cats:
+		var cv: CatViewScript = board_view.cat_view_at(cat_data.pos)
+		if cv == null:
+			continue
+		var mood: int = RuleCheckerScript.cat_mood(state, cat_data)
+		match mood:
+			RuleCheckerScript.CatMood.SLEEPING:
+				cv.set_state(CatViewScript.State.SLEEPING)
+			RuleCheckerScript.CatMood.RESTLESS:
+				cv.set_state(CatViewScript.State.RESTLESS)
+			_:
+				cv.set_state(CatViewScript.State.WAITING)
+		cv.badge_text = RuleCheckerScript.cat_badge_text(state, cat_data)
 
 	# Show a CORRECT 4/4 preview rect covering the n=4 cat at (5, 3).
 	board_view.preview_rect = Rect2i(Vector2i(4, 3), Vector2i(2, 2))

@@ -92,6 +92,33 @@ func clear() -> void:
 	changed.emit()
 
 
+func add_blankets(list: Array[Blanket]) -> void:
+	if list.is_empty():
+		return
+	var added: bool = false
+	for b: Blanket in list:
+		if b != null and not blankets.has(b):
+			blankets.append(b)
+			added = true
+	if added:
+		changed.emit()
+
+
+func remove_blankets(list: Array[Blanket]) -> void:
+	if list.is_empty():
+		return
+	var removed_any: bool = false
+	for b: Blanket in list:
+		if b == null:
+			continue
+		var idx: int = blankets.find(b)
+		if idx != -1:
+			blankets.remove_at(idx)
+			removed_any = true
+	if removed_any:
+		changed.emit()
+
+
 func to_dict() -> Dictionary:
 	var list: Array[Dictionary] = []
 	for b: Blanket in blankets:

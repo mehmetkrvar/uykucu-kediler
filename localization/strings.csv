@@ -51,3 +51,8 @@ NIGHT_OFF,Off,Kapalı
 LEFT_HANDED,Left-Handed Mode,Solak Modu
 REDUCE_MOTION,Reduce Motion,Hareketi Azalt
 LANGUAGE,Language,Dil
+NEXT_LEVEL,Next level,Sonraki bölüm
+MAIN_MENU,Menu,Menü
+YES,Yes,Evet
+NO,No,Hayır
+SLEEPING_PROGRESS,%d / %d asleep,%d / %d uyuyor

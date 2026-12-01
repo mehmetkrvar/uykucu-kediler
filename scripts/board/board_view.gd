@@ -13,6 +13,7 @@ const LevelDataScript = preload("res://scripts/core/level_data.gd")
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const BlanketScript = preload("res://scripts/core/blanket.gd")
 const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
+const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
 
 signal layout_changed
 
@@ -208,7 +209,7 @@ func _draw() -> void:
 	_draw_floor(level, grid_col, outline, is_night)
 	_draw_grid_lines(level, text_col, is_night)
 	_draw_obstacles(level, outline, is_night)
-	_draw_blankets(outline, is_night)
+	_draw_blankets(outline, text_col, is_night)
 	_draw_preview(is_night)
 
 
@@ -429,7 +430,7 @@ func _draw_leaf(
 	draw_polyline(_close_polyline(pts), outline, lw, true)
 
 
-func _draw_blankets(outline: Color, is_night: bool) -> void:
+func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 	for b: BlanketScript in state.blankets:
 		if b == null or b.rect.size.x <= 0 or b.rect.size.y <= 0:
 			continue
@@ -440,6 +441,10 @@ func _draw_blankets(outline: Color, is_night: bool) -> void:
 
 		var rad: float = minf(BLANKET_CORNER_RADIUS, minf(br.size.x, br.size.y) * 0.24)
 		var base_col: Color = _palette_blanket_color(b.color_index)
+		var verdict: int = RuleCheckerScript.blanket_verdict(state, b)
+		var is_no_cat: bool = verdict == RuleCheckerScript.Verdict.NO_CAT
+		var is_multi_cat: bool = verdict == RuleCheckerScript.Verdict.MULTI_CAT
+		var fill_col: Color = _desaturate_blanket_color(base_col, is_night) if is_no_cat else base_col
 
 		# Plush soft shadow beneath blanket.
 		var shadow_pts: PackedVector2Array = _rounded_rect_points(
@@ -451,24 +456,89 @@ func _draw_blankets(outline: Color, is_night: bool) -> void:
 		)
 		draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.12))
 
-		# Main pastel blanket fill.
+		# Main pastel blanket fill (soft desaturated grey when NO_CAT).
 		var blanket_pts: PackedVector2Array = _rounded_rect_points(br, rad, rad, rad, rad)
-		draw_colored_polygon(blanket_pts, base_col)
+		var closed_pts: PackedVector2Array = _close_polyline(blanket_pts)
+		draw_colored_polygon(blanket_pts, fill_col)
 
 		# Subtle per-color-index pattern clipped neatly inside the blanket.
-		_draw_blanket_pattern(br, rad, b.color_index, base_col, is_night)
+		var pat_alpha: float = 0.55 if is_no_cat else 1.0
+		_draw_blanket_pattern(br, rad, b.color_index, fill_col, is_night, pat_alpha)
 
 		# Subtle quilted inner stitch line.
 		var stitch_inset: float = minf(5.5, minf(br.size.x, br.size.y) * 0.12)
 		var stitch_r: Rect2 = br.grow(-stitch_inset)
 		var stitch_rad: float = maxf(rad - stitch_inset * 0.7, 2.0)
-		var stitch_col: Color = Color(1.0, 1.0, 1.0, 0.22 if is_night else 0.36)
+		var stitch_alpha: float = (0.14 if is_night else 0.24) if is_no_cat else (0.22 if is_night else 0.36)
+		var stitch_col: Color = Color(1.0, 1.0, 1.0, stitch_alpha)
 		_draw_dashed_rounded_rect(stitch_r, stitch_rad, stitch_col, 1.3, 6.0, 5.0)
 
-		# Crisp warm outer blanket border (slightly stronger if fixed).
-		var border_col: Color = base_col.darkened(0.24 if is_night else 0.20)
-		var border_w: float = 2.6 if b.fixed else 1.8
-		draw_polyline(_close_polyline(blanket_pts), border_col, border_w, true)
+		# Outer blanket border: 3 px Palette warning border for MULTI_CAT, warm border otherwise.
+		if is_multi_cat:
+			var warn_col: Color = _palette_color("warning", Color("#E57373"))
+			var warn_halo: Color = Color(warn_col.r, warn_col.g, warn_col.b, 0.26 if is_night else 0.22)
+			draw_polyline(closed_pts, warn_halo, 5.0, true)
+			draw_polyline(closed_pts, warn_col, 3.0, true)
+		else:
+			var border_col: Color = fill_col.darkened(0.24 if is_night else 0.20)
+			var border_w: float = 2.6 if b.fixed else 1.8
+			draw_polyline(closed_pts, border_col, border_w, true)
+
+		# Small "?" marker in the middle of a NO_CAT blanket.
+		if is_no_cat:
+			_draw_no_cat_marker(br, fill_col, outline, text_col, is_night)
+
+
+func _desaturate_blanket_color(col: Color, is_night: bool) -> Color:
+	var lum: float = col.get_luminance()
+	if is_night:
+		var grey_val: float = clampf(lum * 0.66, 0.36, 0.50)
+		var night_grey: Color = Color(grey_val, grey_val * 0.98, grey_val * 1.05, col.a)
+		return night_grey.lerp(col, 0.14)
+	var day_grey_val: float = clampf(lum * 0.94, 0.72, 0.81)
+	var day_grey: Color = Color(day_grey_val, day_grey_val * 0.99, day_grey_val * 0.97, col.a)
+	return day_grey.lerp(col, 0.14)
+
+
+func _draw_no_cat_marker(
+	br: Rect2,
+	fill_col: Color,
+	outline: Color,
+	text_col: Color,
+	is_night: bool
+) -> void:
+	var font: Font = ThemeDB.fallback_font
+	if font == null:
+		return
+	var unit: float = minf(layout.cell_size, minf(br.size.x, br.size.y))
+	var font_size: int = clampi(int(round(unit * 0.28)), 14, 28)
+	var center: Vector2 = br.get_center()
+
+	# Subtle soft medallion behind "?" so blanket patterns never clutter the glyph.
+	var disc_r: float = clampf(float(font_size) * 0.68, 10.0, unit * 0.32)
+	var disc_col: Color
+	var glyph_col: Color
+	if is_night:
+		disc_col = fill_col.darkened(0.24)
+		disc_col.a = 0.72
+		glyph_col = Color(text_col.r, text_col.g, text_col.b, 0.88)
+	else:
+		disc_col = fill_col.lightened(0.26)
+		disc_col.a = 0.76
+		glyph_col = Color(outline.r, outline.g, outline.b, 0.72)
+
+	draw_circle(center, disc_r, disc_col)
+
+	var label: String = "?"
+	var text_size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+	var ascent: float = font.get_ascent(font_size)
+	var descent: float = font.get_descent(font_size)
+	var text_pos: Vector2 = Vector2(
+		center.x - text_size.x * 0.5,
+		center.y + (ascent - descent) * 0.44
+	)
+	draw_string_outline(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 1, glyph_col)
+	draw_string(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, glyph_col)
 
 
 func _draw_blanket_pattern(

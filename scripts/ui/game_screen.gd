@@ -27,11 +27,19 @@ var undo_button: Button
 var restart_button: Button
 var hint_button: Button
 var debug_complete_button: Button
-var status_label: Label
+var sleep_progress: SleepProgress
 var board_view: BoardView
 var board_input: BoardInput
 var board_state: BoardState
 var level: LevelData
+var undo_stack: UndoStack
+var confirm_popup: ConfirmPopup
+var complete_overlay: LevelCompleteOverlay
+var won: bool = false
+var _played_level: int = 0
+
+const SLEEP_WAVE_STEP := 0.08
+const OVERLAY_DELAY := 0.7
 
 var _background: ColorRect
 
@@ -109,11 +117,10 @@ func _build_ui() -> void:
 	top_bar.add_child(right_spacer)
 
 	# Progress line: how many cats are still waiting.
-	status_label = Label.new()
-	status_label.name = "StatusLabel"
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status_label.add_theme_font_size_override("font_size", ACTION_FONT_SIZE)
-	content.add_child(status_label)
+	sleep_progress = SleepProgress.new()
+	sleep_progress.name = "SleepProgress"
+	sleep_progress.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(sleep_progress)
 
 	# Center: BoardArea fills the free space; BoardView fits any grid shape inside it.
 	board_area = Panel.new()
@@ -166,7 +173,23 @@ func _build_ui() -> void:
 	debug_complete_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	debug_complete_button.add_theme_font_size_override("font_size", DEBUG_FONT_SIZE)
 	debug_complete_button.pressed.connect(_on_debug_complete_pressed)
+	debug_complete_button.visible = OS.is_debug_build()
 	bottom_section.add_child(debug_complete_button)
+
+	undo_button.pressed.connect(_on_undo_pressed)
+	restart_button.pressed.connect(_on_restart_pressed)
+
+	# Overlays live on the full-screen root, above everything else.
+	confirm_popup = ConfirmPopup.new()
+	confirm_popup.name = "ConfirmPopup"
+	confirm_popup.confirmed.connect(_on_restart_confirmed)
+	add_child(confirm_popup)
+
+	complete_overlay = LevelCompleteOverlay.new()
+	complete_overlay.name = "LevelCompleteOverlay"
+	complete_overlay.next_pressed.connect(_on_next_pressed)
+	complete_overlay.menu_pressed.connect(_on_back_pressed)
+	add_child(complete_overlay)
 
 
 func _make_action_button(node_name: String) -> Button:
@@ -193,33 +216,53 @@ func _disconnect_signals() -> void:
 
 
 func _load_level() -> void:
-	level = LevelRepository.load_level(GameState.current_level)
+	_played_level = GameState.current_level
+	level = LevelRepository.load_level(_played_level)
 	if level == null:
-		push_error("GameScreen: no level for %d" % GameState.current_level)
+		push_error("GameScreen: no level for %d" % _played_level)
 		return
 	board_state = BoardState.new(level)
 	# Resume an interrupted board (phone call, app closed) if it belongs to this level.
 	var saved: Variant = SaveManager.get_value("board_in_progress", null)
-	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id \
-			and int((saved as Dictionary).get("level_number", -1)) == GameState.current_level:
+	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id 			and int((saved as Dictionary).get("level_number", -1)) == _played_level:
 		board_state.load_dict(saved as Dictionary)
+	undo_stack = UndoStack.new(board_state)
+	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
 	board_input.setup(board_view)
+	board_input.blanket_placed.connect(_on_blanket_placed)
+	board_input.blanket_removed.connect(_on_blanket_removed)
 	_refresh_cat_states()
+	_refresh_buttons()
+	# A resumed board may already be solved (e.g. saved before the win check existed).
+	if RuleChecker.is_solved(board_state):
+		_on_level_solved.call_deferred()
+
+
+func _on_blanket_placed(b: Blanket, removed: Array) -> void:
+	undo_stack.record_place(b, removed)
+
+
+func _on_blanket_removed(b: Blanket) -> void:
+	undo_stack.record_remove(b)
 
 
 func _on_board_changed() -> void:
+	if won:
+		return
 	var d: Dictionary = board_state.to_dict()
 	d["level_id"] = level.id
-	d["level_number"] = GameState.current_level
+	d["level_number"] = _played_level
 	SaveManager.set_value("board_in_progress", d)
 	_refresh_cat_states()
 	_refresh_status()
+	if RuleChecker.is_solved(board_state):
+		_on_level_solved()
 
 
-## Simple Day 3 feedback (full rule checking comes on Day 4): a cat sleeps when its blanket
-## holds only that cat with the right area; a blanket shared with other cats makes it restless.
+## Cat looks follow the rules (design 3.5): sleeping when its blanket fits, restless when it shares a
+## blanket, eyes open with a "3/4" badge when the area is wrong.
 func _refresh_cat_states() -> void:
 	if board_state == null:
 		return
@@ -227,34 +270,92 @@ func _refresh_cat_states() -> void:
 		var cv: CatView = board_view.cat_view_at(cat.pos)
 		if cv == null:
 			continue
-		var b: Blanket = board_state.blanket_at(cat.pos)
+		var mood: RuleChecker.CatMood = RuleChecker.cat_mood(board_state, cat)
 		var st: CatView.State = CatView.State.WAITING
-		if b != null:
-			if board_state.cats_in(b.rect).size() > 1:
-				st = CatView.State.RESTLESS
-			elif cat.kind == CatData.Kind.MYSTERY or b.area() == cat.number:
-				st = CatView.State.SLEEPING
+		if mood == RuleChecker.CatMood.SLEEPING:
+			st = CatView.State.SLEEPING
+		elif mood == RuleChecker.CatMood.RESTLESS:
+			st = CatView.State.RESTLESS
 		cv.set_state(st)
+		cv.badge_text = RuleChecker.cat_badge_text(board_state, cat)
 
 
 func _waiting_cat_count() -> int:
-	var n: int = 0
-	for cat: CatData in level.cats:
-		var cv: CatView = board_view.cat_view_at(cat.pos)
-		if cv == null or cv.state != CatView.State.SLEEPING:
-			n += 1
-	return n
+	if board_state == null:
+		return 0
+	return level.cats.size() - RuleChecker.sleeping_count(board_state)
 
 
 func _refresh_status() -> void:
-	if level == null:
-		status_label.text = ""
+	if level == null or board_state == null:
+		sleep_progress.set_progress(0, 0)
 		return
-	status_label.text = _format_tr("CATS_WAITING", _waiting_cat_count())
+	sleep_progress.set_progress(RuleChecker.sleeping_count(board_state), level.cats.size())
+
+
+func _refresh_buttons() -> void:
+	undo_button.disabled = won or undo_stack == null or not undo_stack.can_undo()
+	restart_button.disabled = won or board_state == null or board_state.blankets.is_empty()
+
+
+func _on_undo_pressed() -> void:
+	if won or undo_stack == null:
+		return
+	board_input.cancel_drag()
+	undo_stack.undo()
+
+
+func _on_restart_pressed() -> void:
+	if won or board_state == null or board_state.blankets.is_empty():
+		return
+	board_input.cancel_drag()
+	confirm_popup.open(tr("RESTART_CONFIRM"), tr("YES"), tr("NO"))
+
+
+func _on_restart_confirmed() -> void:
+	if won or board_state == null:
+		return
+	var removed: Array[Blanket] = []
+	for b: Blanket in board_state.blankets:
+		if not b.fixed:
+			removed.append(b)
+	if removed.is_empty():
+		return
+	board_state.clear()
+	undo_stack.record_clear(removed)
+
+
+## Every cell covered and every blanket follows its cat's rule: the cats fall asleep in a wave
+## from the top-left corner, progress is saved, then the result card appears.
+func _on_level_solved() -> void:
+	won = true
+	board_input.enabled = false
+	SaveManager.set_value("board_in_progress", null)
+	GameState.complete_level()
+	_refresh_buttons()
+	var order: Array[CatData] = level.cats.duplicate()
+	order.sort_custom(func(a: CatData, b: CatData) -> bool: return a.pos.x + a.pos.y < b.pos.x + b.pos.y)
+	for i: int in order.size():
+		var cv: CatView = board_view.cat_view_at(order[i].pos)
+		if cv != null:
+			cv.badge_text = ""
+			cv.play_sleep(i * SLEEP_WAVE_STEP)
+	var wait: float = order.size() * SLEEP_WAVE_STEP + OVERLAY_DELAY
+	get_tree().create_timer(wait).timeout.connect(_show_complete_overlay)
+
+
+func _show_complete_overlay() -> void:
+	if not is_inside_tree():
+		return
+	complete_overlay.open(_played_level, _level_title())
+
+
+func _on_next_pressed() -> void:
+	Router.go_to("game")
 
 
 func _level_title() -> String:
-	var title: String = _format_tr("LEVEL_N", GameState.current_level)
+	var title: String = _format_tr("LEVEL_N", _played_level if _played_level > 0 else GameState.current_level)
 	if level != null:
 		title += "  ·  " + tr("TIER_%d" % clampi(level.tier, 1, 10))
 	return title
@@ -281,7 +382,6 @@ func _apply_palette() -> void:
 
 	_background.color = bg_col
 	level_label.add_theme_color_override("font_color", text_col)
-	status_label.add_theme_color_override("font_color", text_col)
 
 	if is_night or theme == null:
 		_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)

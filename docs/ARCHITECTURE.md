@@ -353,3 +353,88 @@ Behaviour:
     emit `blanket_placed(new_blanket, removed)`, `Haptics.thud()`. Wrong area / multi cat / no cat still places.
   - Always clear preview and hide badge.
 - second finger, `enabled=false`, or `NOTIFICATION_WM_WINDOW_FOCUS_OUT`/app pause -> `cancel_drag()` (no placement).
+
+---
+
+# Day 4 — Rules, cat states, winning, undo and restart
+
+Design reference: sections 3.4, 3.5, 4.4. Shape rules of BOX/LONG etc. come on Day 5: for now every kind
+except MYSTERY is checked like NORMAL (area == number); MYSTERY accepts any area >= 1.
+
+## `res://scripts/core/rule_checker.gd` — `class_name RuleChecker` (RefCounted, static only)
+```gdscript
+enum Verdict { OK, NO_CAT, MULTI_CAT, WRONG_AREA, WRONG_SHAPE }   # WRONG_SHAPE unused until Day 5
+enum CatMood { WAITING, WRONG_AREA, RESTLESS, SLEEPING }
+static func blanket_verdict(state: BoardState, b: Blanket) -> Verdict   # order: NO_CAT, MULTI_CAT, WRONG_AREA, OK
+static func cat_mood(state: BoardState, cat: CatData) -> CatMood
+	# no blanket on the cat -> WAITING; blanket MULTI_CAT -> RESTLESS; WRONG_AREA -> WRONG_AREA; OK -> SLEEPING
+static func cat_badge_text(state: BoardState, cat: CatData) -> String
+	# "" (show plain number) unless mood is WRONG_AREA -> "<blanket area>/<number>", e.g. "3/4"
+static func sleeping_count(state: BoardState) -> int
+static func is_solved(state: BoardState) -> bool
+	# every playable cell covered AND every blanket verdict OK (rule based, not compared with level.solution)
+```
+
+## BoardState additions (`res://scripts/core/board_state.gd`) — low level, used by undo
+```gdscript
+func add_blankets(list: Array[Blanket]) -> void      # appends the given Blanket objects as they are (same color),
+                                                     # no overlap resolution; emits changed once
+func remove_blankets(list: Array[Blanket]) -> void   # removes those objects if present (fixed ones too); emits changed once
+```
+
+## `res://scripts/core/undo_stack.gd` — `class_name UndoStack` (RefCounted)
+```gdscript
+signal changed                     # after every record / undo / reset
+var state: BoardState
+func _init(s: BoardState) -> void
+func record_place(placed: Blanket, removed: Array) -> void   # call AFTER state.place()
+func record_remove(b: Blanket) -> void                       # call AFTER state.remove()
+func record_clear(removed: Array) -> void                    # call AFTER state.clear(); removed = blankets that were on the board
+func can_undo() -> bool
+func undo() -> bool                # reverts the last action exactly (same Blanket objects, same colors). false if empty
+func size() -> int
+func reset() -> void               # forget history (new level)
+```
+Unlimited depth, no redo. Undo of a place removes the placed blanket and re-adds the ones it replaced. Undo of
+a restart re-adds every blanket. A restart with zero blankets is not recorded. History is in memory only.
+
+## Visual feedback
+`res://scripts/board/board_view.gd` (uses RuleChecker.blanket_verdict while drawing blankets):
+- NO_CAT blanket: drawn desaturated / soft grey version of its color with a small "?" in the middle.
+- MULTI_CAT blanket: reddish (`Palette warning`) border, 3 px.
+- other verdicts look as today.
+`res://scripts/board/cat_view.gd`:
+```gdscript
+var badge_text: String = ""         # setter redraws; "" = show the number (or "?" for MYSTERY)
+func play_sleep(delay: float) -> void   # after delay seconds: set_state(SLEEPING) with a small settle bounce (used by the win wave)
+```
+- Badge with a "3/4" text must still fit (pill shape when text is longer than 1 char, font slightly smaller).
+- RESTLESS: ears flick periodically (every ~1.2 s, small rotation, skipped when reduce_motion).
+- SLEEPING: slow breathing (body scale 1.0 <-> 1.03 over ~3 s, skipped when reduce_motion) and the existing "z".
+- WRONG_AREA mood is shown as WAITING with eyes open + the "3/4" badge (no new State enum value).
+
+## UI pieces (`res://scripts/ui/`)
+```gdscript
+# sleep_progress.gd — class_name SleepProgress extends Control
+func set_progress(sleeping: int, total: int) -> void   # rounded bar (Palette grid track, Palette positive fill) + "3 / 7" text
+                                                       # with a small sleeping-cat glyph; min height 36; animates fill (tween 0.25 s unless reduce_motion)
+
+# confirm_popup.gd — class_name ConfirmPopup extends Control  (full-rect overlay, dim background, cozy rounded card)
+signal confirmed
+signal cancelled
+func open(message: String, yes_text: String, no_text: String) -> void
+func close() -> void
+	# buttons >= 96 px high, in the bottom half of the card; tapping the dim background = cancel; Android back = cancel
+
+# level_complete_overlay.gd — class_name LevelCompleteOverlay extends Control  (full-rect, fades in over 0.4 s)
+signal next_pressed
+signal menu_pressed
+func open(level_number: int, title_text: String) -> void
+	# card: tr("RESULT_ALL_ASLEEP"), level title line, big NEXT button (tr("NEXT_LEVEL")) and smaller MENU button (tr("MAIN_MENU"))
+```
+All three use the project theme, Palette colours (day/night via Palette.theme_changed), tr() for every text,
+re-translate on NOTIFICATION_TRANSLATION_CHANGED, and stay inside the safe area (they are added under the
+GameScreen root, which is full screen: use SafeAreaContainer or margins from DisplayServer.get_display_safe_area).
+
+New localization keys (add to `res://localization/strings.csv`, en + tr): `NEXT_LEVEL` (Next level / Sonraki bölüm),
+`MAIN_MENU` (Menu / Menü), `YES` (Yes / Evet), `NO` (No / Hayır), `SLEEPING_PROGRESS` (%d / %d asleep / %d / %d uyuyor).
