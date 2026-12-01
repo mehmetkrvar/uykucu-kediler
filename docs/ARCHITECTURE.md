@@ -778,3 +778,68 @@ plus CONTINUE ("Continue - Level %d" / "Devam et - Bölüm %d"), ROOM_PROGRESS (
   level is cached/handmade: use LevelRepository.load_cached or the handmade file — never build on the main thread).
 - Room card above PLAY: room name + level_in_room bar ("12 / 50") using Palette colours, cozy rounded panel.
 - Keeps prebuild of the current level. All existing node names / signals used by tests stay (play_button etc.).
+
+---
+
+# Day 9 — Tutorial levels 1–5 with the ghost hand
+
+Design reference: 22.1 (first 5 minutes: level 1 the ghost hand draws the first blanket, the player draws the other
+two; levels 2–5 bring different numbers, lifting a blanket, the "1" cat, the first real deduction; first purr
+vibration; the player never has to read a rule text), 2.2 (the player is the invisible "Sleep Keeper": only a
+ghost hand), 18.4 (level complete purr pattern). The Pamuk hint is Day 12: level 5 only prepares for it.
+
+## `res://scripts/board/ghost_hand.gd` — `class_name GhostHand extends Control`
+```gdscript
+signal finished                                  # emitted when a play_* animation ends (not for show_at)
+func play_drag(from_local: Vector2, to_local: Vector2, duration: float = 1.1) -> void
+	# fade in at from, press (slight squash), glide to to, release, fade out
+func play_tap(at_local: Vector2) -> void         # fade in, two soft taps, fade out (~1.0 s)
+func show_at(at_local: Vector2) -> void          # stays, gently bobbing, pointing at a spot until stop()
+func stop() -> void                              # immediate fade out (0.15 s), cancels tweens
+func is_busy() -> bool
+var on_drag_progress: Callable                   # optional; called with the current position each frame of play_drag
+```
+Full-rect, mouse_filter IGNORE, drawn with draw_* only: a soft, semi-transparent glowing paw/hand (cream fill,
+dark-brown outline at ~70% alpha, tiny light glow) whose fingertip/pad is the hot spot (the given position), so it
+never hides the cell it points at more than needed. Works day/night. reduce_motion: no bobbing/gliding — show the
+hand statically at the start for half the duration and at the end for the other half.
+
+## `res://scripts/ui/tutorial_caption.gd` — `class_name TutorialCaption extends Control`
+```gdscript
+func show_text(text: String) -> void   # soft rounded speech-bubble card, fades in 0.25 s
+func hide_caption() -> void
+```
+Max 2 lines, font ~30 px, centred, Palette colours; the owner places it (top of the board area). mouse_filter IGNORE.
+
+## Haptics addition
+`static func purr() -> void` — design 18.4 level-complete purr: ~1.2 s of very light pulses that swell and fade
+(about 12 pulses of 15–35 ms driven by a SceneTree timer chain, amplitude 0.15 → 0.5 → 0.15 where supported).
+Same enabled() rules; no-op headless. GameScreen calls it when the win wave starts.
+
+## `res://scripts/tutorial/tutorial_director.gd` — `class_name TutorialDirector extends Node`
+```gdscript
+const IDLE_DEMO_SEC := 6.0
+func setup(level_number: int, view: BoardView, input: BoardInput, state: BoardState, hand: GhostHand,
+		caption: TutorialCaption) -> void
+static func has_tutorial(level_number: int) -> bool   # 1..5
+```
+Uses `state.level.solution` to know the right blankets. Any touch (BoardInput.drag_started) stops the hand at once.
+"Idle" = no touch and no board change for IDLE_DEMO_SEC; the idle demo shows (does not place) the next missing
+solution rect with play_drag, then waits again. All texts via tr().
+- Level 1: after 0.7 s the hand drags across the first solution rect and the director PLACES it
+  (`state.place`, emitted through `input.blanket_placed` is not needed). Caption TUTORIAL_1. Then show_at the next
+  sleeping-needed cat until the player touches. Idle demo afterwards.
+- Level 2: caption TUTORIAL_1 for the first 6 s or until the first blanket; idle demo.
+- Level 3: caption TUTORIAL_3 ("Tap a cat with 1" / "1 yazan kediye dokun"); idle: play_tap on the "1" cat while
+  it has no blanket, otherwise idle demo.
+- Level 4: when the player places a blanket whose verdict is not OK, after 1.0 s play_tap on it with caption
+  TUTORIAL_5 (lifting); idle demo otherwise.
+- Level 5: caption TUTORIAL_LOGIC ("Start where only one blanket fits" / "Tek bir battaniyenin sığdığı yerden başla")
+  for 6 s; idle demo uses the logic order: the next rect in LogicSolver.solve(level).placements that is missing.
+- When the level is solved: stop everything, hide caption.
+New localization keys: TUTORIAL_3, TUTORIAL_LOGIC (en + tr).
+
+## GameScreen integration
+If `_played_level` is 1..5: add a GhostHand as the last child of BoardInput's parent (above BoardInput, full rect,
+IGNORE), a TutorialCaption at the top of the board area, and a TutorialDirector child. Removed/ignored for other
+levels and debug level files. Win -> `Haptics.purr()`.

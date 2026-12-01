@@ -20,6 +20,8 @@ NUDGE,Take a look at this cat...,Şu kediye bir bak...
 WRONG_BLANKET,That blanket doesn't quite fit!,Bu battaniye tam uymadı!
 TUTORIAL_1,A cat's number = squares in its blanket. Drag your finger!,Kedinin sayısı = battaniyesinin kare sayısı. Parmağını sürükle!
 TUTORIAL_5,"A blanket can be tall, wide, or square. Tap a blanket to lift it!","Battaniye dikey, yatay veya kare olabilir. Kaldırmak için dokun!"
+TUTORIAL_3,Tap a cat with 1,1 yazan kediye dokun
+TUTORIAL_LOGIC,Start where only one blanket fits,Tek bir battaniyenin sığdığı yerden başla
 KITTEN_RULE,Kittens curl up tight — give them a square blanket!,Yavru kediler kıvrılıp uyur — onlara kare bir battaniye ver!
 GRUMPY_RULE,Grumpy cats want their own space — don't let them touch!,Huysuz kediler kendi alanını ister — birbirine değmesinler!
 SOCIAL_RULE,Social cats love to cuddle — their blankets must touch!,Sosyal kediler sokulmayı sever — battaniyeleri birbirine değmeli!

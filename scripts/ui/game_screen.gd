@@ -42,9 +42,13 @@ var _app_paused: bool = false      # app in background / window lost focus
 var _exiting: bool = false
 var _gesture_pending: bool = false # a touch began; its blanket_placed/removed has not arrived yet
 var _move_precounted: bool = false # the winning move was counted before its blanket_placed arrived
+var ghost_hand: GhostHand = null              # tutorial levels 1-5 only
+var tutorial_caption: TutorialCaption = null  # tutorial levels 1-5 only
+var tutorial: TutorialDirector = null         # tutorial levels 1-5 only
 
 const SLEEP_WAVE_STEP := 0.08
 const OVERLAY_DELAY := 0.7
+const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
 
 var _background: ColorRect
 
@@ -277,11 +281,40 @@ func _load_level() -> void:
 	board_input.drag_cancelled.connect(_on_drag_cancelled)
 	_refresh_cat_states()
 	_refresh_buttons()
+	_setup_tutorial()
 	if _played_level > 0:
 		LevelRepository.prebuild(_played_level + 1)   # next level ready before the player gets there
 	# A resumed board may already be solved (e.g. saved before the win check existed).
 	if RuleChecker.is_solved(board_state):
 		_on_level_solved.call_deferred()
+
+
+## Tutorial levels 1-5 (design 22.1): caption strip at the top of the board area, ghost hand above the
+## touch layer, and the director that drives both. Never for other levels or debug level files.
+func _setup_tutorial() -> void:
+	if _played_level <= 0 or not TutorialDirector.has_tutorial(_played_level):
+		return
+	board_view.offset_top = TUTORIAL_CAPTION_HEIGHT
+	board_input.offset_top = TUTORIAL_CAPTION_HEIGHT
+
+	tutorial_caption = TutorialCaption.new()
+	tutorial_caption.name = "TutorialCaption"
+	tutorial_caption.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	tutorial_caption.offset_bottom = TUTORIAL_CAPTION_HEIGHT
+	tutorial_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board_area.add_child(tutorial_caption)
+
+	# Last child of BoardInput's parent: drawn above the board and the touch layer, never takes input.
+	ghost_hand = GhostHand.new()
+	ghost_hand.name = "GhostHand"
+	ghost_hand.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ghost_hand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board_input.get_parent().add_child(ghost_hand)
+
+	tutorial = TutorialDirector.new()
+	tutorial.name = "TutorialDirector"
+	add_child(tutorial)
+	tutorial.setup(_played_level, board_view, board_input, board_state, ghost_hand, tutorial_caption)
 
 
 ## Places about two thirds of the stored solution and, for the first special cat left, a wrong-shape
@@ -465,6 +498,7 @@ func _on_level_solved() -> void:
 		return
 	won = true
 	board_input.enabled = false
+	Haptics.purr()   # design 18.4: the level-complete purr starts with the sleep wave
 	if session != null:
 		# The winning blanket's blanket_placed signal arrives after this; count that move now.
 		if _gesture_pending:

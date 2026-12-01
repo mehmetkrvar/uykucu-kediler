@@ -13,6 +13,13 @@ const THUD_MS: int = 30
 const THUD_AMPLITUDE: float = 0.80
 const PUFF_MS: int = 12
 const PUFF_AMPLITUDE: float = 0.45
+## Level-complete purr (design 18.4): ~1.2 s of very light pulses that swell and fade.
+const PURR_PULSES: int = 12
+const PURR_TOTAL_SEC: float = 1.2
+const PURR_MIN_MS: int = 15
+const PURR_MAX_MS: int = 35
+const PURR_MIN_AMPLITUDE: float = 0.15
+const PURR_MAX_AMPLITUDE: float = 0.5
 
 
 static func tick() -> void:
@@ -29,6 +36,37 @@ static func thud() -> void:
 
 static func puff() -> void:
 	_vibrate(PUFF_MS, PUFF_AMPLITUDE)
+
+
+## Gentle purr: PURR_PULSES pulses spread over PURR_TOTAL_SEC on a SceneTree timer chain.
+## Same enabled() rules as the other helpers (no-op headless / desktop / haptics off).
+static func purr() -> void:
+	if not enabled():
+		return
+	var loop: MainLoop = Engine.get_main_loop()
+	if not (loop is SceneTree):
+		return
+	_purr_step(loop as SceneTree, 0)
+
+
+## The purr pattern as [Vector2(duration_ms, amplitude), ...]: swells 0.15 -> 0.5 then fades -> 0.15.
+static func purr_pattern() -> Array[Vector2]:
+	var pattern: Array[Vector2] = []
+	for i: int in range(PURR_PULSES):
+		var k: float = sin(PI * float(i) / float(PURR_PULSES - 1))
+		var ms: float = roundf(lerpf(float(PURR_MIN_MS), float(PURR_MAX_MS), k))
+		pattern.append(Vector2(ms, lerpf(PURR_MIN_AMPLITUDE, PURR_MAX_AMPLITUDE, k)))
+	return pattern
+
+
+static func _purr_step(tree: SceneTree, index: int) -> void:
+	if index >= PURR_PULSES or not enabled():
+		return
+	var pulse: Vector2 = purr_pattern()[index]
+	Input.vibrate_handheld(int(pulse.x), pulse.y)
+	if index + 1 < PURR_PULSES:
+		var timer: SceneTreeTimer = tree.create_timer(PURR_TOTAL_SEC / float(PURR_PULSES))
+		timer.timeout.connect(_purr_step.bind(tree, index + 1))
 
 
 static func enabled() -> bool:
