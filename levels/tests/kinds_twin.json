@@ -1,0 +1,172 @@
+{
+	"id": "kinds_twin",
+	"width": 6,
+	"height": 6,
+	"tier": 2,
+	"rows": [
+		"......",
+		"......",
+		"......",
+		"......",
+		"......",
+		"......"
+	],
+	"cats": [
+		{
+			"x": 5,
+			"y": 3,
+			"n": 2,
+			"kind": "twin",
+			"group": 1,
+			"personality": "playful"
+		},
+		{
+			"x": 4,
+			"y": 2,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "playful"
+		},
+		{
+			"x": 1,
+			"y": 1,
+			"n": 2,
+			"kind": "twin",
+			"group": 1,
+			"personality": "shy"
+		},
+		{
+			"x": 0,
+			"y": 2,
+			"n": 6,
+			"kind": "normal",
+			"group": 0,
+			"personality": "greedy"
+		},
+		{
+			"x": 2,
+			"y": 1,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		},
+		{
+			"x": 3,
+			"y": 3,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		},
+		{
+			"x": 5,
+			"y": 0,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "sleepy"
+		},
+		{
+			"x": 2,
+			"y": 3,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "sleepy"
+		},
+		{
+			"x": 3,
+			"y": 4,
+			"n": 5,
+			"kind": "normal",
+			"group": 0,
+			"personality": "playful"
+		},
+		{
+			"x": 1,
+			"y": 5,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "playful"
+		},
+		{
+			"x": 5,
+			"y": 5,
+			"n": 1,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		}
+	],
+	"solution": [
+		{
+			"x": 5,
+			"y": 2,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 4,
+			"y": 2,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 1,
+			"y": 0,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 0,
+			"y": 0,
+			"w": 1,
+			"h": 6
+		},
+		{
+			"x": 2,
+			"y": 0,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 3,
+			"y": 0,
+			"w": 1,
+			"h": 4
+		},
+		{
+			"x": 4,
+			"y": 0,
+			"w": 2,
+			"h": 2
+		},
+		{
+			"x": 1,
+			"y": 2,
+			"w": 2,
+			"h": 2
+		},
+		{
+			"x": 1,
+			"y": 4,
+			"w": 5,
+			"h": 1
+		},
+		{
+			"x": 1,
+			"y": 5,
+			"w": 4,
+			"h": 1
+		},
+		{
+			"x": 5,
+			"y": 5,
+			"w": 1,
+			"h": 1
+		}
+	]
+}

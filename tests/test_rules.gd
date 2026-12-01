@@ -163,12 +163,20 @@ func _test_blanket_verdicts_and_cat_moods() -> void:
 		"Day 4 BOX cat with wrong area gets WRONG_AREA and '2/4' badge"
 	)
 	state.place(Rect2i(0, 2, 4, 1))
+	var b_box_line: Blanket = state.blanket_at(Vector2i(0, 2))
+	_check(
+		b_box_line != null
+		and RuleCheckerScript.blanket_verdict(state, b_box_line) == RuleCheckerScript.Verdict.WRONG_SHAPE
+		and RuleCheckerScript.cat_mood(state, cat_box) == RuleCheckerScript.CatMood.WRONG_SHAPE,
+		"Day 5 BOX cat with matching area but 4x1 shape gets WRONG_SHAPE"
+	)
+	state.place(Rect2i(0, 2, 2, 2))
 	var b_box_ok: Blanket = state.blanket_at(Vector2i(0, 2))
 	_check(
 		b_box_ok != null
 		and RuleCheckerScript.blanket_verdict(state, b_box_ok) == RuleCheckerScript.Verdict.OK
 		and RuleCheckerScript.cat_mood(state, cat_box) == RuleCheckerScript.CatMood.SLEEPING,
-		"Day 4 BOX cat with matching area (even non-square 4x1) gets Verdict.OK and SLEEPING"
+		"Day 5 BOX cat with a 2x2 square gets Verdict.OK and SLEEPING"
 	)
 
 	# Uncovered MYSTERY cat is WAITING

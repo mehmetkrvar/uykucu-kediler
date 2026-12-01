@@ -12,6 +12,7 @@ var blankets: Array[Blanket] = []
 func _init(lvl: LevelData = null) -> void:
 	level = lvl
 	blankets = []
+	_add_level_fixed_blankets()
 
 
 func can_place(r: Rect2i) -> bool:
@@ -89,6 +90,7 @@ func clear() -> void:
 		if b.fixed:
 			kept.append(b)
 	blankets = kept
+	_add_level_fixed_blankets()
 	changed.emit()
 
 
@@ -136,7 +138,13 @@ func to_dict() -> Dictionary:
 
 
 func load_dict(d: Dictionary) -> void:
-	blankets.clear()
+	var kept_fixed: Array[Blanket] = []
+	if level != null and not level.fixed.is_empty():
+		for b: Blanket in blankets:
+			if b != null and b.fixed and level.fixed.has(b.rect):
+				kept_fixed.append(b)
+	blankets = kept_fixed
+	_add_level_fixed_blankets()
 	if d.has("blankets") and d["blankets"] is Array:
 		var raw_list: Array = d["blankets"] as Array
 		for item: Variant in raw_list:
@@ -164,6 +172,26 @@ func load_dict(d: Dictionary) -> void:
 			var is_fixed: bool = bool(entry.get("f", false))
 			blankets.append(Blanket.new(rect, color_idx, is_fixed))
 	changed.emit()
+
+
+func _add_level_fixed_blankets() -> void:
+	if level == null or level.fixed.is_empty():
+		return
+	var empty_removed: Array[Blanket] = []
+	for r: Rect2i in level.fixed:
+		if r.size.x <= 0 or r.size.y <= 0:
+			continue
+		if not _rect_all_playable(r):
+			continue
+		var overlaps_existing: bool = false
+		for existing: Blanket in blankets:
+			if existing.overlaps(r):
+				overlaps_existing = true
+				break
+		if overlaps_existing:
+			continue
+		var color_idx: int = _choose_color(r, empty_removed)
+		blankets.append(Blanket.new(r, color_idx, true))
 
 
 func _rect_all_playable(r: Rect2i) -> bool:

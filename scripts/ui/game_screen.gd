@@ -218,6 +218,16 @@ func _disconnect_signals() -> void:
 func _load_level() -> void:
 	_played_level = GameState.current_level
 	level = LevelRepository.load_level(_played_level)
+	# Debug builds only: `-- level_file=res://levels/tests/kinds_box.json [demo]` opens any level file;
+	# `demo` pre-places part of the solution plus one wrong blanket (for screenshots).
+	var demo: bool = false
+	if OS.is_debug_build():
+		for a: String in OS.get_cmdline_user_args():
+			if a.begins_with("level_file="):
+				level = LevelData.load_file(a.substr(11))
+				_played_level = 0
+			elif a == "demo":
+				demo = true
 	if level == null:
 		push_error("GameScreen: no level for %d" % _played_level)
 		return
@@ -226,6 +236,10 @@ func _load_level() -> void:
 	var saved: Variant = SaveManager.get_value("board_in_progress", null)
 	if saved is Dictionary and str((saved as Dictionary).get("level_id", "")) == level.id 			and int((saved as Dictionary).get("level_number", -1)) == _played_level:
 		board_state.load_dict(saved as Dictionary)
+	if _played_level == 0:
+		board_state.clear()
+		if demo:
+			_place_demo_blankets()
 	undo_stack = UndoStack.new(board_state)
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
@@ -240,6 +254,23 @@ func _load_level() -> void:
 		_on_level_solved.call_deferred()
 
 
+## Places about two thirds of the stored solution and, for the first special cat left, a wrong-shape
+## blanket of the right area when one fits, so every feedback look shows up in one screenshot.
+func _place_demo_blankets() -> void:
+	var keep: int = int(level.solution.size() * 2 / 3)
+	for i: int in keep:
+		board_state.place(level.solution[i])
+	for i: int in range(keep, level.solution.size()):
+		var r: Rect2i = level.solution[i]
+		var cats: Array[CatData] = board_state.cats_in(r)
+		if cats.size() != 1 or cats[0].kind == CatData.Kind.NORMAL:
+			continue
+		var flipped: Rect2i = Rect2i(r.position, Vector2i(r.size.y, r.size.x))
+		if flipped != r and board_state.can_place(flipped) and board_state.cats_in(flipped).size() == 1:
+			board_state.place(flipped)
+			return
+
+
 func _on_blanket_placed(b: Blanket, removed: Array) -> void:
 	undo_stack.record_place(b, removed)
 
@@ -251,10 +282,11 @@ func _on_blanket_removed(b: Blanket) -> void:
 func _on_board_changed() -> void:
 	if won:
 		return
-	var d: Dictionary = board_state.to_dict()
-	d["level_id"] = level.id
-	d["level_number"] = _played_level
-	SaveManager.set_value("board_in_progress", d)
+	if _played_level > 0:   # debug level files never touch the real save
+		var d: Dictionary = board_state.to_dict()
+		d["level_id"] = level.id
+		d["level_number"] = _played_level
+		SaveManager.set_value("board_in_progress", d)
 	_refresh_cat_states()
 	_refresh_status()
 	if RuleChecker.is_solved(board_state):
@@ -278,6 +310,8 @@ func _refresh_cat_states() -> void:
 			st = CatView.State.RESTLESS
 		cv.set_state(st)
 		cv.badge_text = RuleChecker.cat_badge_text(board_state, cat)
+		# Area is right but the kind's own rule (shape, pair, neighbours, window) is not: orange badge.
+		cv.badge_warn = mood == RuleChecker.CatMood.WRONG_SHAPE or mood == RuleChecker.CatMood.RULE_BROKEN
 
 
 func _waiting_cat_count() -> int:
@@ -330,8 +364,9 @@ func _on_restart_confirmed() -> void:
 func _on_level_solved() -> void:
 	won = true
 	board_input.enabled = false
-	SaveManager.set_value("board_in_progress", null)
-	GameState.complete_level()
+	if _played_level > 0:
+		SaveManager.set_value("board_in_progress", null)
+		GameState.complete_level()
 	_refresh_buttons()
 	var order: Array[CatData] = level.cats.duplicate()
 	order.sort_custom(func(a: CatData, b: CatData) -> bool: return a.pos.x + a.pos.y < b.pos.x + b.pos.y)
@@ -339,6 +374,7 @@ func _on_level_solved() -> void:
 		var cv: CatView = board_view.cat_view_at(order[i].pos)
 		if cv != null:
 			cv.badge_text = ""
+			cv.badge_warn = false
 			cv.play_sleep(i * SLEEP_WAVE_STEP)
 	var wait: float = order.size() * SLEEP_WAVE_STEP + OVERLAY_DELAY
 	get_tree().create_timer(wait).timeout.connect(_show_complete_overlay)

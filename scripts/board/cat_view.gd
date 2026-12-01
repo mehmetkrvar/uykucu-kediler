@@ -38,6 +38,13 @@ var badge_text: String = "":
 			badge_text = value
 			queue_redraw()
 
+## Orange badge: the cat's own kind rule (shape, pair, neighbours, window) is not met yet.
+var badge_warn: bool = false:
+	set(value):
+		if badge_warn != value:
+			badge_warn = value
+			queue_redraw()
+
 var _blink_timer: Timer = null
 var _is_blinking: bool = false
 var _reaction: _Reaction = _Reaction.NONE
@@ -841,6 +848,9 @@ func _draw_badge(
 	if badge_text.is_empty() and cat.kind == CatDataScript.Kind.MYSTERY:
 		# Subtle lavender tint on the badge for mystery cats while keeping high contrast.
 		fill = fill.lerp(Color("#DDD0F7"), 0.35)
+	if badge_warn:
+		# Design 3.5: right area but wrong shape / kind rule broken -> orange badge (text stays dark).
+		fill = Color("#FFC07A")
 
 	var font_size: int = maxi(int(round(badge_r * 1.40)), 12)
 	var text_size: Vector2 = Vector2.ZERO

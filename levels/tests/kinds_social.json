@@ -1,0 +1,172 @@
+{
+	"id": "kinds_social",
+	"width": 6,
+	"height": 6,
+	"tier": 2,
+	"rows": [
+		"......",
+		"......",
+		"......",
+		"......",
+		"......",
+		"......"
+	],
+	"cats": [
+		{
+			"x": 5,
+			"y": 5,
+			"n": 4,
+			"kind": "social",
+			"group": 0,
+			"personality": "princess"
+		},
+		{
+			"x": 5,
+			"y": 3,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "shy"
+		},
+		{
+			"x": 3,
+			"y": 5,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		},
+		{
+			"x": 2,
+			"y": 4,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		},
+		{
+			"x": 0,
+			"y": 0,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "lazy"
+		},
+		{
+			"x": 2,
+			"y": 0,
+			"n": 5,
+			"kind": "social",
+			"group": 0,
+			"personality": "lazy"
+		},
+		{
+			"x": 1,
+			"y": 1,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "sleepy"
+		},
+		{
+			"x": 4,
+			"y": 1,
+			"n": 3,
+			"kind": "normal",
+			"group": 0,
+			"personality": "shy"
+		},
+		{
+			"x": 1,
+			"y": 2,
+			"n": 6,
+			"kind": "normal",
+			"group": 0,
+			"personality": "sleepy"
+		},
+		{
+			"x": 5,
+			"y": 2,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "greedy"
+		},
+		{
+			"x": 1,
+			"y": 5,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "shy"
+		}
+	],
+	"solution": [
+		{
+			"x": 4,
+			"y": 4,
+			"w": 2,
+			"h": 2
+		},
+		{
+			"x": 4,
+			"y": 3,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 2,
+			"y": 5,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 2,
+			"y": 4,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 0,
+			"y": 0,
+			"w": 1,
+			"h": 4
+		},
+		{
+			"x": 1,
+			"y": 0,
+			"w": 5,
+			"h": 1
+		},
+		{
+			"x": 1,
+			"y": 1,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 3,
+			"y": 1,
+			"w": 3,
+			"h": 1
+		},
+		{
+			"x": 1,
+			"y": 2,
+			"w": 3,
+			"h": 2
+		},
+		{
+			"x": 4,
+			"y": 2,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 0,
+			"y": 4,
+			"w": 2,
+			"h": 2
+		}
+	]
+}

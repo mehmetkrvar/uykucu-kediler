@@ -1,0 +1,186 @@
+{
+	"id": "kinds_grumpy",
+	"width": 6,
+	"height": 6,
+	"tier": 2,
+	"rows": [
+		"......",
+		"......",
+		"......",
+		"......",
+		"......",
+		"......"
+	],
+	"cats": [
+		{
+			"x": 5,
+			"y": 5,
+			"n": 4,
+			"kind": "grumpy",
+			"group": 0,
+			"personality": "princess"
+		},
+		{
+			"x": 3,
+			"y": 5,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "sleepy"
+		},
+		{
+			"x": 5,
+			"y": 3,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "lazy"
+		},
+		{
+			"x": 4,
+			"y": 2,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "lazy"
+		},
+		{
+			"x": 0,
+			"y": 3,
+			"n": 6,
+			"kind": "normal",
+			"group": 0,
+			"personality": "princess"
+		},
+		{
+			"x": 1,
+			"y": 0,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		},
+		{
+			"x": 2,
+			"y": 0,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "princess"
+		},
+		{
+			"x": 4,
+			"y": 0,
+			"n": 4,
+			"kind": "normal",
+			"group": 0,
+			"personality": "princess"
+		},
+		{
+			"x": 5,
+			"y": 1,
+			"n": 2,
+			"kind": "grumpy",
+			"group": 0,
+			"personality": "sleepy"
+		},
+		{
+			"x": 3,
+			"y": 3,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "princess"
+		},
+		{
+			"x": 2,
+			"y": 4,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "curious"
+		},
+		{
+			"x": 2,
+			"y": 5,
+			"n": 2,
+			"kind": "normal",
+			"group": 0,
+			"personality": "sleepy"
+		}
+	],
+	"solution": [
+		{
+			"x": 4,
+			"y": 4,
+			"w": 2,
+			"h": 2
+		},
+		{
+			"x": 3,
+			"y": 4,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 4,
+			"y": 3,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 4,
+			"y": 2,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 0,
+			"y": 0,
+			"w": 1,
+			"h": 6
+		},
+		{
+			"x": 1,
+			"y": 0,
+			"w": 1,
+			"h": 4
+		},
+		{
+			"x": 2,
+			"y": 0,
+			"w": 1,
+			"h": 4
+		},
+		{
+			"x": 3,
+			"y": 0,
+			"w": 2,
+			"h": 2
+		},
+		{
+			"x": 5,
+			"y": 0,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 3,
+			"y": 2,
+			"w": 1,
+			"h": 2
+		},
+		{
+			"x": 1,
+			"y": 4,
+			"w": 2,
+			"h": 1
+		},
+		{
+			"x": 1,
+			"y": 5,
+			"w": 2,
+			"h": 1
+		}
+	]
+}

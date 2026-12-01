@@ -438,3 +438,85 @@ GameScreen root, which is full screen: use SafeAreaContainer or margins from Dis
 
 New localization keys (add to `res://localization/strings.csv`, en + tr): `NEXT_LEVEL` (Next level / Sonraki bölüm),
 `MAIN_MENU` (Menu / Menü), `YES` (Yes / Evet), `NO` (No / Hayır), `SLEEPING_PROGRESS` (%d / %d asleep / %d / %d uyuyor).
+
+---
+
+# Day 5 — Every cat kind's rule, full solver, uniqueness verification
+
+Design reference: section 5 (cat kinds) and 3.3 (exactly one solution). One shared rule module is used by
+both the in-game RuleChecker and the Solver so the player's rule and the puzzle's rule are identical.
+
+## Rules per kind (`n` = cat.number, `r` = its blanket)
+| kind | rule |
+|---|---|
+| NORMAL | area == n |
+| MYSTERY | any area >= 1 (n is stored but hidden; the solver must NOT use n) |
+| BOX | r is square and area == n (n in 1, 4, 9, 16, 25) |
+| LONG | r.size.x == 1 or r.size.y == 1, and area == n (n >= 2) |
+| TWIN | area == n, and the other cat of the same group has a blanket of identical size (w and h, no rotation) |
+| KITTEN | area == n, and r touches_edge the blanket of the MOTHER of the same group |
+| MOTHER | area == n (the pairing rule is checked on the kitten) |
+| GRUMPY | area == n, and r touches_edge at most 2 other blankets |
+| SOCIAL | area == n, and r touches_edge at least 3 other blankets |
+| WINDOW | area == n, and r touches the outside of the board: some cell of r is on the grid border or 4-neighbour of a VOID cell |
+| SLEEPY | its blanket is a pre-placed fixed rect from the level (`fixed` list); always satisfied |
+| MIRROR | area == n, and the other mirror cat's blanket is r reflected left-right across the board's vertical centre line: `Rect2i(width - r.position.x - r.size.x, r.position.y, r.size.x, r.size.y)` |
+
+## `res://scripts/core/kind_rules.gd` — `class_name KindRules` (static only, pure)
+```gdscript
+static func area_ok(cat: CatData, r: Rect2i) -> bool        # MYSTERY: area >= 1; SLEEPY: true
+static func shape_ok(cat: CatData, r: Rect2i) -> bool       # BOX square, LONG line, others true
+static func unary_ok(level: LevelData, cat: CatData, r: Rect2i) -> bool   # area_ok and shape_ok and (WINDOW: touches_window)
+static func touches_window(level: LevelData, r: Rect2i) -> bool
+static func mirror_rect(level: LevelData, r: Rect2i) -> Rect2i
+static func partner(level: LevelData, cat: CatData) -> CatData   # TWIN/MIRROR: other cat of the group; KITTEN: its MOTHER;
+                                                                  # MOTHER: its KITTEN; else null
+static func pair_ok(level: LevelData, cat: CatData, r: Rect2i, other: CatData, other_r: Rect2i) -> bool
+	# TWIN sizes equal; MIRROR other_r == mirror_rect(r); KITTEN/MOTHER r touches_edge other_r; other kinds true
+static func neighbours_ok(cat: CatData, touching: int, complete: bool) -> bool
+	# GRUMPY touching <= 2 (any time); SOCIAL touching >= 3 (only judged when complete=true; while incomplete
+	# it returns true so the solver can prune grumpy early but never social); other kinds true
+```
+
+## LevelData additions (`res://scripts/core/level_data.gd`)
+```gdscript
+var fixed: Array[Rect2i]   # pre-placed sleepy blankets; JSON key "fixed": [{"x","y","w","h"}], optional
+```
+`validate()` adds: every fixed rect is playable, non-overlapping and contains exactly one cat which is SLEEPY
+(and every SLEEPY cat is inside exactly one fixed rect); TWIN and MIRROR groups have exactly 2 cats of that kind;
+each KITTEN group has exactly one KITTEN and one MOTHER; BOX n in {1,4,9,16,25}; LONG n >= 2; if a solution is
+stored it must contain the fixed rects and satisfy every rule above (use KindRules). `to_dict` writes `fixed`
+only when not empty.
+BoardState: `_init` adds a fixed Blanket (fixed=true) for every `level.fixed` rect (load_dict/clear keep them).
+
+## RuleChecker changes
+```gdscript
+enum Verdict { OK, NO_CAT, MULTI_CAT, WRONG_AREA, WRONG_SHAPE, RULE_BROKEN }
+enum CatMood { WAITING, WRONG_AREA, RESTLESS, SLEEPING, WRONG_SHAPE, RULE_BROKEN }
+```
+Order: NO_CAT, MULTI_CAT, WRONG_AREA, WRONG_SHAPE (BOX/LONG area right but shape wrong), RULE_BROKEN (WINDOW,
+pair rule when the partner has a single-cat blanket, GRUMPY > 2 neighbours, SOCIAL < 3 neighbours), OK.
+`cat_badge_text` stays "a/n" only for WRONG_AREA. `is_solved` = all playable cells covered and all verdicts OK
+(SOCIAL judged complete). Pair rule while the partner has no blanket yet = RULE_BROKEN (cat stays awake).
+
+## `res://scripts/core/solver.gd` — `class_name Solver` (full version, same public API plus extras)
+```gdscript
+static func candidates(level: LevelData, cat: CatData) -> Array[Rect2i]   # unary_ok rects containing only this cat, all
+                                                                          # playable, not overlapping fixed rects;
+                                                                          # SLEEPY -> exactly its fixed rect
+static func count_solutions(level: LevelData, limit: int = 2) -> int
+static func solve(level: LevelData) -> Array[Rect2i]                      # first solution (includes fixed rects) or empty
+static func solve_all(level: LevelData, limit: int = 2) -> Array          # up to limit solutions, each Array[Rect2i]
+static var last_node_count: int                                           # search nodes of the last call (for Day 7 difficulty)
+```
+Algorithm: exact cover (Knuth's Algorithm X style on arrays: columns = playable cells + cats, rows = (cat, rect)
+candidates), always branch on the column (uncovered cell or unplaced cat) with the fewest live rows; after each
+choice prune with pair_ok against an already placed partner and with GRUMPY neighbour counts; check SOCIAL and all
+pair rules on full solutions. Performance targets (headless, this PC): 7x7 < 50 ms, 10x10 normal < 1 s,
+12x16 normal < 5 s, a board with 3 MYSTERY cats on 8x8 < 2 s.
+
+## `res://scripts/tools/verify_levels.gd` (CLI, extends SceneTree)
+`godot --headless --path . --script res://scripts/tools/verify_levels.gd [-- <res path to json> ...]`
+Without args: every handmade level, every sample and every `res://levels/tests/kinds_*.json` (names listed in a
+const array, no DirAccess needed). Prints one line per level: id, size, cats, validate errors, solution count
+(limit 2), ms, stored solution matches. Exit code 1 if any level is invalid or not unique.
