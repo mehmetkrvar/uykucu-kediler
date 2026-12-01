@@ -268,6 +268,7 @@ func _update_card_width() -> void:
 func _on_yes_pressed() -> void:
 	if not _is_open:
 		return
+	_play_sfx(&"ui_tap")
 	close()
 	confirmed.emit()
 
@@ -275,6 +276,7 @@ func _on_yes_pressed() -> void:
 func _on_no_pressed() -> void:
 	if not _is_open:
 		return
+	_play_sfx(&"ui_tap")
 	_trigger_cancel()
 
 
@@ -508,6 +510,18 @@ func _get_palette() -> Node:
 	if not is_inside_tree():
 		return null
 	return get_node_or_null("/root/Palette")
+
+
+func _get_audio() -> Node:
+	if not is_inside_tree():
+		return null
+	return get_node_or_null(^"/root/Audio")
+
+
+func _play_sfx(id: StringName) -> void:
+	var audio: Node = _get_audio()
+	if audio != null and audio.has_method("play_sfx"):
+		audio.call("play_sfx", id)
 
 
 func _is_night_mode() -> bool:

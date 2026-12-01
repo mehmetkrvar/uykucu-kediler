@@ -68,6 +68,7 @@ func _ready() -> void:
 	_build_ui()
 	_connect_signals()
 	refresh()
+	_start_music(Rooms.room_index(GameState.current_level), Palette.is_night())
 	# Build the level behind PLAY while the player looks at the menu (worker thread).
 	LevelRepository.prebuild(GameState.current_level)
 
@@ -290,6 +291,7 @@ func _build_bottom(content: VBoxContainer) -> void:
 	daily_puzzle_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	daily_puzzle_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	daily_puzzle_button.disabled = true
+	daily_puzzle_button.pressed.connect(_on_daily_puzzle_pressed)
 	bottom_row.add_child(daily_puzzle_button)
 
 	album_button = Button.new()
@@ -298,6 +300,7 @@ func _build_bottom(content: VBoxContainer) -> void:
 	album_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	album_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	album_button.disabled = true
+	album_button.pressed.connect(_on_album_pressed)
 	bottom_row.add_child(album_button)
 
 
@@ -625,6 +628,7 @@ func _on_tier_poll() -> void:
 
 
 func _on_play_pressed() -> void:
+	_play_sfx(&"ui_tap")
 	Router.go_to("game")
 
 
@@ -653,8 +657,34 @@ func _tween_play_scale(target: float, duration: float) -> void:
 
 
 func _on_settings_pressed() -> void:
+	_play_sfx(&"ui_tap")
 	# Placeholder for future Settings modal.
-	pass
+
+
+func _on_daily_puzzle_pressed() -> void:
+	_play_sfx(&"ui_tap")
+
+
+func _on_album_pressed() -> void:
+	_play_sfx(&"ui_tap")
+
+
+func _get_audio() -> Node:
+	if not is_inside_tree():
+		return null
+	return get_node_or_null(^"/root/Audio")
+
+
+func _play_sfx(id: StringName) -> void:
+	var audio: Node = _get_audio()
+	if audio != null and audio.has_method("play_sfx"):
+		audio.call("play_sfx", id)
+
+
+func _start_music(room_index: int, is_night: bool) -> void:
+	var audio: Node = _get_audio()
+	if audio != null and audio.has_method("start_music"):
+		audio.call("start_music", room_index, is_night)
 
 
 ## Rounded "12 / 50" room progress bar (Palette bg track, Palette positive fill).

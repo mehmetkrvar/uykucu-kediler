@@ -50,8 +50,10 @@ var tutorial: TutorialDirector = null         # tutorial levels 1-5 only
 
 const SLEEP_WAVE_STEP := 0.08
 const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
+const CAT_SLEEP_SFX_COOLDOWN_MS: int = 250
 
 var _background: ColorRect
+var _last_cat_sleep_sfx_ms: int = -CAT_SLEEP_SFX_COOLDOWN_MS
 
 
 func _ready() -> void:
@@ -64,6 +66,8 @@ func _ready() -> void:
 	_load_level()
 	refresh()
 	_update_session_running()
+	var level_num: int = _played_level if _played_level > 0 else GameState.current_level
+	_start_music(Rooms.room_index(level_num), Palette.is_night())
 
 
 func _exit_tree() -> void:
@@ -202,6 +206,7 @@ func _build_ui() -> void:
 
 	undo_button.pressed.connect(_on_undo_pressed)
 	restart_button.pressed.connect(_on_restart_pressed)
+	hint_button.pressed.connect(_on_hint_pressed)
 
 	# Level-end scene sits full-rect above the board and below the overlays.
 	level_end_scene = LevelEndSceneScript.new()
@@ -219,7 +224,7 @@ func _build_ui() -> void:
 	complete_overlay = LevelCompleteOverlay.new()
 	complete_overlay.name = "LevelCompleteOverlay"
 	complete_overlay.next_pressed.connect(_on_next_pressed)
-	complete_overlay.menu_pressed.connect(_on_back_pressed)
+	complete_overlay.menu_pressed.connect(_on_menu_pressed)
 	complete_overlay.visibility_changed.connect(_update_session_running)
 	add_child(complete_overlay)
 
@@ -248,6 +253,7 @@ func _disconnect_signals() -> void:
 
 
 func _load_level() -> void:
+	_last_cat_sleep_sfx_ms = -CAT_SLEEP_SFX_COOLDOWN_MS
 	if level_end_scene != null:
 		level_end_scene.clear()
 	_played_level = GameState.current_level
@@ -425,21 +431,24 @@ func _on_board_changed() -> void:
 	if won:
 		return
 	_save_board()   # debug level files never touch the real save
-	_refresh_cat_states()
+	var solved: bool = RuleChecker.is_solved(board_state)
+	_refresh_cat_states(not solved)
 	_refresh_status()
-	if RuleChecker.is_solved(board_state):
+	if solved:
 		_on_level_solved()
 
 
 ## Cat looks follow the rules (design 3.5): sleeping when its blanket fits, restless when it shares a
 ## blanket, eyes open with a "3/4" badge when the area is wrong.
-func _refresh_cat_states() -> void:
+func _refresh_cat_states(allow_sleep_sfx: bool = false) -> void:
 	if board_state == null:
 		return
+	var newly_sleeping: bool = false
 	for cat: CatData in level.cats:
 		var cv: CatView = board_view.cat_view_at(cat.pos)
 		if cv == null:
 			continue
+		var was_sleeping: bool = cv.state == CatView.State.SLEEPING
 		var mood: RuleChecker.CatMood = RuleChecker.cat_mood(board_state, cat)
 		var st: CatView.State = CatView.State.WAITING
 		if mood == RuleChecker.CatMood.SLEEPING:
@@ -447,9 +456,16 @@ func _refresh_cat_states() -> void:
 		elif mood == RuleChecker.CatMood.RESTLESS:
 			st = CatView.State.RESTLESS
 		cv.set_state(st)
+		if allow_sleep_sfx and not was_sleeping and st == CatView.State.SLEEPING:
+			newly_sleeping = true
 		cv.badge_text = RuleChecker.cat_badge_text(board_state, cat)
 		# Area is right but the kind's own rule (shape, pair, neighbours, window) is not: orange badge.
 		cv.badge_warn = mood == RuleChecker.CatMood.WRONG_SHAPE or mood == RuleChecker.CatMood.RULE_BROKEN
+	if newly_sleeping and not won:
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms - _last_cat_sleep_sfx_ms >= CAT_SLEEP_SFX_COOLDOWN_MS:
+			_last_cat_sleep_sfx_ms = now_ms
+			_play_sfx(&"cat_sleep")
 
 
 func _waiting_cat_count() -> int:
@@ -477,6 +493,7 @@ func _on_undo_pressed() -> void:
 	_gesture_pending = false
 	if not undo_stack.can_undo():
 		return
+	_play_sfx(&"ui_tap")
 	if session != null:
 		session.undos += 1
 	undo_stack.undo()
@@ -485,8 +502,15 @@ func _on_undo_pressed() -> void:
 func _on_restart_pressed() -> void:
 	if won or board_state == null or board_state.blankets.is_empty():
 		return
+	_play_sfx(&"ui_tap")
 	board_input.cancel_drag()
 	confirm_popup.open(tr("RESTART_CONFIRM"), tr("YES"), tr("NO"))
+
+
+func _on_hint_pressed() -> void:
+	if won:
+		return
+	_play_sfx(&"ui_tap")
 
 
 func _on_restart_confirmed() -> void:
@@ -514,6 +538,7 @@ func _on_level_solved() -> void:
 	won = true
 	board_input.enabled = false
 	Haptics.purr()   # design 18.4: the level-complete purr starts with the sleep wave
+	_play_sfx(&"level_complete")
 	if session != null:
 		# The winning blanket's blanket_placed signal arrives after this; count that move now.
 		if _gesture_pending:
@@ -786,13 +811,40 @@ func _on_theme_changed(_is_night: bool) -> void:
 
 
 func _on_back_pressed() -> void:
+	_play_sfx(&"ui_tap")
+	Router.go_to("main_menu")
+
+
+func _on_menu_pressed() -> void:
 	Router.go_to("main_menu")
 
 
 func _on_debug_complete_pressed() -> void:
+	_play_sfx(&"ui_tap")
 	won = true   # stops the clock without saving the board again
 	if session != null:
 		session.pause()
 	SaveManager.set_value("board_in_progress", null)
 	GameState.complete_level()
 	Router.go_to("main_menu")
+
+
+func _get_audio() -> Node:
+	if not is_inside_tree():
+		return null
+	return get_node_or_null(^"/root/Audio")
+
+
+func _play_sfx(id: StringName, pitch_step: int = -1) -> void:
+	var audio: Node = _get_audio()
+	if audio != null and audio.has_method("play_sfx"):
+		if pitch_step >= 0:
+			audio.call("play_sfx", id, pitch_step)
+		else:
+			audio.call("play_sfx", id)
+
+
+func _start_music(room_index: int, is_night: bool) -> void:
+	var audio: Node = _get_audio()
+	if audio != null and audio.has_method("start_music"):
+		audio.call("start_music", room_index, is_night)

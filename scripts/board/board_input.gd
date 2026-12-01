@@ -27,6 +27,7 @@ var enabled: bool = true:
 var _drag: DragLogicScript = null
 var _badge: AreaBadgeScript = null
 var _last_status: int = DragLogicScript.Status.NONE
+var _last_area: int = 0
 var _yawned_cats: Dictionary[Vector2i, bool] = {}
 
 
@@ -102,6 +103,7 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 		_yawned_cats.clear()
 		var start_status: int = _drag.status()
 		_last_status = start_status
+		_last_area = _drag.area()
 		view.preview_rect = _drag.rect()
 		view.preview_status = start_status
 
@@ -145,6 +147,8 @@ func _handle_screen_drag(event: InputEventScreenDrag) -> void:
 	var cell: Vector2i = view.layout.local_to_cell(view_local)
 	var changed: bool = _drag.update(cell)
 	var current_rect: Rect2i = _drag.rect()
+	var current_area: int = _drag.area()
+	var area_changed: bool = current_area != _last_area
 	var st: int = _drag.status()
 
 	view.preview_rect = current_rect
@@ -162,7 +166,13 @@ func _handle_screen_drag(event: InputEventScreenDrag) -> void:
 	elif changed:
 		HapticsScript.tick()
 
+	if area_changed:
+		_play_sfx(&"drag_tick", clampi(current_area - 1, 0, 9))
+	if became_correct:
+		_play_sfx(&"area_correct")
+
 	_last_status = st
+	_last_area = current_area
 
 	if changed:
 		_yawn_newly_covered_cats(current_rect)
@@ -177,6 +187,7 @@ func _handle_tap(cell: Vector2i) -> void:
 	var existing: Blanket = view.state.blanket_at(cell)
 	if existing != null:
 		if not existing.fixed:
+			_play_sfx(&"blanket_remove")
 			view.state.remove(existing)
 			blanket_removed.emit(existing)
 			HapticsScript.puff()
@@ -186,6 +197,7 @@ func _handle_tap(cell: Vector2i) -> void:
 	if cat != null and cat.number == 1 and cat.kind != CatData.Kind.MYSTERY:
 		var single_rect: Rect2i = Rect2i(cell, Vector2i.ONE)
 		if view.state.can_place(single_rect):
+			_play_sfx(&"blanket_place")
 			var removed: Array[Blanket] = view.state.place(single_rect)
 			var placed: Blanket = view.state.blanket_at(cell)
 			if placed != null:
@@ -199,12 +211,14 @@ func _handle_drag_release(rect: Rect2i, st: int) -> void:
 	if st == DragLogicScript.Status.BLOCKED:
 		view.flash_invalid(rect)
 		HapticsScript.invalid()
+		_play_sfx(&"invalid")
 		return
 	if st == DragLogicScript.Status.NONE:
 		return
 	if not view.state.can_place(rect):
 		return
 
+	_play_sfx(&"blanket_place")
 	var removed: Array[Blanket] = view.state.place(rect)
 	var placed: Blanket = view.state.blanket_at(rect.position)
 	if placed != null:
@@ -229,11 +243,27 @@ func _reset_drag_state() -> void:
 		_drag.cancel()
 	_yawned_cats.clear()
 	_last_status = DragLogicScript.Status.NONE
+	_last_area = 0
 	if view != null:
 		view.preview_rect = Rect2i()
 		view.preview_status = DragLogicScript.Status.NONE
 	if _badge != null and is_instance_valid(_badge):
 		_badge.hide_badge()
+
+
+func _get_audio() -> Node:
+	if not is_inside_tree():
+		return null
+	return get_node_or_null(^"/root/Audio")
+
+
+func _play_sfx(id: StringName, pitch_step: int = -1) -> void:
+	var audio: Node = _get_audio()
+	if audio != null and audio.has_method("play_sfx"):
+		if pitch_step >= 0:
+			audio.call("play_sfx", id, pitch_step)
+		else:
+			audio.call("play_sfx", id)
 
 
 func _to_view_local(input_local: Vector2) -> Vector2:

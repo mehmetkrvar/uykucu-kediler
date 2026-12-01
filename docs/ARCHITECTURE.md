@@ -900,3 +900,62 @@ the stars and dim stay until clear(). reduce_motion: dim + static stars, `finish
 Win -> purr + sleep wave (existing) -> when the wave is over, LevelEndScene.play(sky = area above the board,
 cat points = cat centres) and each CatView.spawn_zzz() -> on `finished` open LevelCompleteOverlay (replaces the
 fixed OVERLAY_DELAY timer). The LevelEndScene sits under the overlay (above the board).
+
+---
+
+# Day 11 — Sound, music and haptics
+
+Design reference: 18.1 (lo-fi 70–85 BPM, soft piano/kalimba; night variants slower), 18.2 (room ambience, own
+volume), 18.3 (SFX list, 3–6 variants each), 18.4 (haptic map), 4.1 (every size change: a very soft pentatonic note
+rising with the blanket size; correct area: tiny bell; place: fabric + "pof"; obstacle drop: puzzled "mrr?"), 4.9,
+19.1 (sleep friendly). NO audio files are downloaded: every sound is SYNTHESIZED in GDScript into AudioStreamWAV
+(16-bit mono, 22050 Hz) once at startup and cached. Real recorded assets can replace them later behind the same API.
+Keep total synthesis time at startup < 400 ms on desktop (synthesize lazily per sound on first use if needed).
+
+## `res://scripts/audio/synth.gd` — `class_name Synth` (static, pure; returns AudioStreamWAV)
+```gdscript
+const MIX_RATE := 22050
+static func pentatonic_hz(step: int) -> float      # C major pentatonic from C5 (523.25 Hz): steps 0.. go up (C D E G A C...)
+static func pluck(hz: float, dur: float = 0.35, bright: float = 0.5) -> AudioStreamWAV   # kalimba/soft piano: sine +
+	# a little 2nd/3rd harmonic, fast attack, exponential decay
+static func bell(hz: float, dur: float = 0.9) -> AudioStreamWAV       # inharmonic partials (1, 2.76, 5.4) soft
+static func noise_burst(dur: float, lowpass_hz: float, attack: float, release: float, seed: int) -> AudioStreamWAV
+	# fabric swish / "pof" / "fış" (one-pole low-pass filtered white noise, deterministic seed)
+static func chirp(from_hz: float, to_hz: float, dur: float) -> AudioStreamWAV   # cute "mrr?" rising cat trill
+	# (sine glide with ~25 Hz tremolo and a soft formant-ish 2nd harmonic)
+static func purr(dur: float = 1.2) -> AudioStreamWAV  # ~25 Hz pulsed low noise + 50 Hz hum, swell and fade
+static func pad(hz: float, dur: float) -> AudioStreamWAV   # warm detuned sines, slow attack/release (music bed)
+static func ambience(kind: StringName, dur: float = 4.0) -> AudioStreamWAV   # seamless loop (loop_mode set):
+	# &"rain" (filtered noise + random drops), &"fire" (brown noise + crackles), &"wind" (slow filtered noise)
+```
+All output peak-normalised to about -6 dBFS, no clicks (short fades at both ends).
+
+## `res://scripts/autoload/audio.gd` — autoload `Audio` (registered by the chef after SaveManager)
+```gdscript
+signal music_changed
+func play_sfx(id: StringName, pitch_step: int = -1) -> void
+	# ids: &"ui_tap", &"drag_tick" (pitch_step = pentatonic step), &"area_correct", &"blanket_place", &"blanket_remove",
+	# &"invalid", &"cat_sleep", &"level_complete", &"hint_glow"; 3+ variants each picked round-robin with tiny random
+	# pitch (+-3%) and volume (+-1.5 dB) variation; max 8 voices (AudioStreamPlayer pool on the SFX bus)
+func set_music_enabled(on: bool) -> void
+func start_music(room_index: int = 0, night: bool = false) -> void
+	# generative lullaby: a scheduler plays pad chords (I-vi-IV-V style in C pentatonic flavour, 4 beats each at
+	# ~76 BPM, night ~64 BPM) and sparse pluck melody notes (pentatonic random walk, deterministic per room) — no
+	# long rendered tracks; Timer-driven, cheap
+func stop_music(fade: float = 1.0) -> void
+func start_ambience(kind: StringName) -> void      # loops on the Ambient bus; &"" stops
+func apply_settings() -> void                       # bus volumes from SaveManager settings music/sfx/ambient (0..1,
+	# 0 = mute) ; called on _ready and when settings change
+```
+Buses created in code at startup if missing: "Music", "SFX", "Ambient" (send to Master). Night (Palette.is_night)
+lowers SFX by 3 dB and slows music (19.1). Headless (DisplayServer.get_name() == "headless") everything still works
+but players are not started (no errors). Never crash if a setting key is missing.
+
+## Wiring (who calls what)
+- BoardInput: drag rect area change -> `Audio.play_sfx(&"drag_tick", clamp(area-1, 0, 9))`; status becomes CORRECT
+  -> `&"area_correct"`; place -> `&"blanket_place"`; tap-remove -> `&"blanket_remove"`; BLOCKED drop -> `&"invalid"`.
+- GameScreen: a cat newly falls asleep (any cat's state becomes SLEEPING outside the win wave) -> `&"cat_sleep"`
+  (soft sigh + short purr; at most one per 0.25 s); win -> `&"level_complete"`; buttons -> `&"ui_tap"`;
+  on _ready start_music(Rooms.room_index(level), Palette.is_night()) if not playing.
+- MainMenu: start_music on _ready; PLAY/other buttons -> `&"ui_tap"`.
+- Haptics.purr and the other haptics stay as they are (design 18.4 already covered).

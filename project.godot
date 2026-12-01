@@ -24,6 +24,7 @@ Palette="*res://scripts/autoload/palette.gd"
 SaveManager="*res://scripts/autoload/save_manager.gd"
 GameState="*res://scripts/autoload/game_state.gd"
 Router="*res://scripts/autoload/router.gd"
+Audio="*res://scripts/autoload/audio.gd"
 
 [display]
 
