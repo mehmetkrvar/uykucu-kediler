@@ -13,6 +13,10 @@ const THUD_MS: int = 30
 const THUD_AMPLITUDE: float = 0.80
 const PUFF_MS: int = 12
 const PUFF_AMPLITUDE: float = 0.45
+## Invalid move (design 18.4): two short light pulses (~12 ms, 70 ms apart).
+const INVALID_MS: int = 12
+const INVALID_AMPLITUDE: float = 0.35
+const INVALID_GAP_SEC: float = 0.07
 ## Level-complete purr (design 18.4): ~1.2 s of very light pulses that swell and fade.
 const PURR_PULSES: int = 12
 const PURR_TOTAL_SEC: float = 1.2
@@ -36,6 +40,25 @@ static func thud() -> void:
 
 static func puff() -> void:
 	_vibrate(PUFF_MS, PUFF_AMPLITUDE)
+
+
+## Invalid move (design 18.4): two short light pulses (~12 ms, 70 ms apart).
+static func invalid() -> void:
+	if not enabled():
+		return
+	Input.vibrate_handheld(INVALID_MS, INVALID_AMPLITUDE)
+	var loop: MainLoop = Engine.get_main_loop()
+	if not (loop is SceneTree):
+		return
+	var tree: SceneTree = loop as SceneTree
+	var timer: SceneTreeTimer = tree.create_timer(INVALID_GAP_SEC)
+	timer.timeout.connect(_invalid_second_pulse)
+
+
+static func _invalid_second_pulse() -> void:
+	if not enabled():
+		return
+	Input.vibrate_handheld(INVALID_MS, INVALID_AMPLITUDE)
 
 
 ## Gentle purr: PURR_PULSES pulses spread over PURR_TOTAL_SEC on a SceneTree timer chain.

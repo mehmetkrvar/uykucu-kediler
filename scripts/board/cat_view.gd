@@ -3,8 +3,9 @@ extends Control
 
 ## Procedural cozy placeholder cat rendered purely with CanvasItem draw_* calls.
 ## Displays cat fur, posture/expression for WAITING / RESTLESS / SLEEPING,
-## a readable number badge above the head, special-kind icon, and an optional
-## idle blink animation respecting SaveManager settings.reduce_motion.
+## curl-to-sleep and wake-stretch transitions, rising "z" sleep letters,
+## a readable number badge above the head, special-kind icon, and idle/reaction
+## animations respecting SaveManager settings.reduce_motion.
 
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 
@@ -21,6 +22,14 @@ const EAR_FLICK_MAX_RAD: float = 0.24
 const BREATH_MAX_SCALE: float = 1.03
 const BREATH_HALF_CYCLE_SEC: float = 1.5
 
+const CURL_DURATION_SEC: float = 0.4
+const WAKE_STRETCH_DURATION_SEC: float = 0.35
+const ZZZ_MIN_INTERVAL_SEC: float = 2.5
+const ZZZ_MAX_INTERVAL_SEC: float = 4.0
+const ZZZ_LIFETIME_SEC: float = 1.6
+const ZZZ_MAX_AUTO: int = 2
+const ZZZ_MAX_TOTAL: int = 4
+
 const FUR_PALETTE: Array[Color] = [
 	Color("#FFF6E5"), # warm cream
 	Color("#F7BE84"), # marmalade ginger
@@ -29,6 +38,22 @@ const FUR_PALETTE: Array[Color] = [
 	Color("#CAA68C"), # cozy mocha
 	Color("#F6C7C2"), # soft peach-rose
 ]
+
+
+class _ZzzItem:
+	var age: float = 0.0
+	var lifetime: float = 1.6
+	var start_x_frac: float = 0.21
+	var start_y_frac: float = 0.49
+	var drift_x_frac: float = 0.15
+	var rise_y_frac: float = 0.34
+	var sway_amp_frac: float = 0.04
+	var sway_freq: float = 1.35
+	var sway_phase: float = 0.0
+	var size_scale: float = 1.0
+	var glyph: String = "z"
+	var is_auto: bool = true
+
 
 var cat: CatDataScript = null
 var state: State = State.WAITING
@@ -76,12 +101,29 @@ var _settle_scale: Vector2 = Vector2.ONE:
 		if not _settle_scale.is_equal_approx(value):
 			_settle_scale = value
 			queue_redraw()
+
+var _curl_active: bool = false
+var _curl_elapsed: float = 0.0
+var _curl_from: float = 0.0
+var _curl_progress: float = 0.0
+var _curl_from_restless: bool = false
+var _pending_settle_after_curl: bool = false
+
+var _stretch_active: bool = false
+var _stretch_elapsed: float = 0.0
+var _stretch_progress: float = 0.0
+var _stretch_from_curl: float = 0.0
+
+var _zzz_timer: Timer = null
+var _zzz_items: Array[_ZzzItem] = []
+
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rng.randomize()
+	set_process(false)
 
 
 func _ready() -> void:
@@ -109,12 +151,19 @@ func _ready() -> void:
 	_ear_flick_timer.timeout.connect(_on_ear_flick_timeout)
 	add_child(_ear_flick_timer)
 
+	_zzz_timer = Timer.new()
+	_zzz_timer.name = "ZzzTimer"
+	_zzz_timer.one_shot = true
+	_zzz_timer.timeout.connect(_on_zzz_timeout)
+	add_child(_zzz_timer)
+
 	if _reaction != _Reaction.NONE:
 		var dur: float = YAWN_DURATION_SEC if _reaction == _Reaction.YAWN else LOOK_UP_DURATION_SEC
 		_start_reaction(_reaction, dur)
 
 	_sync_state_animations()
 	_schedule_next_blink(true)
+	_update_processing()
 	queue_redraw()
 
 
@@ -124,10 +173,52 @@ func _exit_tree() -> void:
 	_kill_ear_flick_tween()
 	_kill_sleep_delay_tween()
 	_kill_settle_tween()
+	_curl_active = false
+	_stretch_active = false
+	_pending_settle_after_curl = false
+	_zzz_items.clear()
+	if _zzz_timer != null:
+		_zzz_timer.stop()
+	set_process(false)
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if palette_node.theme_changed.is_connected(_on_theme_changed):
 			palette_node.theme_changed.disconnect(_on_theme_changed)
+
+
+func _process(delta: float) -> void:
+	var dirty: bool = false
+
+	if _curl_active:
+		_curl_elapsed += delta
+		var frac: float = clampf(_curl_elapsed / CURL_DURATION_SEC, 0.0, 1.0)
+		_curl_progress = lerpf(_curl_from, 1.0, frac)
+		dirty = true
+		if _curl_elapsed >= CURL_DURATION_SEC:
+			_finish_curl()
+
+	if _stretch_active:
+		_stretch_elapsed += delta
+		_stretch_progress = clampf(_stretch_elapsed / WAKE_STRETCH_DURATION_SEC, 0.0, 1.0)
+		dirty = true
+		if _stretch_elapsed >= WAKE_STRETCH_DURATION_SEC:
+			_finish_stretch()
+
+	if not _zzz_items.is_empty():
+		var write_idx: int = 0
+		for i: int in range(_zzz_items.size()):
+			var item: _ZzzItem = _zzz_items[i]
+			item.age += delta
+			if item.age < item.lifetime:
+				_zzz_items[write_idx] = item
+				write_idx += 1
+		if write_idx < _zzz_items.size():
+			_zzz_items.resize(write_idx)
+		dirty = true
+
+	if dirty:
+		queue_redraw()
+	_update_processing()
 
 
 func setup(c: CatDataScript) -> void:
@@ -139,13 +230,51 @@ func set_state(s: State) -> void:
 	_kill_sleep_delay_tween()
 	if state == s:
 		return
+	var prev_state: State = state
+	var prev_curl: float = _effective_curl()
 	state = s
+
 	if state != State.WAITING:
 		_is_blinking = false
+
 	if state == State.SLEEPING:
 		_clear_reaction()
+		_stretch_active = false
+		_stretch_elapsed = 0.0
+		_stretch_progress = 0.0
+		_stretch_from_curl = 0.0
+		_pending_settle_after_curl = false
+		if is_inside_tree() and not _should_reduce_motion():
+			_curl_active = true
+			_curl_elapsed = 0.0
+			_curl_from = prev_curl
+			_curl_progress = prev_curl
+			_curl_from_restless = prev_state == State.RESTLESS
+		else:
+			_curl_active = false
+			_curl_elapsed = 0.0
+			_curl_from = 1.0
+			_curl_progress = 1.0
+			_curl_from_restless = false
 	else:
 		_stop_settle_bounce()
+		_pending_settle_after_curl = false
+		_curl_active = false
+		_curl_elapsed = 0.0
+		_curl_from = 0.0
+		_curl_progress = 0.0
+		_curl_from_restless = false
+		if prev_state == State.SLEEPING and is_inside_tree() and not _should_reduce_motion():
+			_stretch_active = true
+			_stretch_elapsed = 0.0
+			_stretch_progress = 0.0
+			_stretch_from_curl = maxf(prev_curl, 0.25)
+		else:
+			_stretch_active = false
+			_stretch_elapsed = 0.0
+			_stretch_progress = 0.0
+			_stretch_from_curl = 0.0
+
 	_sync_state_animations()
 	queue_redraw()
 
@@ -163,6 +292,26 @@ func play_sleep(delay: float) -> void:
 	_sleep_delay_tween.tween_callback(_execute_play_sleep)
 
 
+func spawn_zzz() -> void:
+	if state != State.SLEEPING or _should_reduce_motion():
+		return
+	if _zzz_items.size() >= ZZZ_MAX_TOTAL:
+		return
+	_add_zzz_item(false)
+
+
+func is_curling() -> bool:
+	return _curl_active
+
+
+func is_stretching() -> bool:
+	return _stretch_active
+
+
+func zzz_count() -> int:
+	return _zzz_items.size()
+
+
 func look_up() -> void:
 	if state == State.SLEEPING:
 		return
@@ -177,8 +326,92 @@ func yawn() -> void:
 
 func _execute_play_sleep() -> void:
 	_sleep_delay_tween = null
-	set_state(State.SLEEPING)
-	_trigger_settle_bounce()
+	var was_sleeping: bool = state == State.SLEEPING
+	if not was_sleeping:
+		set_state(State.SLEEPING)
+	if _curl_active:
+		_pending_settle_after_curl = true
+	else:
+		_pending_settle_after_curl = false
+		_trigger_settle_bounce()
+
+
+func _finish_curl() -> void:
+	_curl_active = false
+	_curl_elapsed = 0.0
+	_curl_progress = 1.0
+	_curl_from = 1.0
+	_curl_from_restless = false
+	if state == State.SLEEPING:
+		_start_breathing()
+		if _pending_settle_after_curl:
+			_pending_settle_after_curl = false
+			_trigger_settle_bounce()
+
+
+func _finish_stretch() -> void:
+	_stretch_active = false
+	_stretch_elapsed = 0.0
+	_stretch_progress = 0.0
+	_stretch_from_curl = 0.0
+
+
+func _update_processing() -> void:
+	set_process(_curl_active or _stretch_active or not _zzz_items.is_empty())
+
+
+func _effective_curl() -> float:
+	if state == State.SLEEPING:
+		if _curl_active:
+			return _ease_in_out_cubic(_curl_progress)
+		return 1.0
+	if _stretch_active:
+		var uncurl_frac: float = clampf(_stretch_progress / 0.45, 0.0, 1.0)
+		return _stretch_from_curl * (1.0 - _ease_out_quad(uncurl_frac))
+	return 0.0
+
+
+func _add_zzz_item(is_auto: bool) -> void:
+	var item: _ZzzItem = _ZzzItem.new()
+	item.age = 0.0
+	item.lifetime = ZZZ_LIFETIME_SEC
+	item.start_x_frac = _rng.randf_range(0.18, 0.24)
+	item.start_y_frac = _rng.randf_range(0.47, 0.52)
+	item.drift_x_frac = _rng.randf_range(0.11, 0.17)
+	item.rise_y_frac = _rng.randf_range(0.31, 0.37)
+	item.sway_amp_frac = _rng.randf_range(0.032, 0.048)
+	item.sway_freq = _rng.randf_range(1.15, 1.55)
+	item.sway_phase = _rng.randf_range(0.0, TAU)
+	item.size_scale = _rng.randf_range(0.92, 1.12)
+	item.glyph = "z"
+	item.is_auto = is_auto
+	_zzz_items.append(item)
+	_update_processing()
+	queue_redraw()
+
+
+func _schedule_next_zzz() -> void:
+	if _zzz_timer == null or not is_inside_tree():
+		return
+	if state != State.SLEEPING or _should_reduce_motion():
+		_zzz_timer.stop()
+		return
+	_zzz_timer.start(_rng.randf_range(ZZZ_MIN_INTERVAL_SEC, ZZZ_MAX_INTERVAL_SEC))
+
+
+func _stop_zzz() -> void:
+	if _zzz_timer != null:
+		_zzz_timer.stop()
+	if not _zzz_items.is_empty():
+		_zzz_items.clear()
+
+
+func _on_zzz_timeout() -> void:
+	if state != State.SLEEPING or not is_inside_tree() or _should_reduce_motion():
+		return
+	if _zzz_items.size() < ZZZ_MAX_AUTO:
+		_add_zzz_item(true)
+	_schedule_next_zzz()
 
 
 func _trigger_settle_bounce() -> void:
@@ -215,19 +448,30 @@ func _kill_settle_tween() -> void:
 func _sync_state_animations() -> void:
 	if state == State.SLEEPING:
 		_stop_ear_flick()
-		_start_breathing()
+		if _should_reduce_motion():
+			_stop_breathing()
+			_stop_zzz()
+		else:
+			if _curl_active:
+				_stop_breathing()
+			else:
+				_start_breathing()
+			_schedule_next_zzz()
 	elif state == State.RESTLESS:
 		_stop_breathing()
+		_stop_zzz()
 		_start_ear_flick_schedule()
 	else:
 		_stop_breathing()
+		_stop_zzz()
 		_stop_ear_flick()
+	_update_processing()
 
 
 func _start_breathing() -> void:
 	_kill_breath_tween()
 	_breath_scale = 1.0
-	if state != State.SLEEPING or not is_inside_tree() or _should_reduce_motion():
+	if state != State.SLEEPING or _curl_active or not is_inside_tree() or _should_reduce_motion():
 		return
 	_breath_tween = create_tween()
 	_breath_tween.set_loops()
@@ -360,7 +604,7 @@ func _on_blink_timeout() -> void:
 		_schedule_next_blink(false)
 		return
 
-	if state == State.WAITING and _reaction == _Reaction.NONE and not _should_reduce_motion():
+	if state == State.WAITING and _reaction == _Reaction.NONE and not _stretch_active and not _should_reduce_motion():
 		_is_blinking = true
 		queue_redraw()
 		if _blink_timer != null:
@@ -460,26 +704,51 @@ func _draw() -> void:
 	var body_scale: float = 0.90 if cat.kind == CatDataScript.Kind.KITTEN else 1.0
 	var ground_y: float = top_y + s * 0.89
 
-	var has_settle: bool = not _settle_scale.is_equal_approx(Vector2.ONE)
-	if has_settle:
-		var pivot_tx: Vector2 = Vector2(
-			cx * (1.0 - _settle_scale.x),
-			ground_y * (1.0 - _settle_scale.y)
-		)
-		draw_set_transform(pivot_tx, 0.0, _settle_scale)
+	var curl_t: float = _effective_curl()
+	var stretch_amt: float = pow(maxf(sin(_stretch_progress * PI), 0.0), 0.85) if _stretch_active else 0.0
+	var eye_close: float = _eye_close_amount(curl_t)
 
-	_draw_shadow(Vector2(cx, ground_y), s * 0.29 * body_scale, s * 0.060 * body_scale, outline)
-	_draw_tail(cx, top_y, s, body_scale, fur, outline, lw)
-	_draw_body(cx, top_y, s, body_scale, fur, outline, lw)
-	_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw)
+	var stretch_scale: Vector2 = Vector2(
+		1.0 - 0.09 * stretch_amt,
+		1.0 + 0.13 * stretch_amt
+	)
+	var total_scale: Vector2 = Vector2(
+		_settle_scale.x * stretch_scale.x,
+		_settle_scale.y * stretch_scale.y
+	)
+	var base_xform: Transform2D = Transform2D.IDENTITY
+	var has_base_xform: bool = not total_scale.is_equal_approx(Vector2.ONE)
+	if has_base_xform:
+		base_xform = _scale_around_xform(Vector2(cx, ground_y), total_scale)
+		draw_set_transform_matrix(base_xform)
 
-	if has_settle:
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var shadow_rx: float = s * (lerpf(0.29, 0.325, curl_t) - 0.03 * stretch_amt) * body_scale
+	var shadow_ry: float = s * lerpf(0.060, 0.066, curl_t) * body_scale
+	_draw_shadow(Vector2(cx, ground_y), shadow_rx, shadow_ry, outline)
+	_draw_tail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+	_draw_body(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+	_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 	var badge_half_w: float = _draw_badge(cx, top_y, s, outline, lw)
 	_draw_kind_badge(cx, top_y, s, badge_half_w, outline, lw)
 	if state == State.SLEEPING:
-		_draw_sleep_z(cx, top_y, s, outline)
+		if _should_reduce_motion():
+			_draw_sleep_z(cx, top_y, s, outline)
+		elif not _zzz_items.is_empty():
+			_draw_rising_zzz(cx, top_y, s, outline)
+
+
+func _eye_close_amount(curl_t: float) -> float:
+	if state == State.SLEEPING:
+		if _curl_active:
+			return clampf(curl_t / 0.88, 0.0, 1.0)
+		return 1.0
+	if _stretch_active:
+		var open_frac: float = clampf(_stretch_progress / 0.50, 0.0, 1.0)
+		return _stretch_from_curl * (1.0 - _ease_out_quad(open_frac))
+	return 0.0
 
 
 func _draw_shadow(center: Vector2, rx: float, ry: float, outline: Color) -> void:
@@ -495,40 +764,47 @@ func _draw_tail(
 	body_scale: float,
 	fur: Color,
 	outline: Color,
-	lw: float
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
 ) -> void:
 	var tail_thick: float = clampf(s * 0.068 * body_scale, 3.2, 8.5)
-	var pts: PackedVector2Array = PackedVector2Array()
 	var tail_fur: Color = fur.darkened(0.06)
 
-	if state == State.SLEEPING:
-		# Snug curled tail wrapped softly along the lower-right side.
-		pts = _sample_cubic_bezier(
-			Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.80),
-			Vector2(cx + s * 0.35 * body_scale, top_y + s * 0.82),
-			Vector2(cx + s * 0.34 * body_scale, top_y + s * 0.90),
-			Vector2(cx + s * 0.19 * body_scale, top_y + s * 0.885),
-			14
-		)
-	elif state == State.RESTLESS:
-		# Lifted, swishing S-curve tail.
-		pts = _sample_cubic_bezier(
-			Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.77),
-			Vector2(cx + s * 0.39 * body_scale, top_y + s * 0.74),
-			Vector2(cx + s * 0.32 * body_scale, top_y + s * 0.58),
-			Vector2(cx + s * 0.39 * body_scale, top_y + s * 0.51),
-			16
-		)
-	else:
-		# Relaxed curved question-mark tail resting beside the loaf (perks up slightly on look_up).
-		var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
-		pts = _sample_cubic_bezier(
-			Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.79),
-			Vector2(cx + s * 0.37 * body_scale, top_y + s * (0.80 - 0.02 * perk)),
-			Vector2(cx + s * 0.38 * body_scale, top_y + s * (0.65 - 0.04 * perk)),
-			Vector2(cx + s * (0.31 + 0.02 * perk) * body_scale, top_y + s * (0.61 - 0.055 * perk)),
-			14
-		)
+	var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
+	var w0: Vector2 = Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.79)
+	var w1: Vector2 = Vector2(cx + s * 0.37 * body_scale, top_y + s * (0.80 - 0.02 * perk - 0.05 * stretch_amt))
+	var w2: Vector2 = Vector2(cx + s * 0.38 * body_scale, top_y + s * (0.65 - 0.04 * perk - 0.10 * stretch_amt))
+	var w3: Vector2 = Vector2(
+		cx + s * (0.31 + 0.02 * perk - 0.03 * stretch_amt) * body_scale,
+		top_y + s * (0.61 - 0.055 * perk - 0.11 * stretch_amt)
+	)
+
+	var r0: Vector2 = Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.77)
+	var r1: Vector2 = Vector2(cx + s * 0.39 * body_scale, top_y + s * 0.74)
+	var r2: Vector2 = Vector2(cx + s * 0.32 * body_scale, top_y + s * 0.58)
+	var r3: Vector2 = Vector2(cx + s * 0.39 * body_scale, top_y + s * 0.51)
+
+	# Snug curled tail wrapped softly along the lower-right side of the loaf.
+	var c0: Vector2 = Vector2(cx + s * 0.22 * body_scale, top_y + s * 0.805)
+	var c1: Vector2 = Vector2(cx + s * 0.39 * body_scale, top_y + s * 0.825)
+	var c2: Vector2 = Vector2(cx + s * 0.36 * body_scale, top_y + s * 0.920)
+	var c3: Vector2 = Vector2(cx + s * 0.16 * body_scale, top_y + s * 0.910)
+
+	var use_restless: bool = (state == State.RESTLESS) or (_curl_active and _curl_from_restless)
+	var a0: Vector2 = r0 if use_restless else w0
+	var a1: Vector2 = r1 if use_restless else w1
+	var a2: Vector2 = r2 if use_restless else w2
+	var a3: Vector2 = r3 if use_restless else w3
+
+	var segs: int = 16 if use_restless else 14
+	var pts: PackedVector2Array = _sample_cubic_bezier(
+		a0.lerp(c0, curl_t),
+		a1.lerp(c1, curl_t),
+		a2.lerp(c2, curl_t),
+		a3.lerp(c3, curl_t),
+		segs
+	)
 
 	var outer_w: float = tail_thick + lw * 2.0
 	draw_polyline(pts, outline, outer_w, true)
@@ -544,12 +820,14 @@ func _draw_body(
 	body_scale: float,
 	fur: Color,
 	outline: Color,
-	lw: float
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
 ) -> void:
-	var breath: float = _breath_scale if state == State.SLEEPING else 1.0
-	var base_body_y: float = top_y + s * (0.765 if state == State.SLEEPING else 0.75)
-	var base_rx: float = s * (0.285 if state == State.SLEEPING else 0.262) * body_scale
-	var base_ry: float = s * (0.148 if state == State.SLEEPING else 0.158) * body_scale
+	var breath: float = _breath_scale if (state == State.SLEEPING and not _curl_active) else 1.0
+	var base_body_y: float = top_y + s * (lerpf(0.750, 0.780, curl_t) - 0.020 * stretch_amt)
+	var base_rx: float = s * (lerpf(0.262, 0.305, curl_t) - 0.020 * stretch_amt) * body_scale
+	var base_ry: float = s * (lerpf(0.158, 0.140, curl_t) + 0.022 * stretch_amt) * body_scale
 	var rx: float = base_rx * breath
 	var ry: float = base_ry * breath
 	var body_y: float = base_body_y - (ry - base_ry) * 0.65
@@ -571,10 +849,10 @@ func _draw_body(
 	draw_polyline(_close_polyline(body_pts), outline, lw, true)
 
 	# Two tiny tucked front paws at the base of the loaf.
-	var paw_rx: float = s * 0.062 * body_scale
-	var paw_ry: float = s * 0.042 * body_scale
-	var paw_y: float = base_body_y + base_ry * 0.78
-	var paw_dx: float = base_rx * 0.40
+	var paw_rx: float = s * lerpf(0.062, 0.056, curl_t) * body_scale
+	var paw_ry: float = s * lerpf(0.042, 0.036, curl_t) * body_scale
+	var paw_y: float = base_body_y + base_ry * lerpf(0.78, 0.74, curl_t) + s * 0.012 * stretch_amt
+	var paw_dx: float = base_rx * (lerpf(0.40, 0.31, curl_t) - 0.03 * stretch_amt)
 	var paw_col: Color = fur.lightened(0.22)
 	for side: float in [-1.0, 1.0]:
 		var paw_center: Vector2 = Vector2(cx + side * paw_dx, paw_y)
@@ -590,21 +868,30 @@ func _draw_head_and_face(
 	body_scale: float,
 	fur: Color,
 	outline: Color,
-	lw: float
+	lw: float,
+	curl_t: float,
+	stretch_amt: float,
+	eye_close: float,
+	base_xform: Transform2D
 ) -> void:
 	var look_amt: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
 	var yawn_amt: float = _reaction_amount if _reaction == _Reaction.YAWN else 0.0
 	var breath_phase: float = (
 		clampf((_breath_scale - 1.0) / (BREATH_MAX_SCALE - 1.0), 0.0, 1.0)
-		if state == State.SLEEPING
+		if (state == State.SLEEPING and not _curl_active)
 		else 0.0
 	)
 
-	var head_y_frac: float = 0.635 if state == State.SLEEPING else 0.615
-	head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt + 0.007 * breath_phase
-	var hc: Vector2 = Vector2(cx, top_y + s * head_y_frac)
+	var head_y_frac: float = lerpf(0.615, 0.665, curl_t)
+	head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt + 0.007 * breath_phase + 0.022 * stretch_amt
+	var head_x: float = cx - s * 0.026 * body_scale * curl_t
+	var hc: Vector2 = Vector2(head_x, top_y + s * head_y_frac)
 	var rx: float = s * 0.238 * body_scale * (1.0 + 0.035 * yawn_amt)
 	var ry: float = s * 0.180 * body_scale * (1.0 + 0.02 * look_amt)
+
+	var head_rot: float = 0.14 * curl_t - 0.045 * stretch_amt
+	if not is_zero_approx(head_rot):
+		draw_set_transform_matrix(base_xform * _rotate_around_xform(hc, head_rot))
 
 	# Ear base angles along the head ellipse (0 = right, -PI/2 = top, -PI = left).
 	var t_l_outer: float = -2.62
@@ -612,13 +899,17 @@ func _draw_head_and_face(
 	var t_r_inner: float = -1.20
 	var t_r_outer: float = -0.52
 
-	var left_tip: Vector2
-	var right_tip: Vector2
-	if state == State.RESTLESS:
+	var sleep_left_tip: Vector2 = hc + Vector2(-rx * 0.86, -ry * 1.30)
+	var sleep_right_tip: Vector2 = hc + Vector2(rx * 0.86, -ry * 1.30)
+
+	var awake_left_tip: Vector2
+	var awake_right_tip: Vector2
+	var use_restless_ears: bool = (state == State.RESTLESS) or (_curl_active and _curl_from_restless)
+	if use_restless_ears:
 		# Flattened "airplane" ears pinned sideways/back, with periodic ear flick rotation.
-		left_tip = hc + Vector2(-rx * 1.24, -ry * 0.84)
-		right_tip = hc + Vector2(rx * 1.24, -ry * 0.84)
-		if not is_zero_approx(_ear_flick_angle):
+		awake_left_tip = hc + Vector2(-rx * 1.24, -ry * 0.84)
+		awake_right_tip = hc + Vector2(rx * 1.24, -ry * 0.84)
+		if state == State.RESTLESS and curl_t < 0.05 and not is_zero_approx(_ear_flick_angle):
 			var left_base: Vector2 = (
 				_ellipse_pt(hc, rx, ry, t_l_outer) + _ellipse_pt(hc, rx, ry, t_l_inner)
 			) * 0.5
@@ -627,20 +918,19 @@ func _draw_head_and_face(
 			) * 0.5
 			var left_weight: float = 1.0 if _ear_flick_side < 0 else 0.55
 			var right_weight: float = 1.0 if _ear_flick_side > 0 else 0.55
-			left_tip = _rotate_point(left_tip, left_base, _ear_flick_angle * left_weight)
-			right_tip = _rotate_point(right_tip, right_base, -_ear_flick_angle * right_weight)
-	elif state == State.SLEEPING:
-		# Soft slightly relaxed ears.
-		left_tip = hc + Vector2(-rx * 0.84, -ry * 1.34)
-		right_tip = hc + Vector2(rx * 0.84, -ry * 1.34)
+			awake_left_tip = _rotate_point(awake_left_tip, left_base, _ear_flick_angle * left_weight)
+			awake_right_tip = _rotate_point(awake_right_tip, right_base, -_ear_flick_angle * right_weight)
 	else:
-		# Perky triangular kitty ears; perk slightly on look_up, relax outward on yawn.
-		var ear_x: float = lerpf(0.78, 0.72, look_amt)
-		var ear_y: float = lerpf(1.40, 1.44, look_amt)
+		# Perky triangular kitty ears; perk slightly on look_up/stretch, relax outward on yawn.
+		var ear_x: float = lerpf(0.78, 0.72, look_amt) - 0.03 * stretch_amt
+		var ear_y: float = lerpf(1.40, 1.44, look_amt) + 0.04 * stretch_amt
 		ear_x = lerpf(ear_x, 0.98, yawn_amt)
 		ear_y = lerpf(ear_y, 1.18, yawn_amt)
-		left_tip = hc + Vector2(-rx * ear_x, -ry * ear_y)
-		right_tip = hc + Vector2(rx * ear_x, -ry * ear_y)
+		awake_left_tip = hc + Vector2(-rx * ear_x, -ry * ear_y)
+		awake_right_tip = hc + Vector2(rx * ear_x, -ry * ear_y)
+
+	var left_tip: Vector2 = awake_left_tip.lerp(sleep_left_tip, curl_t)
+	var right_tip: Vector2 = awake_right_tip.lerp(sleep_right_tip, curl_t)
 
 	# Build one seamless silhouette combining forehead, right ear, cheeks/chin, and left ear.
 	var silhouette: PackedVector2Array = PackedVector2Array()
@@ -690,7 +980,7 @@ func _draw_head_and_face(
 
 	# Soft rosy cheeks.
 	var blush_col: Color = Color("#F49AA6")
-	blush_col.a = clampf(0.42 + 0.12 * look_amt + 0.10 * yawn_amt, 0.0, 0.70)
+	blush_col.a = clampf(0.42 + 0.12 * look_amt + 0.10 * yawn_amt + 0.06 * curl_t, 0.0, 0.70)
 	for side: float in [-1.0, 1.0]:
 		var cheek_c: Vector2 = hc + Vector2(side * rx * 0.56, ry * (0.24 - 0.04 * look_amt))
 		draw_colored_polygon(_ellipse_points(cheek_c, rx * 0.18, ry * 0.12, 12), blush_col)
@@ -711,13 +1001,16 @@ func _draw_head_and_face(
 	var eye_y: float = hc.y + ry * (0.02 - 0.09 * look_amt - 0.03 * yawn_amt)
 	var eye_r: float = clampf(s * 0.039 * body_scale, 2.2, 5.4)
 
-	if state == State.SLEEPING:
+	if eye_close >= 0.88:
 		# Peaceful downward-curved closed eyes.
 		for side: float in [-1.0, 1.0]:
 			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y - eye_r * 0.15)
 			var arc_pts: PackedVector2Array = PackedVector2Array()
 			_append_ellipse_arc(arc_pts, ec, eye_r * 1.25, eye_r * 0.95, 0.25, PI - 0.25, 10)
 			draw_polyline(arc_pts, outline, lw * 0.95, true)
+	elif eye_close > 0.05 and yawn_amt <= 0.22:
+		# Progressive drowsy closing (curl) or opening (wake stretch).
+		_draw_closing_eyes(hc, eye_dx, eye_y, eye_r, eye_close, outline, lw)
 	elif yawn_amt > 0.22:
 		# Tight cozy squeezed-shut yawn squints (> <).
 		var sq_w: float = eye_r * 1.25 * clampf(yawn_amt, 0.5, 1.0)
@@ -742,7 +1035,7 @@ func _draw_head_and_face(
 	else:
 		# Open bright eyes with warm cream highlight sparkle (widen & double-sparkle on look_up).
 		var glint_col: Color = _badge_fill_color()
-		var eff_eye_r: float = eye_r * (1.0 + 0.36 * look_amt)
+		var eff_eye_r: float = eye_r * (1.0 + 0.36 * look_amt + 0.12 * stretch_amt)
 		for side: float in [-1.0, 1.0]:
 			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y)
 			draw_circle(ec, eff_eye_r, outline)
@@ -800,7 +1093,7 @@ func _draw_head_and_face(
 			tongue_col = tongue_col.darkened(0.06)
 		draw_colored_polygon(tongue_pts, tongue_col)
 		draw_polyline(_close_polyline(mouth_pts), outline, maxf(lw * 0.85, 1.3), true)
-	elif state == State.RESTLESS:
+	elif state == State.RESTLESS and curl_t < 0.45:
 		var frown_pts: PackedVector2Array = PackedVector2Array()
 		_append_ellipse_arc(
 			frown_pts,
@@ -821,6 +1114,48 @@ func _draw_head_and_face(
 		_append_ellipse_arc(right_m, Vector2(hc.x + mouth_r, mouth_y), mouth_r, mouth_r * 0.8, 0.2, PI - 0.15, 8)
 		draw_polyline(left_m, outline, mouth_w, true)
 		draw_polyline(right_m, outline, mouth_w, true)
+
+	if not is_zero_approx(head_rot):
+		draw_set_transform_matrix(base_xform)
+
+
+func _draw_closing_eyes(
+	hc: Vector2,
+	eye_dx: float,
+	eye_y: float,
+	eye_r: float,
+	eye_close: float,
+	outline: Color,
+	lw: float
+) -> void:
+	var u: float = clampf((eye_close - 0.05) / 0.83, 0.0, 1.0)
+	if u < 0.65:
+		var p: float = u / 0.65
+		var glint_col: Color = _badge_fill_color()
+		var erx: float = eye_r * lerpf(1.0, 1.15, p)
+		var ery: float = maxf(eye_r * lerpf(1.0, 0.22, p), 0.75)
+		for side: float in [-1.0, 1.0]:
+			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y + eye_r * 0.18 * p)
+			draw_colored_polygon(_ellipse_points(ec, erx, ery, 14), outline)
+			if p < 0.72:
+				var glint_r: float = maxf(eye_r * 0.28 * (1.0 - p / 0.72), 0.6)
+				draw_circle(ec + Vector2(-erx * 0.24, -ery * 0.24), glint_r, glint_col)
+			# Soft drooping eyelid line across the top of the eye.
+			var lid_pts: PackedVector2Array = PackedVector2Array()
+			var lid_y: float = ec.y - ery * lerpf(0.85, 0.25, p)
+			var lid_curve: float = eye_r * lerpf(-0.22, 0.24, p)
+			lid_pts.append(Vector2(ec.x - erx * 1.12, lid_y))
+			lid_pts.append(Vector2(ec.x, lid_y + lid_curve))
+			lid_pts.append(Vector2(ec.x + erx * 1.12, lid_y))
+			draw_polyline(lid_pts, outline, lw * 0.92, true)
+	else:
+		var q: float = (u - 0.65) / 0.35
+		for side: float in [-1.0, 1.0]:
+			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y + lerpf(eye_r * 0.10, -eye_r * 0.15, q))
+			var arc_ry: float = eye_r * lerpf(0.28, 0.95, q)
+			var arc_pts: PackedVector2Array = PackedVector2Array()
+			_append_ellipse_arc(arc_pts, ec, eye_r * 1.25, arc_ry, 0.25, PI - 0.25, 10)
+			draw_polyline(arc_pts, outline, lw * 0.95, true)
 
 
 func _badge_label() -> String:
@@ -1020,6 +1355,38 @@ func _draw_sleep_z(cx: float, top_y: float, s: float, outline: Color) -> void:
 	draw_string(font, p2, "z", HORIZONTAL_ALIGNMENT_LEFT, -1.0, z_size_2, outline)
 
 
+func _draw_rising_zzz(cx: float, top_y: float, s: float, outline: Color) -> void:
+	var font: Font = ThemeDB.fallback_font
+	if font == null:
+		return
+	var halo_base: Color = _badge_fill_color()
+	for item: _ZzzItem in _zzz_items:
+		var u: float = clampf(item.age / maxf(item.lifetime, 0.01), 0.0, 1.0)
+		var alpha: float = 1.0
+		if u < 0.15:
+			alpha = u / 0.15
+		elif u > 0.62:
+			alpha = 1.0 - smoothstep(0.62, 1.0, u)
+		alpha = clampf(alpha, 0.0, 1.0)
+		if alpha <= 0.01:
+			continue
+
+		var rise_u: float = 1.0 - pow(1.0 - u, 1.35)
+		var sway: float = sin(u * TAU * item.sway_freq + item.sway_phase) * item.sway_amp_frac
+		var px: float = cx + s * (item.start_x_frac + item.drift_x_frac * u + sway)
+		var py: float = top_y + s * (item.start_y_frac - item.rise_y_frac * rise_u)
+
+		var grow: float = lerpf(0.78, 1.15, u) * item.size_scale
+		var font_size: int = clampi(int(round(s * 0.18 * grow)), 9, 26)
+		var outline_px: int = clampi(int(round(float(font_size) * 0.24)), 2, 4)
+
+		var halo_col: Color = Color(halo_base.r, halo_base.g, halo_base.b, alpha * 0.88)
+		var text_col: Color = Color(outline.r, outline.g, outline.b, alpha * 0.95)
+		var pos: Vector2 = Vector2(px, py)
+		draw_string_outline(font, pos, item.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, outline_px, halo_col)
+		draw_string(font, pos, item.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, text_col)
+
+
 func _draw_heart_icon(center: Vector2, r: float, col: Color) -> void:
 	var pts: PackedVector2Array = PackedVector2Array()
 	var steps: int = 20
@@ -1121,3 +1488,33 @@ func _pill_points(rect: Rect2, radius: float) -> PackedVector2Array:
 
 func _rotate_point(pt: Vector2, pivot: Vector2, angle: float) -> Vector2:
 	return pivot + (pt - pivot).rotated(angle)
+
+
+func _scale_around_xform(pivot: Vector2, sc: Vector2) -> Transform2D:
+	return Transform2D(
+		Vector2(sc.x, 0.0),
+		Vector2(0.0, sc.y),
+		Vector2(pivot.x * (1.0 - sc.x), pivot.y * (1.0 - sc.y))
+	)
+
+
+func _rotate_around_xform(pivot: Vector2, angle: float) -> Transform2D:
+	var c: float = cos(angle)
+	var sn: float = sin(angle)
+	var origin: Vector2 = Vector2(
+		pivot.x - (pivot.x * c - pivot.y * sn),
+		pivot.y - (pivot.x * sn + pivot.y * c)
+	)
+	return Transform2D(Vector2(c, sn), Vector2(-sn, c), origin)
+
+
+func _ease_in_out_cubic(t: float) -> float:
+	var x: float = clampf(t, 0.0, 1.0)
+	if x < 0.5:
+		return 4.0 * x * x * x
+	return 1.0 - pow(-2.0 * x + 2.0, 3.0) * 0.5
+
+
+func _ease_out_quad(t: float) -> float:
+	var x: float = clampf(t, 0.0, 1.0)
+	return 1.0 - (1.0 - x) * (1.0 - x)

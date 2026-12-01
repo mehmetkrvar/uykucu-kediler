@@ -42,7 +42,9 @@ func _run() -> void:
 	_check(sess != null and not sess.running, "session stopped on win")
 	_check(sm.get_value("board_in_progress", null) == null, "board_in_progress cleared on win")
 	var overlay: Control = current_scene.get("complete_overlay") as Control
-	await create_timer(2.0).timeout
+	var solved_level: LevelData = current_scene.get("level") as LevelData
+	var cat_count: int = solved_level.cats.size() if solved_level != null else 10
+	await create_timer(float(cat_count) * 0.08 + 2.4).timeout
 	_check(overlay != null and overlay.visible, "level complete overlay shown")
 	var time_label: Label = overlay.get("time_label") as Label if overlay != null else null
 	_check(time_label != null and time_label.visible and time_label.text.contains(":"), 			"overlay shows the time (%s)" % (time_label.text if time_label else ""))

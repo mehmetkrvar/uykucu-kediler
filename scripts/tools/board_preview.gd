@@ -10,6 +10,8 @@ extends Control
 ## Pass user arg "night" to force Palette night mode.
 ## Pass user arg "ghost" for the Day 9 tutorial look: a TutorialCaption (TUTORIAL_1) above the board and a
 ## GhostHand mid play_drag over a 2x2 blanket area, driving the live preview + AreaBadge (loops).
+## Pass user arg "sleepfx" for the Day 10 cat animation showcase: sleeping cats with rising "z" letters,
+## several cats mid-curl at staggered progress, and a cat mid wake-stretch right around t = 1.0 s (loops).
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const BoardViewScript = preload("res://scripts/board/board_view.gd")
@@ -31,6 +33,29 @@ const GHOST_PAUSE_SEC: float = 0.8
 const GHOST_FROM_CELL: Vector2i = Vector2i(2, 2)
 const GHOST_TO_CELL: Vector2i = Vector2i(3, 3)
 
+const SLEEPFX_ZZZ_WAVE_1_SEC: float = 0.35
+const SLEEPFX_ZZZ_WAVE_2_SEC: float = 0.72
+const SLEEPFX_CURL_DELAY_A_SEC: float = 0.70
+const SLEEPFX_CURL_DELAY_B_SEC: float = 0.80
+const SLEEPFX_CURL_DELAY_C_SEC: float = 0.88
+const SLEEPFX_WAKE_DELAY_SEC: float = 0.82
+const SLEEPFX_LOOP_RESET_SEC: float = 2.60
+const SLEEPFX_SLEEPING_CELLS: Array[Vector2i] = [
+	Vector2i(0, 0),
+	Vector2i(4, 0),
+	Vector2i(0, 4),
+	Vector2i(5, 4),
+]
+const SLEEPFX_CURL_CELL_A: Vector2i = Vector2i(3, 1)
+const SLEEPFX_CURL_CELL_B: Vector2i = Vector2i(1, 2)
+const SLEEPFX_CURL_CELL_C: Vector2i = Vector2i(4, 2)
+const SLEEPFX_CURL_CELLS: Array[Vector2i] = [
+	SLEEPFX_CURL_CELL_A,
+	SLEEPFX_CURL_CELL_B,
+	SLEEPFX_CURL_CELL_C,
+]
+const SLEEPFX_WAKE_CELL: Vector2i = Vector2i(4, 5)
+
 var board_view: BoardViewScript = null
 var area_badge: AreaBadgeScript = null
 var ghost_hand: GhostHandScript = null
@@ -41,6 +66,8 @@ var _title_label: Label = null
 var _reaction_timer: Timer = null
 var _reaction_started: bool = false
 var _ghost_mode: bool = false
+var _sleepfx_mode: bool = false
+var _sleepfx_cycle: int = 0
 var _ghost_state: BoardStateScript = null
 var _ghost_drag: DragLogicScript = null
 
@@ -48,10 +75,14 @@ var _ghost_drag: DragLogicScript = null
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_apply_cmdline_night_arg()
-	_ghost_mode = OS.get_cmdline_user_args().has("ghost")
+	var user_args: PackedStringArray = OS.get_cmdline_user_args()
+	_ghost_mode = user_args.has("ghost")
+	_sleepfx_mode = not _ghost_mode and (user_args.has("sleepfx") or user_args.has("--sleepfx"))
 	_build_ui()
 	if _ghost_mode:
 		_populate_ghost_board()
+	elif _sleepfx_mode:
+		_populate_sleepfx_board()
 	else:
 		_populate_preview_board()
 		_setup_reaction_timer()
@@ -59,6 +90,9 @@ func _ready() -> void:
 	_apply_palette()
 	if _ghost_mode:
 		get_tree().create_timer(GHOST_START_SEC).timeout.connect(_play_ghost_demo)
+	elif _sleepfx_mode:
+		area_badge.hide_badge()
+		_start_sleepfx_cycle()
 	else:
 		_position_area_badge.call_deferred()
 
@@ -279,6 +313,8 @@ func _on_ghost_finished() -> void:
 
 
 func _position_area_badge() -> void:
+	if _sleepfx_mode:
+		return
 	if _ghost_mode:
 		# The board moved/resized: restart a running demo so the paw follows the new cell positions.
 		if ghost_hand != null and ghost_hand.is_busy():
@@ -292,6 +328,126 @@ func _position_area_badge() -> void:
 	# cleanly above it inside the preview area without obscuring the yawning cat at (5, 3).
 	var finger_local: Vector2 = board_view.cell_center_local(Vector2i(4, 4))
 	area_badge.show_at(finger_local, "4/4", true)
+
+
+func _populate_sleepfx_board() -> void:
+	var level_dict: Dictionary = {
+		"id": "board_preview_sleepfx",
+		"width": 6,
+		"height": 6,
+		"tier": 1,
+		"rows": [
+			"......",
+			".....#",
+			"......",
+			"......",
+			"......",
+			"......",
+		],
+		"cats": [
+			{"x": 0, "y": 0, "n": 4, "kind": "box"},
+			{"x": 4, "y": 0, "n": 4, "kind": "long"},
+			{"x": 3, "y": 1, "n": 3, "kind": "normal"},
+			{"x": 1, "y": 2, "n": 4, "kind": "normal"},
+			{"x": 4, "y": 2, "n": 4, "kind": "normal"},
+			{"x": 0, "y": 4, "n": 4, "kind": "normal"},
+			{"x": 5, "y": 4, "n": 4, "kind": "mystery"},
+			{"x": 2, "y": 4, "n": 4, "kind": "normal"},
+			{"x": 4, "y": 5, "n": 4, "kind": "normal"},
+		],
+	}
+
+	var level: LevelDataScript = LevelDataScript.from_dict(level_dict)
+	var state: BoardStateScript = BoardStateScript.new(level)
+
+	# Cozy OK blankets over the 4 sleeping cats and 3 mid-curl cats; bottom-center cats stay uncovered
+	# to show a calm awake reference next to a mid-wake-stretch cat.
+	state.place(Rect2i(Vector2i(0, 0), Vector2i(2, 2)))
+	state.place(Rect2i(Vector2i(2, 0), Vector2i(4, 1)))
+	state.place(Rect2i(Vector2i(2, 1), Vector2i(3, 1)))
+	state.place(Rect2i(Vector2i(0, 2), Vector2i(2, 2)))
+	state.place(Rect2i(Vector2i(3, 2), Vector2i(2, 2)))
+	state.place(Rect2i(Vector2i(0, 4), Vector2i(2, 2)))
+	state.place(Rect2i(Vector2i(5, 2), Vector2i(1, 4)))
+
+	board_view.set_board(state)
+	board_view.preview_rect = Rect2i()
+
+	for pos: Vector2i in SLEEPFX_SLEEPING_CELLS:
+		var cv: CatViewScript = board_view.cat_view_at(pos)
+		if cv != null:
+			cv.set_state(CatViewScript.State.SLEEPING)
+
+	var wake_cv: CatViewScript = board_view.cat_view_at(SLEEPFX_WAKE_CELL)
+	if wake_cv != null:
+		wake_cv.set_state(CatViewScript.State.SLEEPING)
+
+
+func _start_sleepfx_cycle() -> void:
+	if not is_inside_tree() or board_view == null:
+		return
+	_sleepfx_cycle += 1
+	var cycle_id: int = _sleepfx_cycle
+
+	# Reset mid-curl cats to awake and ensure sleeping/wake-target cats are sleeping.
+	for pos: Vector2i in SLEEPFX_CURL_CELLS:
+		var cv: CatViewScript = board_view.cat_view_at(pos)
+		if cv != null:
+			cv.set_state(CatViewScript.State.WAITING)
+
+	for pos: Vector2i in SLEEPFX_SLEEPING_CELLS:
+		var cv: CatViewScript = board_view.cat_view_at(pos)
+		if cv != null:
+			cv.set_state(CatViewScript.State.SLEEPING)
+
+	var wake_cv: CatViewScript = board_view.cat_view_at(SLEEPFX_WAKE_CELL)
+	if wake_cv != null:
+		wake_cv.set_state(CatViewScript.State.SLEEPING)
+
+	# Staggered curl transitions timed so all 3 middle cats are mid-curl at ~1.0 s.
+	var curl_a: CatViewScript = board_view.cat_view_at(SLEEPFX_CURL_CELL_A)
+	if curl_a != null:
+		curl_a.play_sleep(SLEEPFX_CURL_DELAY_A_SEC)
+	var curl_c: CatViewScript = board_view.cat_view_at(SLEEPFX_CURL_CELL_C)
+	if curl_c != null:
+		curl_c.play_sleep(SLEEPFX_CURL_DELAY_C_SEC)
+
+	get_tree().create_timer(SLEEPFX_ZZZ_WAVE_1_SEC).timeout.connect(_spawn_sleepfx_zzz.bind(cycle_id))
+	get_tree().create_timer(SLEEPFX_ZZZ_WAVE_2_SEC).timeout.connect(_spawn_sleepfx_zzz.bind(cycle_id))
+	get_tree().create_timer(SLEEPFX_CURL_DELAY_B_SEC).timeout.connect(_trigger_sleepfx_curl_b.bind(cycle_id))
+	get_tree().create_timer(SLEEPFX_WAKE_DELAY_SEC).timeout.connect(_trigger_sleepfx_wake.bind(cycle_id))
+	get_tree().create_timer(SLEEPFX_LOOP_RESET_SEC).timeout.connect(_on_sleepfx_loop_reset.bind(cycle_id))
+
+
+func _spawn_sleepfx_zzz(cycle_id: int) -> void:
+	if not is_inside_tree() or board_view == null or cycle_id != _sleepfx_cycle:
+		return
+	for pos: Vector2i in SLEEPFX_SLEEPING_CELLS:
+		var cv: CatViewScript = board_view.cat_view_at(pos)
+		if cv != null:
+			cv.spawn_zzz()
+
+
+func _trigger_sleepfx_curl_b(cycle_id: int) -> void:
+	if not is_inside_tree() or board_view == null or cycle_id != _sleepfx_cycle:
+		return
+	var cv: CatViewScript = board_view.cat_view_at(SLEEPFX_CURL_CELL_B)
+	if cv != null:
+		cv.set_state(CatViewScript.State.SLEEPING)
+
+
+func _trigger_sleepfx_wake(cycle_id: int) -> void:
+	if not is_inside_tree() or board_view == null or cycle_id != _sleepfx_cycle:
+		return
+	var cv: CatViewScript = board_view.cat_view_at(SLEEPFX_WAKE_CELL)
+	if cv != null:
+		cv.set_state(CatViewScript.State.WAITING)
+
+
+func _on_sleepfx_loop_reset(cycle_id: int) -> void:
+	if not is_inside_tree() or board_view == null or cycle_id != _sleepfx_cycle:
+		return
+	_start_sleepfx_cycle()
 
 
 func _setup_reaction_timer() -> void:

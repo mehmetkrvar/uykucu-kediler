@@ -843,3 +843,60 @@ New localization keys: TUTORIAL_3, TUTORIAL_LOGIC (en + tr).
 If `_played_level` is 1..5: add a GhostHand as the last child of BoardInput's parent (above BoardInput, full rect,
 IGNORE), a TutorialCaption at the top of the board area, and a TutorialDirector child. Removed/ignored for other
 levels and debug level files. Win -> `Haptics.purr()`.
+
+---
+
+# Day 10 — Animations: blanket place/lift, cat falling asleep, level-end scene
+
+Design reference: 4.1 (lifting the finger lays the blanket: short unfold, fabric ripple at the edge), 4.2 (tapping
+a blanket lifts it: shrinks + "puf"), 4.9 micro moments, 17.3 (place: grow slightly and settle + edge ripple;
+lift: shrink + puff cloud), 17.4 (sleeping: curled, breathing, occasional "zZz"), 17.5 (level end: cats fall asleep
+in a wave -> screen dims -> room lamp goes out -> stars in the window -> "zZz" particles -> purr -> result panel;
+with "reduce motion" short and plain), 18.4 (invalid move: two short light pulses). Sounds are Day 11.
+Everything must stay cheap on phones: draw with draw_* only, no shaders/particles nodes, `_process` only while
+something animates (set_process(false) when idle). Respect SaveManager settings.reduce_motion everywhere.
+
+## BoardView (`res://scripts/board/board_view.gd`)
+```gdscript
+const PLACE_ANIM_SEC := 0.3
+const REMOVE_ANIM_SEC := 0.3
+func is_animating() -> bool
+func flash_invalid(r: Rect2i) -> void      # soft red flash of that rect fading out over 0.35 s
+```
+- BoardView diffs `state.blankets` (by object identity) on every `state.changed`: new blankets play the PLACE
+  animation (scale from 0.9 around the rect centre -> 1.04 -> 1.0 with ease-out-back, plus a small edge ripple:
+  the outline wobbles with a sine wave travelling around the border, fading over ~0.4 s); removed blankets are
+  kept as "ghosts" (rect, color, pattern) that shrink to 0.6 and fade while 6–8 small soft cloud circles puff
+  outward and fade (REMOVE_ANIM_SEC). A clear() of many blankets staggers the ghosts by 0.03 s each.
+- `set_board()` (loading/resume) never animates.
+- reduce_motion: place = quick 0.12 s fade in, remove = 0.12 s fade out, no ripple/puff.
+
+## BoardInput / Haptics
+- `Haptics.invalid() -> void`: two short light pulses (~12 ms, 70 ms apart) — design 18.4.
+- BoardInput: when a drag is released with status BLOCKED -> `view.flash_invalid(rect)` + `Haptics.invalid()`.
+
+## CatView (`res://scripts/board/cat_view.gd`)
+- Every transition INTO SLEEPING (via set_state or play_sleep) plays a 0.4 s "curl" (body lowers and widens a
+  little, head tilts down, eyes close progressively, tail wraps) before the existing breathing loop.
+- Transition OUT of SLEEPING plays a 0.35 s "wake stretch" (body stretches up, eyes open).
+- While SLEEPING: every 2.5–4 s a small "z" rises from the head, drifts and fades over ~1.6 s (max 2 at once).
+- `func spawn_zzz() -> void` (one extra rising z now; used by the level-end scene).
+- reduce_motion: no curl/stretch tween (instant pose), static "z" as today, no rising z.
+
+## `res://scripts/ui/level_end_scene.gd` — `class_name LevelEndScene extends Control`
+```gdscript
+signal finished
+func play(sky_rect: Rect2, cat_points: Array[Vector2]) -> void   # local coords of this control
+func clear() -> void
+func is_playing() -> bool
+```
+Full rect, mouse_filter IGNORE. Timeline (normal): 0.0–0.5 s dim layer fades to ~35% (Palette night bg colour);
+0.2–0.9 s a warm lamp glow (Palette lamp/positive tones, radial soft circles in the top-right of sky_rect) fades
+out like a lamp being switched off; 0.6–1.4 s 12–18 stars twinkle in inside sky_rect (small 4-point stars,
+slight twinkle); 0.3–1.8 s "z" letters rise from each cat point (staggered, max ~20 alive); `finished` at 1.8 s;
+the stars and dim stay until clear(). reduce_motion: dim + static stars, `finished` after 0.4 s.
+
+## GameScreen win sequence (`res://scripts/ui/game_screen.gd`)
+Win -> purr + sleep wave (existing) -> when the wave is over, LevelEndScene.play(sky = area above the board,
+cat points = cat centres) and each CatView.spawn_zzz() -> on `finished` open LevelCompleteOverlay (replaces the
+fixed OVERLAY_DELAY timer). The LevelEndScene sits under the overlay (above the board).

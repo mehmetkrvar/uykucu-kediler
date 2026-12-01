@@ -23,6 +23,47 @@ const FLOOR_CORNER_RADIUS: float = 18.0
 const BLANKET_CORNER_RADIUS: float = 14.0
 const PATTERN_COUNT: int = 6
 
+const PLACE_ANIM_SEC: float = 0.3
+const REMOVE_ANIM_SEC: float = 0.3
+const PLACE_RIPPLE_SEC: float = 0.4
+const INVALID_FLASH_SEC: float = 0.35
+const REDUCE_MOTION_ANIM_SEC: float = 0.12
+const CLEAR_STAGGER_SEC: float = 0.03
+const PUFF_COUNT: int = 7
+
+
+class _PlaceAnim:
+	extends RefCounted
+
+	var elapsed: float = 0.0
+	var duration: float = 0.4
+	var reduce_motion: bool = false
+
+
+class _RemoveGhost:
+	extends RefCounted
+
+	var blanket_id: int = 0
+	var rect: Rect2i = Rect2i()
+	var color_index: int = 0
+	var fixed: bool = false
+	var verdict: int = 0
+	var elapsed: float = 0.0
+	var duration: float = 0.3
+	var reduce_motion: bool = false
+	var puff_origins: PackedVector2Array = PackedVector2Array()
+	var puff_dirs: PackedVector2Array = PackedVector2Array()
+	var puff_radii: PackedFloat32Array = PackedFloat32Array()
+	var puff_travels: PackedFloat32Array = PackedFloat32Array()
+
+
+class _InvalidFlash:
+	extends RefCounted
+
+	var rect: Rect2i = Rect2i()
+	var elapsed: float = 0.0
+	var duration: float = 0.35
+
 var state: BoardStateScript = null
 var layout: BoardLayoutScript = null
 var high_contrast_grid: bool = false:
@@ -53,10 +94,15 @@ var preview_valid: bool:
 			queue_redraw()
 
 var _cat_views: Dictionary[Vector2i, CatViewScript] = {}
+var _known_blankets: Array[BlanketScript] = []
+var _place_anims: Dictionary[int, _PlaceAnim] = {}
+var _remove_ghosts: Array[_RemoveGhost] = []
+var _invalid_flashes: Array[_InvalidFlash] = []
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
+	set_process(false)
 
 
 func _ready() -> void:
@@ -69,15 +115,45 @@ func _ready() -> void:
 			palette_node.theme_changed.connect(_on_theme_changed)
 	if state != null:
 		_recompute_layout()
+	_sync_processing()
 
 
 func _exit_tree() -> void:
+	set_process(false)
 	if state != null and state.changed.is_connected(_on_state_changed):
 		state.changed.disconnect(_on_state_changed)
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if palette_node.theme_changed.is_connected(_on_theme_changed):
 			palette_node.theme_changed.disconnect(_on_theme_changed)
+
+
+func _process(delta: float) -> void:
+	var dt: float = maxf(delta, 0.0)
+
+	var expired_place_ids: Array[int] = []
+	for bid: int in _place_anims.keys():
+		var anim: _PlaceAnim = _place_anims[bid]
+		anim.elapsed += dt
+		if anim.elapsed >= anim.duration:
+			expired_place_ids.append(bid)
+	for bid: int in expired_place_ids:
+		_place_anims.erase(bid)
+
+	for i: int in range(_remove_ghosts.size() - 1, -1, -1):
+		var ghost: _RemoveGhost = _remove_ghosts[i]
+		ghost.elapsed += dt
+		if ghost.elapsed >= ghost.duration:
+			_remove_ghosts.remove_at(i)
+
+	for i: int in range(_invalid_flashes.size() - 1, -1, -1):
+		var flash: _InvalidFlash = _invalid_flashes[i]
+		flash.elapsed += dt
+		if flash.elapsed >= flash.duration:
+			_invalid_flashes.remove_at(i)
+
+	queue_redraw()
+	_sync_processing()
 
 
 func set_board(s: BoardStateScript) -> void:
@@ -90,12 +166,17 @@ func set_board(s: BoardStateScript) -> void:
 			remove_child(old_view)
 			old_view.queue_free()
 	_cat_views.clear()
+	_clear_animations()
 
 	state = s
 	if state == null or state.level == null:
+		_known_blankets.clear()
 		layout = null
+		_sync_processing()
 		queue_redraw()
 		return
+
+	_snapshot_blankets()
 
 	if not state.changed.is_connected(_on_state_changed):
 		state.changed.connect(_on_state_changed)
@@ -108,6 +189,30 @@ func set_board(s: BoardStateScript) -> void:
 		_cat_views[cat_data.pos] = cv
 
 	_recompute_layout()
+	_sync_processing()
+
+
+func is_animating() -> bool:
+	return not _place_anims.is_empty() or not _remove_ghosts.is_empty() or not _invalid_flashes.is_empty()
+
+
+func flash_invalid(r: Rect2i) -> void:
+	if r.size.x <= 0 or r.size.y <= 0:
+		return
+	for existing: _InvalidFlash in _invalid_flashes:
+		if existing.rect == r:
+			existing.elapsed = 0.0
+			existing.duration = INVALID_FLASH_SEC
+			_sync_processing()
+			queue_redraw()
+			return
+	var flash: _InvalidFlash = _InvalidFlash.new()
+	flash.rect = r
+	flash.elapsed = 0.0
+	flash.duration = INVALID_FLASH_SEC
+	_invalid_flashes.append(flash)
+	_sync_processing()
+	queue_redraw()
 
 
 func cat_view_at(p: Vector2i) -> CatViewScript:
@@ -127,7 +232,141 @@ func _on_resized() -> void:
 
 
 func _on_state_changed() -> void:
+	if state == null:
+		_clear_animations()
+		_known_blankets.clear()
+		_sync_processing()
+		queue_redraw()
+		return
+
+	var prev_ids: Dictionary[int, bool] = {}
+	for prev_b: BlanketScript in _known_blankets:
+		if prev_b != null:
+			prev_ids[prev_b.get_instance_id()] = true
+
+	var curr_ids: Dictionary[int, bool] = {}
+	var added_blankets: Array[BlanketScript] = []
+	for curr_b: BlanketScript in state.blankets:
+		if curr_b == null:
+			continue
+		var cid: int = curr_b.get_instance_id()
+		curr_ids[cid] = true
+		if not prev_ids.has(cid):
+			added_blankets.append(curr_b)
+
+	var removed_blankets: Array[BlanketScript] = []
+	for prev_b: BlanketScript in _known_blankets:
+		if prev_b == null:
+			continue
+		var pid: int = prev_b.get_instance_id()
+		if not curr_ids.has(pid):
+			removed_blankets.append(prev_b)
+
+	var reduced: bool = _should_reduce_motion()
+
+	if not removed_blankets.is_empty():
+		if removed_blankets.size() > 1 and not reduced:
+			removed_blankets.sort_custom(func(a: BlanketScript, b: BlanketScript) -> bool:
+				if a.rect.position.y != b.rect.position.y:
+					return a.rect.position.y < b.rect.position.y
+				return a.rect.position.x < b.rect.position.x
+			)
+		for i: int in range(removed_blankets.size()):
+			var rem_b: BlanketScript = removed_blankets[i]
+			var rem_id: int = rem_b.get_instance_id()
+			_place_anims.erase(rem_id)
+			var stagger: float = float(i) * CLEAR_STAGGER_SEC if (removed_blankets.size() > 1 and not reduced) else 0.0
+			_spawn_remove_ghost(rem_b, stagger, reduced)
+
+	for add_b: BlanketScript in added_blankets:
+		var add_id: int = add_b.get_instance_id()
+		_cancel_ghost_for_blanket(add_id)
+		var anim: _PlaceAnim = _PlaceAnim.new()
+		anim.elapsed = 0.0
+		anim.reduce_motion = reduced
+		anim.duration = REDUCE_MOTION_ANIM_SEC if reduced else maxf(PLACE_ANIM_SEC, PLACE_RIPPLE_SEC)
+		_place_anims[add_id] = anim
+
+	_snapshot_blankets()
+	_sync_processing()
 	queue_redraw()
+
+
+func _snapshot_blankets() -> void:
+	_known_blankets.clear()
+	if state == null:
+		return
+	for b: BlanketScript in state.blankets:
+		if b != null:
+			_known_blankets.append(b)
+
+
+func _clear_animations() -> void:
+	_place_anims.clear()
+	_remove_ghosts.clear()
+	_invalid_flashes.clear()
+
+
+func _sync_processing() -> void:
+	set_process(is_animating())
+
+
+func _spawn_remove_ghost(b: BlanketScript, stagger_delay: float, reduced: bool) -> void:
+	if b == null or b.rect.size.x <= 0 or b.rect.size.y <= 0:
+		return
+	var ghost: _RemoveGhost = _RemoveGhost.new()
+	ghost.blanket_id = b.get_instance_id()
+	ghost.rect = b.rect
+	ghost.color_index = b.color_index
+	ghost.fixed = b.fixed
+	ghost.verdict = RuleCheckerScript.blanket_verdict(state, b)
+	ghost.elapsed = -stagger_delay
+	ghost.duration = REDUCE_MOTION_ANIM_SEC if reduced else REMOVE_ANIM_SEC
+	ghost.reduce_motion = reduced
+	if not reduced:
+		_populate_ghost_puffs(ghost)
+	_remove_ghosts.append(ghost)
+
+
+func _populate_ghost_puffs(ghost: _RemoveGhost) -> void:
+	var r: Rect2i = ghost.rect
+	var seed_val: int = (
+		r.position.x * 31
+		+ r.position.y * 17
+		+ r.size.x * 7
+		+ r.size.y * 13
+		+ ghost.color_index * 5
+	)
+	var base_angle: float = float(posmod(seed_val, 360)) * (PI / 180.0)
+	ghost.puff_origins.resize(PUFF_COUNT)
+	ghost.puff_dirs.resize(PUFF_COUNT)
+	ghost.puff_radii.resize(PUFF_COUNT)
+	ghost.puff_travels.resize(PUFF_COUNT)
+	for i: int in range(PUFF_COUNT):
+		var frac: float = float(i) / float(PUFF_COUNT)
+		var jitter: float = sin(float(i * 3 + seed_val)) * 0.22
+		var ang: float = base_angle + frac * TAU + jitter
+		var dir_vec: Vector2 = Vector2(cos(ang), sin(ang))
+		var edge_dist: float = 0.62 + 0.20 * cos(float(i * 5 + seed_val))
+		ghost.puff_origins[i] = dir_vec * edge_dist
+		ghost.puff_dirs[i] = dir_vec
+		ghost.puff_radii[i] = 0.13 + 0.05 * (0.5 + 0.5 * sin(float(i * 7 + seed_val)))
+		ghost.puff_travels[i] = 0.30 + 0.16 * (0.5 + 0.5 * cos(float(i * 11 + seed_val)))
+
+
+func _cancel_ghost_for_blanket(blanket_id: int) -> void:
+	for i: int in range(_remove_ghosts.size() - 1, -1, -1):
+		if _remove_ghosts[i].blanket_id == blanket_id:
+			_remove_ghosts.remove_at(i)
+
+
+func _should_reduce_motion() -> bool:
+	if not is_inside_tree():
+		return false
+	var sm: Node = get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("get_value"):
+		return bool(sm.call("get_value", "settings.reduce_motion", false))
+	return false
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -209,8 +448,11 @@ func _draw() -> void:
 	_draw_floor(level, grid_col, outline, is_night)
 	_draw_grid_lines(level, text_col, is_night)
 	_draw_obstacles(level, outline, is_night)
+	_draw_remove_ghost_bodies(outline, text_col, is_night)
 	_draw_blankets(outline, text_col, is_night)
+	_draw_remove_ghost_puffs(is_night)
 	_draw_preview(is_night)
+	_draw_invalid_flashes(is_night)
 
 
 func _has_void_cells(level: LevelDataScript) -> bool:
@@ -430,63 +672,282 @@ func _draw_leaf(
 	draw_polyline(_close_polyline(pts), outline, lw, true)
 
 
+func _draw_remove_ghost_bodies(outline: Color, text_col: Color, is_night: bool) -> void:
+	for ghost: _RemoveGhost in _remove_ghosts:
+		var ghost_scale: float = 1.0
+		var ghost_alpha: float = 1.0
+		if ghost.elapsed >= 0.0:
+			var t: float = clampf(ghost.elapsed / maxf(ghost.duration, 0.001), 0.0, 1.0)
+			if ghost.reduce_motion:
+				ghost_scale = 1.0
+				ghost_alpha = 1.0 - t
+			else:
+				var ease_t: float = 1.0 - (1.0 - t) * (1.0 - t)
+				ghost_scale = lerpf(1.0, 0.6, ease_t)
+				ghost_alpha = pow(1.0 - t, 1.25)
+		_draw_single_blanket(
+			ghost.rect,
+			ghost.color_index,
+			ghost.fixed,
+			ghost.verdict,
+			outline,
+			text_col,
+			is_night,
+			ghost_scale,
+			ghost_alpha,
+			-1.0,
+			0.0
+		)
+
+
+func _draw_remove_ghost_puffs(is_night: bool) -> void:
+	for ghost: _RemoveGhost in _remove_ghosts:
+		if ghost.reduce_motion or ghost.elapsed < 0.0 or ghost.puff_origins.is_empty():
+			continue
+		var t: float = clampf(ghost.elapsed / maxf(ghost.duration, 0.001), 0.0, 1.0)
+		var ease_t: float = 1.0 - (1.0 - t) * (1.0 - t)
+		var fade_in: float = minf(t / 0.16, 1.0)
+		var puff_alpha: float = fade_in * (1.0 - t) * (0.58 if is_night else 0.72)
+		if puff_alpha <= 0.005:
+			continue
+
+		var br: Rect2 = layout.rect_to_local(ghost.rect).grow(-BLANKET_INSET)
+		if br.size.x <= 4.0 or br.size.y <= 4.0:
+			continue
+		var center: Vector2 = br.get_center()
+		var half_size: Vector2 = br.size * 0.5
+		var unit: float = minf(layout.cell_size, minf(br.size.x, br.size.y))
+		var blanket_col: Color = _palette_blanket_color(ghost.color_index)
+		var cloud_base: Color
+		if is_night:
+			cloud_base = _palette_color("text", Color("#F1E4D3")).lerp(blanket_col, 0.22)
+		else:
+			cloud_base = _palette_color("bg", Color("#FFF6EC")).lightened(0.65).lerp(blanket_col, 0.16)
+		var halo_col: Color = Color(cloud_base.r, cloud_base.g, cloud_base.b, puff_alpha * 0.38)
+		var core_col: Color = Color(cloud_base.r, cloud_base.g, cloud_base.b, puff_alpha)
+
+		var count: int = ghost.puff_origins.size()
+		for i: int in range(count):
+			var orig: Vector2 = ghost.puff_origins[i]
+			var dir_vec: Vector2 = ghost.puff_dirs[i]
+			var pos: Vector2 = (
+				center
+				+ Vector2(orig.x * half_size.x, orig.y * half_size.y)
+				+ dir_vec * (ghost.puff_travels[i] * unit * ease_t)
+			)
+			var puff_r: float = clampf(unit * ghost.puff_radii[i], 6.0, 20.0) * lerpf(0.6, 1.2, ease_t)
+			if puff_r > 0.5:
+				draw_circle(pos, puff_r * 1.35, halo_col)
+				draw_circle(pos, puff_r, core_col)
+
+
 func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 	for b: BlanketScript in state.blankets:
 		if b == null or b.rect.size.x <= 0 or b.rect.size.y <= 0:
 			continue
-		var raw_r: Rect2 = layout.rect_to_local(b.rect)
-		var br: Rect2 = raw_r.grow(-BLANKET_INSET)
-		if br.size.x <= 4.0 or br.size.y <= 4.0:
-			continue
-
-		var rad: float = minf(BLANKET_CORNER_RADIUS, minf(br.size.x, br.size.y) * 0.24)
-		var base_col: Color = _palette_blanket_color(b.color_index)
 		var verdict: int = RuleCheckerScript.blanket_verdict(state, b)
-		var is_no_cat: bool = verdict == RuleCheckerScript.Verdict.NO_CAT
-		var is_multi_cat: bool = verdict == RuleCheckerScript.Verdict.MULTI_CAT
-		var fill_col: Color = _desaturate_blanket_color(base_col, is_night) if is_no_cat else base_col
-
-		# Plush soft shadow beneath blanket.
-		var shadow_pts: PackedVector2Array = _rounded_rect_points(
-			Rect2(br.position + Vector2(0.0, 2.5), br.size),
-			rad,
-			rad,
-			rad,
-			rad
+		var anim_scale: float = 1.0
+		var anim_alpha: float = 1.0
+		var ripple_t: float = -1.0
+		var ripple_elapsed: float = 0.0
+		var bid: int = b.get_instance_id()
+		if _place_anims.has(bid):
+			var anim: _PlaceAnim = _place_anims[bid]
+			if anim.reduce_motion:
+				anim_alpha = clampf(anim.elapsed / maxf(anim.duration, 0.001), 0.0, 1.0)
+			else:
+				var st: float = clampf(anim.elapsed / PLACE_ANIM_SEC, 0.0, 1.0)
+				anim_scale = lerpf(0.9, 1.0, _ease_out_back(st))
+				anim_alpha = lerpf(0.72, 1.0, clampf(st / 0.35, 0.0, 1.0))
+				if anim.elapsed < PLACE_RIPPLE_SEC:
+					ripple_t = clampf(anim.elapsed / PLACE_RIPPLE_SEC, 0.0, 1.0)
+					ripple_elapsed = anim.elapsed
+		_draw_single_blanket(
+			b.rect,
+			b.color_index,
+			b.fixed,
+			verdict,
+			outline,
+			text_col,
+			is_night,
+			anim_scale,
+			anim_alpha,
+			ripple_t,
+			ripple_elapsed
 		)
-		draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.12))
 
-		# Main pastel blanket fill (soft desaturated grey when NO_CAT).
-		var blanket_pts: PackedVector2Array = _rounded_rect_points(br, rad, rad, rad, rad)
-		var closed_pts: PackedVector2Array = _close_polyline(blanket_pts)
-		draw_colored_polygon(blanket_pts, fill_col)
 
-		# Subtle per-color-index pattern clipped neatly inside the blanket.
-		var pat_alpha: float = 0.55 if is_no_cat else 1.0
-		_draw_blanket_pattern(br, rad, b.color_index, fill_col, is_night, pat_alpha)
+func _draw_single_blanket(
+	cell_r: Rect2i,
+	color_index: int,
+	is_fixed: bool,
+	verdict: int,
+	outline: Color,
+	text_col: Color,
+	is_night: bool,
+	anim_scale: float = 1.0,
+	anim_alpha: float = 1.0,
+	ripple_t: float = -1.0,
+	ripple_elapsed: float = 0.0
+) -> void:
+	if anim_alpha <= 0.002 or anim_scale <= 0.01:
+		return
+	var raw_r: Rect2 = layout.rect_to_local(cell_r)
+	var br: Rect2 = raw_r.grow(-BLANKET_INSET)
+	if br.size.x <= 4.0 or br.size.y <= 4.0:
+		return
 
-		# Subtle quilted inner stitch line.
-		var stitch_inset: float = minf(5.5, minf(br.size.x, br.size.y) * 0.12)
-		var stitch_r: Rect2 = br.grow(-stitch_inset)
-		var stitch_rad: float = maxf(rad - stitch_inset * 0.7, 2.0)
-		var stitch_alpha: float = (0.14 if is_night else 0.24) if is_no_cat else (0.22 if is_night else 0.36)
-		var stitch_col: Color = Color(1.0, 1.0, 1.0, stitch_alpha)
-		_draw_dashed_rounded_rect(stitch_r, stitch_rad, stitch_col, 1.3, 6.0, 5.0)
+	var has_scale: bool = not is_equal_approx(anim_scale, 1.0)
+	if has_scale:
+		var center: Vector2 = br.get_center()
+		draw_set_transform(center * (1.0 - anim_scale), 0.0, Vector2(anim_scale, anim_scale))
 
-		# Outer blanket border: 3 px Palette warning border for MULTI_CAT, warm border otherwise.
-		if is_multi_cat:
-			var warn_col: Color = _palette_color("warning", Color("#E57373"))
-			var warn_halo: Color = Color(warn_col.r, warn_col.g, warn_col.b, 0.26 if is_night else 0.22)
-			draw_polyline(closed_pts, warn_halo, 5.0, true)
-			draw_polyline(closed_pts, warn_col, 3.0, true)
-		else:
-			var border_col: Color = fill_col.darkened(0.24 if is_night else 0.20)
-			var border_w: float = 2.6 if b.fixed else 1.8
-			draw_polyline(closed_pts, border_col, border_w, true)
+	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(br.size.x, br.size.y) * 0.24)
+	var base_col: Color = _palette_blanket_color(color_index)
+	var is_no_cat: bool = verdict == RuleCheckerScript.Verdict.NO_CAT
+	var is_multi_cat: bool = verdict == RuleCheckerScript.Verdict.MULTI_CAT
+	var fill_col: Color = _desaturate_blanket_color(base_col, is_night) if is_no_cat else base_col
+	var draw_fill: Color = Color(fill_col.r, fill_col.g, fill_col.b, fill_col.a * anim_alpha)
 
-		# Small "?" marker in the middle of a NO_CAT blanket.
-		if is_no_cat:
-			_draw_no_cat_marker(br, fill_col, outline, text_col, is_night)
+	var use_ripple: bool = ripple_t >= 0.0 and ripple_t < 1.0 and br.size.x >= 16.0 and br.size.y >= 16.0
+	var blanket_pts: PackedVector2Array
+	if use_ripple:
+		blanket_pts = _rippled_rounded_rect_points(br, rad, ripple_t, ripple_elapsed)
+	else:
+		blanket_pts = _rounded_rect_points(br, rad, rad, rad, rad)
+	var closed_pts: PackedVector2Array = _close_polyline(blanket_pts)
+
+	# Plush soft shadow beneath blanket.
+	var shadow_pts: PackedVector2Array = _rounded_rect_points(
+		Rect2(br.position + Vector2(0.0, 2.5), br.size),
+		rad,
+		rad,
+		rad,
+		rad
+	)
+	draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, (0.16 if is_night else 0.12) * anim_alpha))
+
+	# Main pastel blanket fill (soft desaturated grey when NO_CAT).
+	draw_colored_polygon(blanket_pts, draw_fill)
+
+	# Subtle per-color-index pattern clipped neatly inside the blanket.
+	var pat_alpha: float = (0.55 if is_no_cat else 1.0) * anim_alpha
+	_draw_blanket_pattern(br, rad, color_index, fill_col, is_night, pat_alpha)
+
+	# Subtle quilted inner stitch line.
+	var stitch_inset: float = minf(5.5, minf(br.size.x, br.size.y) * 0.12)
+	var stitch_r: Rect2 = br.grow(-stitch_inset)
+	var stitch_rad: float = maxf(rad - stitch_inset * 0.7, 2.0)
+	var stitch_alpha: float = ((0.14 if is_night else 0.24) if is_no_cat else (0.22 if is_night else 0.36)) * anim_alpha
+	var stitch_col: Color = Color(1.0, 1.0, 1.0, stitch_alpha)
+	_draw_dashed_rounded_rect(stitch_r, stitch_rad, stitch_col, 1.3, 6.0, 5.0)
+
+	# Outer blanket border: 3 px Palette warning border for MULTI_CAT, warm border otherwise.
+	if is_multi_cat:
+		var warn_col: Color = _palette_color("warning", Color("#E57373"))
+		var warn_halo: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.26 if is_night else 0.22) * anim_alpha)
+		var warn_line: Color = Color(warn_col.r, warn_col.g, warn_col.b, warn_col.a * anim_alpha)
+		draw_polyline(closed_pts, warn_halo, 5.0, true)
+		draw_polyline(closed_pts, warn_line, 3.0, true)
+	else:
+		var border_base: Color = fill_col.darkened(0.24 if is_night else 0.20)
+		var border_col: Color = Color(border_base.r, border_base.g, border_base.b, border_base.a * anim_alpha)
+		var border_w: float = 2.6 if is_fixed else 1.8
+		draw_polyline(closed_pts, border_col, border_w, true)
+
+	# Small "?" marker in the middle of a NO_CAT blanket.
+	if is_no_cat:
+		_draw_no_cat_marker(br, fill_col, outline, text_col, is_night, anim_alpha)
+
+	if has_scale:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_invalid_flashes(is_night: bool) -> void:
+	if _invalid_flashes.is_empty():
+		return
+	var warn_col: Color = _palette_color("warning", Color("#E57373"))
+	for flash: _InvalidFlash in _invalid_flashes:
+		var fr: Rect2 = layout.rect_to_local(flash.rect).grow(-BLANKET_INSET)
+		if fr.size.x <= 4.0 or fr.size.y <= 4.0:
+			continue
+		var t: float = clampf(flash.elapsed / maxf(flash.duration, 0.001), 0.0, 1.0)
+		var fade: float = (1.0 - t) * (1.0 - t)
+		if fade <= 0.004:
+			continue
+		var rad: float = minf(BLANKET_CORNER_RADIUS, minf(fr.size.x, fr.size.y) * 0.24)
+		var pts: PackedVector2Array = _rounded_rect_points(fr, rad, rad, rad, rad)
+		var closed_pts: PackedVector2Array = _close_polyline(pts)
+		var fill_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.34 if is_night else 0.30) * fade)
+		var halo_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.28 if is_night else 0.24) * fade)
+		var border_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.92 if is_night else 0.88) * fade)
+		draw_colored_polygon(pts, fill_col)
+		draw_polyline(closed_pts, halo_col, 6.5, true)
+		draw_polyline(closed_pts, border_col, 3.4, true)
+
+
+func _ease_out_back(t: float) -> float:
+	var c1: float = 4.15
+	var c3: float = c1 + 1.0
+	var u: float = t - 1.0
+	return 1.0 + c3 * u * u * u + c1 * u * u
+
+
+func _rippled_rounded_rect_points(
+	br: Rect2,
+	rad: float,
+	ripple_t: float,
+	ripple_elapsed: float
+) -> PackedVector2Array:
+	var base_pts: PackedVector2Array = _close_polyline(_rounded_rect_points(br, rad, rad, rad, rad))
+	if base_pts.size() < 4:
+		return _rounded_rect_points(br, rad, rad, rad, rad)
+
+	var seg_count: int = base_pts.size() - 1
+	var seg_lens: PackedFloat32Array = PackedFloat32Array()
+	seg_lens.resize(seg_count)
+	var total_len: float = 0.0
+	for i: int in range(seg_count):
+		var seg_l: float = base_pts[i].distance_to(base_pts[i + 1])
+		seg_lens[i] = seg_l
+		total_len += seg_l
+	if total_len <= 1.0:
+		return _rounded_rect_points(br, rad, rad, rad, rad)
+
+	var sample_count: int = clampi(int(roundf(total_len / 10.0)), 36, 96)
+	var sampled: PackedVector2Array = PackedVector2Array()
+	sampled.resize(sample_count)
+	var seg_idx: int = 0
+	var seg_start_dist: float = 0.0
+	for s_i: int in range(sample_count):
+		var target_dist: float = (float(s_i) / float(sample_count)) * total_len
+		while seg_idx < seg_count - 1 and seg_start_dist + seg_lens[seg_idx] < target_dist:
+			seg_start_dist += seg_lens[seg_idx]
+			seg_idx += 1
+		var cur_seg_len: float = seg_lens[seg_idx]
+		var local_t: float = 0.0
+		if cur_seg_len > 0.0001:
+			local_t = clampf((target_dist - seg_start_dist) / cur_seg_len, 0.0, 1.0)
+		sampled[s_i] = base_pts[seg_idx].lerp(base_pts[seg_idx + 1], local_t)
+
+	var fade: float = (1.0 - ripple_t) * (1.0 - ripple_t)
+	var max_amp: float = minf(3.0, minf(br.size.x, br.size.y) * 0.04)
+	var amp: float = max_amp * fade
+	var wave_cycles: float = 5.0
+	var out_pts: PackedVector2Array = PackedVector2Array()
+	out_pts.resize(sample_count)
+	for s_i: int in range(sample_count):
+		var prev_pt: Vector2 = sampled[(s_i - 1 + sample_count) % sample_count]
+		var next_pt: Vector2 = sampled[(s_i + 1) % sample_count]
+		var tang: Vector2 = next_pt - prev_pt
+		var tang_len: float = tang.length()
+		var outward: Vector2 = Vector2.ZERO
+		if tang_len > 0.0001:
+			outward = Vector2(tang.y / tang_len, -tang.x / tang_len)
+		var u: float = float(s_i) / float(sample_count)
+		var phase: float = u * TAU * wave_cycles - ripple_elapsed * 14.0
+		out_pts[s_i] = sampled[s_i] + outward * (sin(phase) * amp)
+	return out_pts
 
 
 func _desaturate_blanket_color(col: Color, is_night: bool) -> Color:
@@ -505,7 +966,8 @@ func _draw_no_cat_marker(
 	fill_col: Color,
 	outline: Color,
 	text_col: Color,
-	is_night: bool
+	is_night: bool,
+	alpha_scale: float = 1.0
 ) -> void:
 	var font: Font = ThemeDB.fallback_font
 	if font == null:
@@ -520,12 +982,12 @@ func _draw_no_cat_marker(
 	var glyph_col: Color
 	if is_night:
 		disc_col = fill_col.darkened(0.24)
-		disc_col.a = 0.72
-		glyph_col = Color(text_col.r, text_col.g, text_col.b, 0.88)
+		disc_col.a = 0.72 * alpha_scale
+		glyph_col = Color(text_col.r, text_col.g, text_col.b, 0.88 * alpha_scale)
 	else:
 		disc_col = fill_col.lightened(0.26)
-		disc_col.a = 0.76
-		glyph_col = Color(outline.r, outline.g, outline.b, 0.72)
+		disc_col.a = 0.76 * alpha_scale
+		glyph_col = Color(outline.r, outline.g, outline.b, 0.72 * alpha_scale)
 
 	draw_circle(center, disc_r, disc_col)
 

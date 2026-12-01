@@ -196,7 +196,11 @@ func _handle_tap(cell: Vector2i) -> void:
 func _handle_drag_release(rect: Rect2i, st: int) -> void:
 	if view == null or view.state == null:
 		return
-	if st == DragLogicScript.Status.BLOCKED or st == DragLogicScript.Status.NONE:
+	if st == DragLogicScript.Status.BLOCKED:
+		view.flash_invalid(rect)
+		HapticsScript.invalid()
+		return
+	if st == DragLogicScript.Status.NONE:
 		return
 	if not view.state.can_place(rect):
 		return

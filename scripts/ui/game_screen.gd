@@ -7,6 +7,7 @@ extends Control
 ## button.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const LevelEndSceneScript = preload("res://scripts/ui/level_end_scene.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -34,6 +35,7 @@ var board_state: BoardState
 var level: LevelData
 var undo_stack: UndoStack
 var confirm_popup: ConfirmPopup
+var level_end_scene: LevelEndSceneScript
 var complete_overlay: LevelCompleteOverlay
 var won: bool = false
 var session: LevelSession = null   # play time and counters of this attempt (saved with the board)
@@ -47,7 +49,6 @@ var tutorial_caption: TutorialCaption = null  # tutorial levels 1-5 only
 var tutorial: TutorialDirector = null         # tutorial levels 1-5 only
 
 const SLEEP_WAVE_STEP := 0.08
-const OVERLAY_DELAY := 0.7
 const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
 
 var _background: ColorRect
@@ -202,6 +203,12 @@ func _build_ui() -> void:
 	undo_button.pressed.connect(_on_undo_pressed)
 	restart_button.pressed.connect(_on_restart_pressed)
 
+	# Level-end scene sits full-rect above the board and below the overlays.
+	level_end_scene = LevelEndSceneScript.new()
+	level_end_scene.name = "LevelEndScene"
+	level_end_scene.finished.connect(_show_complete_overlay)
+	add_child(level_end_scene)
+
 	# Overlays live on the full-screen root, above everything else.
 	confirm_popup = ConfirmPopup.new()
 	confirm_popup.name = "ConfirmPopup"
@@ -241,11 +248,14 @@ func _disconnect_signals() -> void:
 
 
 func _load_level() -> void:
+	if level_end_scene != null:
+		level_end_scene.clear()
 	_played_level = GameState.current_level
 	level = LevelRepository.load_level(_played_level)
 	# Debug builds only: `-- level_file=res://levels/tests/kinds_box.json [demo]` opens any level file;
 	# `demo` pre-places part of the solution plus one wrong blanket (for screenshots).
 	var demo: bool = false
+	var solved_demo: bool = false   # debug: `solved` places the whole solution -> win sequence (screenshots)
 	if OS.is_debug_build():
 		for a: String in OS.get_cmdline_user_args():
 			if a.begins_with("level_file="):
@@ -253,6 +263,8 @@ func _load_level() -> void:
 				_played_level = 0
 			elif a == "demo":
 				demo = true
+			elif a == "solved":
+				solved_demo = true
 	if level == null:
 		push_error("GameScreen: no level for %d" % _played_level)
 		return
@@ -270,6 +282,9 @@ func _load_level() -> void:
 		board_state.clear()
 		if demo:
 			_place_demo_blankets()
+		elif solved_demo:
+			for r: Rect2i in level.solution:
+				board_state.place(r)
 	undo_stack = UndoStack.new(board_state)
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
@@ -492,7 +507,7 @@ func _on_restart_confirmed() -> void:
 
 
 ## Every cell covered and every blanket follows its cat's rule: the cats fall asleep in a wave
-## from the top-left corner, progress is saved, then the result card appears.
+## from the top-left corner, progress is saved, the level-end scene plays, then the result card opens.
 func _on_level_solved() -> void:
 	if won:
 		return
@@ -510,20 +525,70 @@ func _on_level_solved() -> void:
 		Progress.record_completion(level, _played_level, session)
 		GameState.complete_level()
 	_refresh_buttons()
-	var order: Array[CatData] = level.cats.duplicate()
-	order.sort_custom(func(a: CatData, b: CatData) -> bool: return a.pos.x + a.pos.y < b.pos.x + b.pos.y)
+	var order: Array[CatData] = _sorted_cats()
 	for i: int in order.size():
 		var cv: CatView = board_view.cat_view_at(order[i].pos)
 		if cv != null:
 			cv.badge_text = ""
 			cv.badge_warn = false
 			cv.play_sleep(i * SLEEP_WAVE_STEP)
-	var wait: float = order.size() * SLEEP_WAVE_STEP + OVERLAY_DELAY
-	get_tree().create_timer(wait).timeout.connect(_show_complete_overlay)
+	var wave_wait: float = float(order.size()) * SLEEP_WAVE_STEP
+	if wave_wait > 0.0:
+		get_tree().create_timer(wave_wait).timeout.connect(_start_level_end_scene)
+	else:
+		_start_level_end_scene()
+
+
+func _sorted_cats() -> Array[CatData]:
+	if level == null:
+		return []
+	var order: Array[CatData] = level.cats.duplicate()
+	order.sort_custom(func(a: CatData, b: CatData) -> bool: return a.pos.x + a.pos.y < b.pos.x + b.pos.y)
+	return order
+
+
+func _start_level_end_scene() -> void:
+	if not is_inside_tree() or _exiting:
+		return
+	if level_end_scene == null:
+		_show_complete_overlay()
+		return
+	var to_end_local: Transform2D = level_end_scene.get_global_transform().affine_inverse()
+	var sky_rect: Rect2 = _end_scene_sky_rect(to_end_local)
+	var cat_points: Array[Vector2] = []
+	for cat: CatData in _sorted_cats():
+		var cv: CatView = board_view.cat_view_at(cat.pos)
+		if cv == null:
+			continue
+		var global_center: Vector2
+		if cv.size.x > 0.0 and cv.size.y > 0.0:
+			global_center = cv.get_global_transform() * (cv.size * 0.5)
+		else:
+			global_center = board_view.get_global_transform() * board_view.cell_center_local(cat.pos)
+		cat_points.append(to_end_local * global_center)
+		cv.spawn_zzz()
+	level_end_scene.play(sky_rect, cat_points)
+
+
+func _end_scene_sky_rect(to_end_local: Transform2D) -> Rect2:
+	var scene_size: Vector2 = level_end_scene.size
+	if scene_size.x <= 0.0 or scene_size.y <= 0.0:
+		scene_size = size
+	var board_top_y: float = 0.0
+	if board_view != null and board_view.layout != null and board_view.layout.cell_size > 0.0:
+		var board_tl_global: Vector2 = board_view.get_global_transform() * board_view.layout.board_rect().position
+		board_top_y = (to_end_local * board_tl_global).y
+	elif board_area != null:
+		var area_tl_global: Vector2 = board_area.get_global_transform() * Vector2.ZERO
+		board_top_y = (to_end_local * area_tl_global).y
+	if board_top_y <= 0.0:
+		board_top_y = scene_size.y * 0.25
+	var sky_h: float = clampf(board_top_y, 0.0, scene_size.y)
+	return Rect2(Vector2.ZERO, Vector2(scene_size.x, sky_h))
 
 
 func _show_complete_overlay() -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or _exiting:
 		return
 	complete_overlay.open(_played_level, _level_title(), session.elapsed_ms if session != null else -1)
 
