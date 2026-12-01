@@ -12,6 +12,7 @@ const BoardStateScript = preload("res://scripts/core/board_state.gd")
 const LevelDataScript = preload("res://scripts/core/level_data.gd")
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const BlanketScript = preload("res://scripts/core/blanket.gd")
+const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
 
 signal layout_changed
 
@@ -33,10 +34,21 @@ var preview_rect: Rect2i = Rect2i():
 		if preview_rect != value:
 			preview_rect = value
 			queue_redraw()
-var preview_valid: bool = true:
+var _preview_status: int = DragLogicScript.Status.OK
+var preview_status: int:
+	get:
+		return _preview_status
 	set(value):
-		if preview_valid != value:
-			preview_valid = value
+		if _preview_status != value:
+			_preview_status = value
+			queue_redraw()
+var preview_valid: bool:
+	get:
+		return _preview_status != DragLogicScript.Status.BLOCKED
+	set(value):
+		var mapped: int = DragLogicScript.Status.OK if value else DragLogicScript.Status.BLOCKED
+		if _preview_status != mapped:
+			_preview_status = mapped
 			queue_redraw()
 
 var _cat_views: Dictionary[Vector2i, CatViewScript] = {}
@@ -101,6 +113,12 @@ func cat_view_at(p: Vector2i) -> CatViewScript:
 	if _cat_views.has(p):
 		return _cat_views[p]
 	return null
+
+
+func cell_center_local(c: Vector2i) -> Vector2:
+	if layout == null:
+		return Vector2.ZERO
+	return layout.cell_rect(c).get_center()
 
 
 func _on_resized() -> void:
@@ -458,7 +476,8 @@ func _draw_blanket_pattern(
 	radius: float,
 	color_index: int,
 	base_col: Color,
-	is_night: bool
+	is_night: bool,
+	alpha_scale: float = 1.0
 ) -> void:
 	var pad: float = maxf(radius * 0.45, 5.0)
 	var inner: Rect2 = br.grow(-pad)
@@ -467,8 +486,8 @@ func _draw_blanket_pattern(
 
 	var pat_idx: int = posmod(color_index, PATTERN_COUNT)
 	var pat_col: Color = base_col.darkened(0.32 if is_night else 0.26)
-	pat_col.a = 0.24 if is_night else 0.20
-	var pat_light: Color = Color(1.0, 1.0, 1.0, 0.18 if is_night else 0.26)
+	pat_col.a = (0.24 if is_night else 0.20) * alpha_scale
+	var pat_light: Color = Color(1.0, 1.0, 1.0, (0.18 if is_night else 0.26) * alpha_scale)
 
 	match pat_idx:
 		0:
@@ -484,7 +503,7 @@ func _draw_blanket_pattern(
 			var step: float = 18.0
 			var dot_r: float = 3.0
 			var dot_col: Color = pat_light
-			dot_col.a = 0.28 if is_night else 0.38
+			dot_col.a = (0.28 if is_night else 0.38) * alpha_scale
 			var row: int = 0
 			var y: float = inner.position.y + step * 0.45
 			while y < inner.end.y:
@@ -500,7 +519,7 @@ func _draw_blanket_pattern(
 			var step: float = 18.0
 			var sq_size: float = 7.5
 			var check_col: Color = pat_col
-			check_col.a = 0.18 if is_night else 0.16
+			check_col.a = (0.18 if is_night else 0.16) * alpha_scale
 			var row: int = 0
 			var y: float = inner.position.y + 3.0
 			while y + sq_size <= inner.end.y:
@@ -555,8 +574,53 @@ func _draw_blanket_pattern(
 				y += row_step
 
 
+func _preview_color_index(r: Rect2i) -> int:
+	if state == null:
+		return 0
+	var color_count: int = BoardStateScript.COLOR_COUNT
+	var neighbor_counts: Array[int] = []
+	neighbor_counts.resize(color_count)
+	neighbor_counts.fill(0)
+
+	var removed: Array[BlanketScript] = []
+	var probe: BlanketScript = BlanketScript.new(r)
+	for b: BlanketScript in state.blankets:
+		if b == null:
+			continue
+		if b.overlaps(r):
+			removed.append(b)
+		elif probe.touches_edge(b.rect):
+			var c: int = posmod(b.color_index, color_count)
+			neighbor_counts[c] += 1
+
+	var avoid_colors: Dictionary[int, bool] = {}
+	if removed.size() == 1:
+		avoid_colors[posmod(removed[0].color_index, color_count)] = true
+	else:
+		for b: BlanketScript in removed:
+			if b.rect == r:
+				avoid_colors[posmod(b.color_index, color_count)] = true
+
+	for c: int in range(color_count):
+		if neighbor_counts[c] == 0 and not avoid_colors.has(c):
+			return c
+	for c: int in range(color_count):
+		if neighbor_counts[c] == 0:
+			return c
+
+	var best_color: int = 0
+	var best_count: int = neighbor_counts[0]
+	for c: int in range(1, color_count):
+		if neighbor_counts[c] < best_count:
+			best_count = neighbor_counts[c]
+			best_color = c
+	return best_color
+
+
 func _draw_preview(is_night: bool) -> void:
 	if preview_rect.size.x <= 0 or preview_rect.size.y <= 0:
+		return
+	if _preview_status == DragLogicScript.Status.NONE:
 		return
 
 	var pr: Rect2 = layout.rect_to_local(preview_rect).grow(-BLANKET_INSET)
@@ -564,18 +628,55 @@ func _draw_preview(is_night: bool) -> void:
 		return
 
 	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(pr.size.x, pr.size.y) * 0.24)
-	var fill_col: Color = Color(1.0, 0.98, 0.95, 0.28 if is_night else 0.46)
 	var pts: PackedVector2Array = _rounded_rect_points(pr, rad, rad, rad, rad)
-	draw_colored_polygon(pts, fill_col)
+	var closed_pts: PackedVector2Array = _close_polyline(pts)
+	var outline: Color = _outline_color()
 
-	if preview_valid:
-		var valid_col: Color = _palette_color("positive", Color("#7BC47F"))
-		draw_polyline(_close_polyline(pts), valid_col, 3.0, true)
-	else:
+	var color_idx: int = _preview_color_index(preview_rect)
+	var fabric_base: Color = _palette_blanket_color(color_idx)
+
+	if _preview_status == DragLogicScript.Status.BLOCKED:
 		var warn_col: Color = _palette_color("warning", Color("#E57373"))
-		var warn_tint: Color = Color(warn_col.r, warn_col.g, warn_col.b, 0.14)
+		var blocked_fabric: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, 0.24 if is_night else 0.26)
+		draw_colored_polygon(pts, blocked_fabric)
+		_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.35)
+		var warn_tint: Color = Color(warn_col.r, warn_col.g, warn_col.b, 0.26 if is_night else 0.22)
 		draw_colored_polygon(pts, warn_tint)
-		_draw_dashed_rounded_rect(pr, rad, warn_col, 3.6, 11.0, 7.0)
+		draw_polyline(closed_pts, warn_col, 3.6, true)
+		return
+
+	# Semi-transparent fabric preview: predicted blanket color (~0.45 alpha) + faint pattern.
+	var fabric_alpha: float = 0.46 if is_night else 0.45
+	var fabric_fill: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, fabric_alpha)
+	draw_colored_polygon(pts, fabric_fill)
+	_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.55)
+
+	match _preview_status:
+		DragLogicScript.Status.CORRECT:
+			var pos_col: Color = _palette_color("positive", Color("#7BC47F"))
+			var pos_glow: Color = Color(pos_col.r, pos_col.g, pos_col.b, 0.24 if is_night else 0.22)
+			var pos_edge: Color = pos_col.darkened(0.28)
+			pos_edge.a = 0.35 if is_night else 0.40
+			draw_polyline(closed_pts, pos_glow, 7.2, true)
+			draw_polyline(closed_pts, pos_edge, 5.2, true)
+			draw_polyline(closed_pts, pos_col, 4.0, true)
+		DragLogicScript.Status.MULTI_CAT:
+			var warn_col: Color = _palette_color("warning", Color("#E57373"))
+			var warn_back: Color = Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.12)
+			_draw_dashed_rounded_rect(pr, rad, warn_back, 4.8, 11.0, 7.0)
+			_draw_dashed_rounded_rect(pr, rad, warn_col, 3.4, 11.0, 7.0)
+		_:
+			# OK and NO_CAT: warm white solid border with subtle contrast halo for day/night clarity.
+			var warm_white: Color
+			if is_night:
+				warm_white = _palette_color("text", Color("#F1E4D3")).lightened(0.22)
+				warm_white.a = 0.92
+			else:
+				warm_white = _palette_color("bg", Color("#FFF6EC")).lightened(0.55)
+				warm_white.a = 0.96
+			var backing: Color = Color(outline.r, outline.g, outline.b, 0.26 if is_night else 0.22)
+			draw_polyline(closed_pts, backing, 4.6, true)
+			draw_polyline(closed_pts, warm_white, 3.0, true)
 
 
 func _draw_tiny_heart(center: Vector2, r: float, col: Color) -> void:

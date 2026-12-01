@@ -247,3 +247,109 @@ Placeholder cat drawn in `_draw()`: round body + head, triangle ears, tail; eyes
 palette by position hash. Number badge above the head (circle, dark text, readable at night); MYSTERY shows
 "?"; special kinds get a tiny symbol (box square, long double arrow, heart, bolt, sun...). Idle blink every
 3-6 s via Timer (skipped if settings.reduce_motion). mouse_filter IGNORE.
+
+---
+
+# Day 3 — Drawing blankets (drag, preview, area badge, tap, overlap)
+
+Design reference: section 4.1–4.3 of the design doc. Input is touch-only: the project sets
+`emulate_touch_from_mouse=true`, so on desktop the mouse also arrives as `InputEventScreenTouch` /
+`InputEventScreenDrag`. **Handle only those two event types** (never InputEventMouse*, or events are
+handled twice on phones). Only touch `index == 0` draws; any other index cancels the current drag
+(reserved for pinch-zoom later). Not in Day 3: undo/reset (Day 4), win/rule checks (Day 4), sounds,
+smart drag / chain draw / last-cat auto / magnifier / pinch (later days).
+
+## `res://scripts/core/drag_logic.gd` — `class_name DragLogic` (RefCounted, pure logic, no nodes)
+```gdscript
+enum Status { NONE, OK, CORRECT, MULTI_CAT, BLOCKED, NO_CAT }
+var state: BoardState
+var anchor: Vector2i
+var current: Vector2i
+var active: bool = false
+var moved: bool = false        # true once current has ever differed from anchor during this drag
+func _init(s: BoardState) -> void
+func begin(cell: Vector2i) -> bool   # false (and stays inactive) if cell is not playable (out of bounds, obstacle, void)
+func update(cell: Vector2i) -> bool  # clamps cell into the grid bounds first; returns true if rect() changed
+func rect() -> Rect2i                # rectangle spanned by anchor and current (inclusive), size 0 when inactive
+func area() -> int
+func status() -> Status              # see table below; NONE when inactive
+func target_number() -> int          # number of the single cat inside rect(), 0 if none/several or MYSTERY
+func badge_text() -> String          # "4/6" when target_number() > 0, otherwise just "4"
+func is_tap() -> bool                # active and not moved
+func cancel() -> void                # active = false, moved = false
+```
+| status | when (checked in this order) |
+|---|---|
+| BLOCKED | `not state.can_place(rect())` (obstacle / void inside, or overlaps a fixed blanket) |
+| MULTI_CAT | 2+ cats inside |
+| NO_CAT | 0 cats inside |
+| CORRECT | exactly 1 cat and (area == number, or kind MYSTERY). Shape rules of special kinds come on Day 5. |
+| OK | exactly 1 cat, wrong area |
+
+## `res://scripts/core/haptics.gd` — `class_name Haptics` (static helpers)
+```gdscript
+static func tick() -> void    # ~8 ms: preview size changed
+static func soft() -> void    # ~18 ms: preview became CORRECT
+static func thud() -> void    # ~30 ms: blanket placed
+static func puff() -> void    # ~12 ms: blanket removed
+static func enabled() -> bool # SaveManager settings.haptics (default true) and OS.has_feature("mobile")
+```
+Uses `Input.vibrate_handheld(ms, amplitude)` (works on iOS and Android; the chef adds the Android
+VIBRATE permission in the export preset). Get SaveManager via
+`(Engine.get_main_loop() as SceneTree).root.get_node_or_null("SaveManager")`; never crash when absent.
+
+## BoardView additions (`res://scripts/board/board_view.gd`)
+```gdscript
+var preview_status: int = DragLogic.Status.OK   # setter queue_redraw()
+# preview_valid stays for compatibility: setting it true -> preview_status = OK, false -> BLOCKED.
+func cell_center_local(c: Vector2i) -> Vector2
+```
+Preview look per status (semi transparent "fabric": the color the blanket would get, alpha ~0.45 with its
+pattern faint, or soft white if unsure): OK and NO_CAT warm white solid border; CORRECT `Palette positive`
+border (slightly thicker); MULTI_CAT `Palette warning` dashed border; BLOCKED `warning` solid border + light
+red tint. Works in day and night.
+
+## `res://scripts/board/area_badge.gd` — `class_name AreaBadge extends Control`
+```gdscript
+func show_at(finger_local: Vector2, text: String, correct: bool) -> void  # badge centered ~80 px ABOVE the finger
+func hide_badge() -> void
+```
+Pill-shaped badge (min 64x48 px, font ~30 px, ThemeDB.fallback_font), cream fill + dark outline, green fill
+(`Palette positive`) with white text when `correct`. Clamped inside its parent rect; if there is no room above
+the finger it goes to the left/right of the finger instead. Small scale "pop" when it turns correct
+(skipped if settings.reduce_motion). mouse_filter IGNORE. Lives as a child of BoardInput (drawn above cats).
+
+## CatView additions (`res://scripts/board/cat_view.gd`)
+```gdscript
+func look_up() -> void   # head lifts / eyes widen toward the finger for ~0.7 s (design 4.9 "first touch")
+func yawn() -> void      # open-mouth yawn for ~0.8 s (preview passing over the cat)
+```
+Both just change drawing for a short time (Timer or tween); with reduce_motion they still show a static
+frame for the same time. Ignored while SLEEPING.
+
+## `res://scripts/board/board_input.gd` — `class_name BoardInput extends Control`
+```gdscript
+signal blanket_placed(blanket: Blanket, removed: Array)   # removed = blankets replaced by overlap (Day 4 undo)
+signal blanket_removed(blanket: Blanket)
+signal drag_started(cell: Vector2i)
+signal drag_cancelled
+var view: BoardView
+var enabled: bool = true
+func setup(v: BoardView) -> void       # creates DragLogic for v.state and its AreaBadge child
+func cancel_drag() -> void
+```
+Placed by the owner as a full-rect sibling ON TOP of the BoardView (same parent, same rect), mouse_filter
+STOP. Converts event positions to BoardView local coords via global transforms, then `view.layout.local_to_cell`.
+Behaviour:
+- touch down on a playable cell -> `DragLogic.begin`; preview shows the 1x1 rect; the cat on that cell `look_up()`.
+  Touch down outside the grid or on obstacle/void -> ignored.
+- drag -> `DragLogic.update` (outside the board the rect clamps to the edge); update `view.preview_rect`,
+  `view.preview_status`, badge (`badge_text()`, correct = status CORRECT); `Haptics.tick()` when the rect
+  changes, `Haptics.soft()` when status turns CORRECT; each cat newly covered by the preview `yawn()`s once per drag.
+- release:
+  - tap (`is_tap()`): blanket at cell -> `state.remove` + `blanket_removed` + `Haptics.puff()`; else a cat with
+    number 1 (not MYSTERY) and no blanket -> place 1x1; else nothing.
+  - drag: status BLOCKED -> nothing placed (later: "mrr?" sound); otherwise `state.place(rect)` ->
+    emit `blanket_placed(new_blanket, removed)`, `Haptics.thud()`. Wrong area / multi cat / no cat still places.
+  - Always clear preview and hide badge.
+- second finger, `enabled=false`, or `NOTIFICATION_WM_WINDOW_FOCUS_OUT`/app pause -> `cancel_drag()` (no placement).

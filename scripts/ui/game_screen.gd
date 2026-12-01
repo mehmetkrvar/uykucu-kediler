@@ -29,6 +29,7 @@ var hint_button: Button
 var debug_complete_button: Button
 var status_label: Label
 var board_view: BoardView
+var board_input: BoardInput
 var board_state: BoardState
 var level: LevelData
 
@@ -128,6 +129,12 @@ func _build_ui() -> void:
 	board_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board_area.add_child(board_view)
 
+	# Touch overlay on top of the board (same rect); draws the area badge above the cats.
+	board_input = BoardInput.new()
+	board_input.name = "BoardInput"
+	board_input.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board_area.add_child(board_input)
+
 	# Bottom third: action row (undo, restart, hint) + debug complete button.
 	var bottom_section: VBoxContainer = VBoxContainer.new()
 	bottom_section.name = "BottomSection"
@@ -198,6 +205,8 @@ func _load_level() -> void:
 		board_state.load_dict(saved as Dictionary)
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
+	board_input.setup(board_view)
+	_refresh_cat_states()
 
 
 func _on_board_changed() -> void:
@@ -205,14 +214,43 @@ func _on_board_changed() -> void:
 	d["level_id"] = level.id
 	d["level_number"] = GameState.current_level
 	SaveManager.set_value("board_in_progress", d)
+	_refresh_cat_states()
 	_refresh_status()
+
+
+## Simple Day 3 feedback (full rule checking comes on Day 4): a cat sleeps when its blanket
+## holds only that cat with the right area; a blanket shared with other cats makes it restless.
+func _refresh_cat_states() -> void:
+	if board_state == null:
+		return
+	for cat: CatData in level.cats:
+		var cv: CatView = board_view.cat_view_at(cat.pos)
+		if cv == null:
+			continue
+		var b: Blanket = board_state.blanket_at(cat.pos)
+		var st: CatView.State = CatView.State.WAITING
+		if b != null:
+			if board_state.cats_in(b.rect).size() > 1:
+				st = CatView.State.RESTLESS
+			elif cat.kind == CatData.Kind.MYSTERY or b.area() == cat.number:
+				st = CatView.State.SLEEPING
+		cv.set_state(st)
+
+
+func _waiting_cat_count() -> int:
+	var n: int = 0
+	for cat: CatData in level.cats:
+		var cv: CatView = board_view.cat_view_at(cat.pos)
+		if cv == null or cv.state != CatView.State.SLEEPING:
+			n += 1
+	return n
 
 
 func _refresh_status() -> void:
 	if level == null:
 		status_label.text = ""
 		return
-	status_label.text = _format_tr("CATS_WAITING", level.cats.size())
+	status_label.text = _format_tr("CATS_WAITING", _waiting_cat_count())
 
 
 func _level_title() -> String:

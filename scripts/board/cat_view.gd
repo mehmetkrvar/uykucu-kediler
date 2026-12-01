@@ -9,10 +9,13 @@ extends Control
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 
 enum State { WAITING, RESTLESS, SLEEPING }
+enum _Reaction { NONE, LOOK_UP, YAWN }
 
 const BLINK_MIN_SEC: float = 3.0
 const BLINK_MAX_SEC: float = 6.0
 const BLINK_DURATION_SEC: float = 0.14
+const LOOK_UP_DURATION_SEC: float = 0.7
+const YAWN_DURATION_SEC: float = 0.8
 
 const FUR_PALETTE: Array[Color] = [
 	Color("#FFF6E5"), # warm cream
@@ -28,6 +31,14 @@ var state: State = State.WAITING
 
 var _blink_timer: Timer = null
 var _is_blinking: bool = false
+var _reaction: _Reaction = _Reaction.NONE
+var _reaction_amount: float = 0.0:
+	set(value):
+		if not is_equal_approx(_reaction_amount, value):
+			_reaction_amount = value
+			queue_redraw()
+var _reaction_timer: Timer = null
+var _reaction_tween: Tween = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
@@ -48,11 +59,23 @@ func _ready() -> void:
 	_blink_timer.one_shot = true
 	_blink_timer.timeout.connect(_on_blink_timeout)
 	add_child(_blink_timer)
+
+	_reaction_timer = Timer.new()
+	_reaction_timer.name = "ReactionTimer"
+	_reaction_timer.one_shot = true
+	_reaction_timer.timeout.connect(_on_reaction_timeout)
+	add_child(_reaction_timer)
+
+	if _reaction != _Reaction.NONE:
+		var dur: float = YAWN_DURATION_SEC if _reaction == _Reaction.YAWN else LOOK_UP_DURATION_SEC
+		_start_reaction(_reaction, dur)
+
 	_schedule_next_blink(true)
 	queue_redraw()
 
 
 func _exit_tree() -> void:
+	_kill_reaction_tween()
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if palette_node.theme_changed.is_connected(_on_theme_changed):
@@ -70,6 +93,74 @@ func set_state(s: State) -> void:
 	state = s
 	if state != State.WAITING:
 		_is_blinking = false
+	if state == State.SLEEPING:
+		_clear_reaction()
+	queue_redraw()
+
+
+func look_up() -> void:
+	if state == State.SLEEPING:
+		return
+	_start_reaction(_Reaction.LOOK_UP, LOOK_UP_DURATION_SEC)
+
+
+func yawn() -> void:
+	if state == State.SLEEPING:
+		return
+	_start_reaction(_Reaction.YAWN, YAWN_DURATION_SEC)
+
+
+func _start_reaction(kind: _Reaction, duration: float) -> void:
+	_kill_reaction_tween()
+	if _reaction_timer != null:
+		_reaction_timer.stop()
+	_is_blinking = false
+	_reaction = kind
+
+	if not is_inside_tree():
+		_reaction_amount = 1.0
+		queue_redraw()
+		return
+
+	if _should_reduce_motion():
+		_reaction_amount = 1.0
+		queue_redraw()
+		if _reaction_timer != null:
+			_reaction_timer.start(duration)
+		return
+
+	var ease_in: float = 0.11
+	var ease_out: float = 0.15
+	var hold: float = maxf(duration - ease_in - ease_out, 0.1)
+	_reaction_amount = 0.0
+	queue_redraw()
+	_reaction_tween = create_tween()
+	_reaction_tween.tween_property(self, "_reaction_amount", 1.0, ease_in) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_reaction_tween.tween_interval(hold)
+	_reaction_tween.tween_property(self, "_reaction_amount", 0.0, ease_out) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_reaction_tween.tween_callback(_on_reaction_timeout)
+
+
+func _clear_reaction() -> void:
+	_kill_reaction_tween()
+	if _reaction_timer != null:
+		_reaction_timer.stop()
+	_reaction = _Reaction.NONE
+	_reaction_amount = 0.0
+
+
+func _kill_reaction_tween() -> void:
+	if _reaction_tween != null and _reaction_tween.is_valid():
+		_reaction_tween.kill()
+	_reaction_tween = null
+
+
+func _on_reaction_timeout() -> void:
+	_reaction = _Reaction.NONE
+	_reaction_amount = 0.0
+	_reaction_tween = null
 	queue_redraw()
 
 
@@ -84,7 +175,7 @@ func _on_blink_timeout() -> void:
 		_schedule_next_blink(false)
 		return
 
-	if state == State.WAITING and not _should_reduce_motion():
+	if state == State.WAITING and _reaction == _Reaction.NONE and not _should_reduce_motion():
 		_is_blinking = true
 		queue_redraw()
 		if _blink_timer != null:
@@ -230,12 +321,13 @@ func _draw_tail(
 			16
 		)
 	else:
-		# Relaxed curved question-mark tail resting beside the loaf.
+		# Relaxed curved question-mark tail resting beside the loaf (perks up slightly on look_up).
+		var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
 		pts = _sample_cubic_bezier(
 			Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.79),
-			Vector2(cx + s * 0.37 * body_scale, top_y + s * 0.80),
-			Vector2(cx + s * 0.38 * body_scale, top_y + s * 0.65),
-			Vector2(cx + s * 0.31 * body_scale, top_y + s * 0.61),
+			Vector2(cx + s * 0.37 * body_scale, top_y + s * (0.80 - 0.02 * perk)),
+			Vector2(cx + s * 0.38 * body_scale, top_y + s * (0.65 - 0.04 * perk)),
+			Vector2(cx + s * (0.31 + 0.02 * perk) * body_scale, top_y + s * (0.61 - 0.055 * perk)),
 			14
 		)
 
@@ -297,10 +389,14 @@ func _draw_head_and_face(
 	outline: Color,
 	lw: float
 ) -> void:
+	var look_amt: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
+	var yawn_amt: float = _reaction_amount if _reaction == _Reaction.YAWN else 0.0
+
 	var head_y_frac: float = 0.635 if state == State.SLEEPING else 0.615
+	head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt
 	var hc: Vector2 = Vector2(cx, top_y + s * head_y_frac)
-	var rx: float = s * 0.238 * body_scale
-	var ry: float = s * 0.180 * body_scale
+	var rx: float = s * 0.238 * body_scale * (1.0 + 0.035 * yawn_amt)
+	var ry: float = s * 0.180 * body_scale * (1.0 + 0.02 * look_amt)
 
 	# Ear base angles along the head ellipse (0 = right, -PI/2 = top, -PI = left).
 	var t_l_outer: float = -2.62
@@ -319,9 +415,13 @@ func _draw_head_and_face(
 		left_tip = hc + Vector2(-rx * 0.84, -ry * 1.34)
 		right_tip = hc + Vector2(rx * 0.84, -ry * 1.34)
 	else:
-		# Perky triangular kitty ears cleanly clearing the badge above.
-		left_tip = hc + Vector2(-rx * 0.78, -ry * 1.40)
-		right_tip = hc + Vector2(rx * 0.78, -ry * 1.40)
+		# Perky triangular kitty ears; perk slightly on look_up, relax outward on yawn.
+		var ear_x: float = lerpf(0.78, 0.72, look_amt)
+		var ear_y: float = lerpf(1.40, 1.44, look_amt)
+		ear_x = lerpf(ear_x, 0.98, yawn_amt)
+		ear_y = lerpf(ear_y, 1.18, yawn_amt)
+		left_tip = hc + Vector2(-rx * ear_x, -ry * ear_y)
+		right_tip = hc + Vector2(rx * ear_x, -ry * ear_y)
 
 	# Build one seamless silhouette combining forehead, right ear, cheeks/chin, and left ear.
 	var silhouette: PackedVector2Array = PackedVector2Array()
@@ -371,9 +471,9 @@ func _draw_head_and_face(
 
 	# Soft rosy cheeks.
 	var blush_col: Color = Color("#F49AA6")
-	blush_col.a = 0.42
+	blush_col.a = clampf(0.42 + 0.12 * look_amt + 0.10 * yawn_amt, 0.0, 0.70)
 	for side: float in [-1.0, 1.0]:
-		var cheek_c: Vector2 = hc + Vector2(side * rx * 0.56, ry * 0.24)
+		var cheek_c: Vector2 = hc + Vector2(side * rx * 0.56, ry * (0.24 - 0.04 * look_amt))
 		draw_colored_polygon(_ellipse_points(cheek_c, rx * 0.18, ry * 0.12, 12), blush_col)
 
 	# Delicate whiskers on left & right cheeks.
@@ -389,7 +489,7 @@ func _draw_head_and_face(
 
 	# Eyes.
 	var eye_dx: float = rx * 0.39
-	var eye_y: float = hc.y + ry * 0.02
+	var eye_y: float = hc.y + ry * (0.02 - 0.09 * look_amt - 0.03 * yawn_amt)
 	var eye_r: float = clampf(s * 0.039 * body_scale, 2.2, 5.4)
 
 	if state == State.SLEEPING:
@@ -399,6 +499,20 @@ func _draw_head_and_face(
 			var arc_pts: PackedVector2Array = PackedVector2Array()
 			_append_ellipse_arc(arc_pts, ec, eye_r * 1.25, eye_r * 0.95, 0.25, PI - 0.25, 10)
 			draw_polyline(arc_pts, outline, lw * 0.95, true)
+	elif yawn_amt > 0.22:
+		# Tight cozy squeezed-shut yawn squints (> <).
+		var sq_w: float = eye_r * 1.25 * clampf(yawn_amt, 0.5, 1.0)
+		var sq_h: float = eye_r * 0.78 * clampf(yawn_amt, 0.5, 1.0)
+		for side: float in [-1.0, 1.0]:
+			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y)
+			var outer_x: float = ec.x + side * sq_w * 0.85
+			var inner_x: float = ec.x - side * sq_w * 0.85
+			var squint_pts: PackedVector2Array = PackedVector2Array([
+				Vector2(outer_x, ec.y - sq_h),
+				Vector2(inner_x, ec.y),
+				Vector2(outer_x, ec.y + sq_h),
+			])
+			draw_polyline(squint_pts, outline, lw * 0.98, true)
 	elif _is_blinking:
 		# Happy gentle blink arcs.
 		for side: float in [-1.0, 1.0]:
@@ -407,22 +521,35 @@ func _draw_head_and_face(
 			_append_ellipse_arc(arc_pts, ec, eye_r * 1.2, eye_r * 0.75, PI + 0.35, TAU - 0.35, 10)
 			draw_polyline(arc_pts, outline, lw * 0.95, true)
 	else:
-		# Open bright eyes with warm cream highlight sparkle.
+		# Open bright eyes with warm cream highlight sparkle (widen & double-sparkle on look_up).
 		var glint_col: Color = _badge_fill_color()
+		var eff_eye_r: float = eye_r * (1.0 + 0.36 * look_amt)
 		for side: float in [-1.0, 1.0]:
 			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y)
-			draw_circle(ec, eye_r, outline)
-			draw_circle(ec + Vector2(-eye_r * 0.30, -eye_r * 0.30), maxf(eye_r * 0.28, 0.7), glint_col)
+			draw_circle(ec, eff_eye_r, outline)
+			var glint_r: float = maxf(eff_eye_r * lerpf(0.28, 0.35, look_amt), 0.8)
+			var glint_off: Vector2 = Vector2(-eff_eye_r * 0.28, -eff_eye_r * lerpf(0.30, 0.38, look_amt))
+			draw_circle(ec + glint_off, glint_r, glint_col)
+			if look_amt > 0.25:
+				var tiny_glint_r: float = maxf(eff_eye_r * 0.17 * look_amt, 0.6)
+				draw_circle(ec + Vector2(eff_eye_r * 0.28, eff_eye_r * 0.24), tiny_glint_r, glint_col)
 
 		if state == State.RESTLESS or cat.kind == CatDataScript.Kind.GRUMPY:
 			# Little furrowed brows for restless or grumpy cats.
 			for side: float in [-1.0, 1.0]:
-				var brow_outer: Vector2 = Vector2(hc.x + side * (eye_dx + eye_r * 1.15), eye_y - eye_r * 1.55)
-				var brow_inner: Vector2 = Vector2(hc.x + side * (eye_dx - eye_r * 0.95), eye_y - eye_r * 0.95)
+				var brow_outer: Vector2 = Vector2(hc.x + side * (eye_dx + eff_eye_r * 1.15), eye_y - eff_eye_r * 1.55)
+				var brow_inner: Vector2 = Vector2(hc.x + side * (eye_dx - eff_eye_r * 0.95), eye_y - eff_eye_r * 0.95)
 				draw_line(brow_outer, brow_inner, outline, lw * 0.85, true)
+		elif look_amt > 0.25:
+			# Subtle lifted curious eyebrow arches when looking up toward the finger.
+			for side: float in [-1.0, 1.0]:
+				var bc: Vector2 = Vector2(hc.x + side * eye_dx, eye_y - eff_eye_r * 1.38)
+				var brow_arc: PackedVector2Array = PackedVector2Array()
+				_append_ellipse_arc(brow_arc, bc, eff_eye_r * 0.82, eff_eye_r * 0.42, PI + 0.35, TAU - 0.35, 8)
+				draw_polyline(brow_arc, Color(outline.r, outline.g, outline.b, 0.72 * look_amt), maxf(lw * 0.65, 1.1), true)
 
 	# Tiny pink triangle nose.
-	var nose_y: float = hc.y + ry * 0.22
+	var nose_y: float = hc.y + ry * (0.22 - 0.08 * look_amt - 0.06 * yawn_amt)
 	var nose_w: float = maxf(rx * 0.14, 2.0)
 	var nose_h: float = maxf(ry * 0.12, 1.6)
 	var nose_pts: PackedVector2Array = PackedVector2Array([
@@ -433,9 +560,28 @@ func _draw_head_and_face(
 	var nose_col: Color = Color("#EA8FA0")
 	draw_colored_polygon(nose_pts, nose_col)
 
-	# Tiny kitty mouth (:3 when waiting/sleeping, tiny wavy frown when restless).
+	# Kitty mouth: open rosy yawn mouth when yawning, wavy frown when restless, :3 otherwise.
 	var mouth_w: float = maxf(lw * 0.72, 1.2)
-	if state == State.RESTLESS:
+	if yawn_amt > 0.20:
+		var open_scale: float = clampf(yawn_amt, 0.25, 1.0)
+		var mouth_c: Vector2 = Vector2(hc.x, nose_y + ry * 0.33)
+		var mouth_rx: float = maxf(rx * 0.23 * open_scale, 2.5)
+		var mouth_ry: float = maxf(ry * 0.30 * open_scale, 3.0)
+		var mouth_pts: PackedVector2Array = _ellipse_points(mouth_c, mouth_rx, mouth_ry, 20)
+		var cavity_col: Color = Color("#9B4A59")
+		if _is_night_mode():
+			cavity_col = cavity_col.darkened(0.10)
+		draw_colored_polygon(mouth_pts, cavity_col)
+
+		# Soft pink tongue tucked inside the lower half of the yawn.
+		var tongue_c: Vector2 = Vector2(hc.x, mouth_c.y + mouth_ry * 0.40)
+		var tongue_pts: PackedVector2Array = _ellipse_points(tongue_c, mouth_rx * 0.68, mouth_ry * 0.48, 16)
+		var tongue_col: Color = Color("#F49AA8")
+		if _is_night_mode():
+			tongue_col = tongue_col.darkened(0.06)
+		draw_colored_polygon(tongue_pts, tongue_col)
+		draw_polyline(_close_polyline(mouth_pts), outline, maxf(lw * 0.85, 1.3), true)
+	elif state == State.RESTLESS:
 		var frown_pts: PackedVector2Array = PackedVector2Array()
 		_append_ellipse_arc(
 			frown_pts,

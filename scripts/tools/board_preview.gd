@@ -1,27 +1,40 @@
 extends Control
 
-## Standalone visual preview scene for Day 2 BoardView & CatView verification.
+## Standalone visual preview scene for Day 2/3 BoardView, CatView, and AreaBadge verification.
 ## Builds a 6x6 LevelData with 2 obstacles, 7 cats across multiple kinds,
 ## 3 placed blankets via BoardState.place(), SLEEPING and RESTLESS cat states,
-## and an invalid drag preview_rect.
+## a CORRECT 4/4 drag preview with an AreaBadge, plus look_up() and yawn() cat reactions.
+## Pass user arg "night" to force Palette night mode.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const BoardViewScript = preload("res://scripts/board/board_view.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
+const AreaBadgeScript = preload("res://scripts/board/area_badge.gd")
 const LevelDataScript = preload("res://scripts/core/level_data.gd")
 const BoardStateScript = preload("res://scripts/core/board_state.gd")
+const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
+
+const REACTION_INITIAL_DELAY_SEC: float = 0.72
+const REACTION_REPEAT_SEC: float = 1.15
 
 var board_view: BoardViewScript = null
+var area_badge: AreaBadgeScript = null
+
 var _background: ColorRect = null
 var _title_label: Label = null
+var _reaction_timer: Timer = null
+var _reaction_started: bool = false
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_apply_cmdline_night_arg()
 	_build_ui()
 	_populate_preview_board()
+	_setup_reaction_timer()
 	_connect_palette()
 	_apply_palette()
+	_position_area_badge.call_deferred()
 
 
 func _exit_tree() -> void:
@@ -29,6 +42,14 @@ func _exit_tree() -> void:
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if palette_node.theme_changed.is_connected(_on_theme_changed):
 			palette_node.theme_changed.disconnect(_on_theme_changed)
+
+
+func _apply_cmdline_night_arg() -> void:
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	if args.has("night") or args.has("--night"):
+		var palette_node: Node = get_node_or_null("/root/Palette")
+		if palette_node != null and palette_node.has_method("set_night_mode"):
+			palette_node.call("set_night_mode", 1) # Palette.NightMode.ON
 
 
 func _build_ui() -> void:
@@ -56,11 +77,27 @@ func _build_ui() -> void:
 	_title_label.add_theme_font_size_override("font_size", 36)
 	vbox.add_child(_title_label)
 
+	var board_holder: Control = Control.new()
+	board_holder.name = "BoardHolder"
+	board_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(board_holder)
+
 	board_view = BoardViewScript.new()
 	board_view.name = "BoardView"
-	board_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	board_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(board_view)
+	board_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	board_view.layout_changed.connect(_position_area_badge)
+	board_holder.add_child(board_view)
+
+	var overlay: Control = Control.new()
+	overlay.name = "Overlay"
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board_holder.add_child(overlay)
+
+	area_badge = AreaBadgeScript.new()
+	area_badge.name = "AreaBadge"
+	overlay.add_child(area_badge)
 
 
 func _populate_preview_board() -> void:
@@ -106,9 +143,49 @@ func _populate_preview_board() -> void:
 	if restless_cat != null:
 		restless_cat.set_state(CatViewScript.State.RESTLESS)
 
-	# Show an invalid drag preview overlapping the bottom-left obstacle and cat.
-	board_view.preview_rect = Rect2i(Vector2i(0, 4), Vector2i(3, 2))
-	board_view.preview_valid = false
+	# Show a CORRECT 4/4 preview rect covering the n=4 cat at (5, 3).
+	board_view.preview_rect = Rect2i(Vector2i(4, 3), Vector2i(2, 2))
+	board_view.preview_status = DragLogicScript.Status.CORRECT
+
+
+func _position_area_badge() -> void:
+	if board_view == null or area_badge == null or board_view.layout == null:
+		return
+	if board_view.layout.cell_size <= 0.0:
+		return
+	# Anchor finger at the bottom-left cell of the 4/4 preview rect so the pill floats
+	# cleanly above it inside the preview area without obscuring the yawning cat at (5, 3).
+	var finger_local: Vector2 = board_view.cell_center_local(Vector2i(4, 4))
+	area_badge.show_at(finger_local, "4/4", true)
+
+
+func _setup_reaction_timer() -> void:
+	_reaction_timer = Timer.new()
+	_reaction_timer.name = "ReactionTimer"
+	_reaction_timer.one_shot = true
+	_reaction_timer.timeout.connect(_on_reaction_timer_timeout)
+	add_child(_reaction_timer)
+	_reaction_timer.start(REACTION_INITIAL_DELAY_SEC)
+
+
+func _on_reaction_timer_timeout() -> void:
+	_trigger_cat_reactions()
+	if not _reaction_started:
+		_reaction_started = true
+		_reaction_timer.one_shot = false
+		_reaction_timer.wait_time = REACTION_REPEAT_SEC
+		_reaction_timer.start()
+
+
+func _trigger_cat_reactions() -> void:
+	if board_view == null:
+		return
+	var yawn_cat: CatViewScript = board_view.cat_view_at(Vector2i(5, 3))
+	if yawn_cat != null:
+		yawn_cat.yawn()
+	var look_cat: CatViewScript = board_view.cat_view_at(Vector2i(2, 5))
+	if look_cat != null:
+		look_cat.look_up()
 
 
 func _connect_palette() -> void:
