@@ -44,6 +44,8 @@ var _played_level: int = 0
 var _help: int = 0   # Day 13 invisible help level this board was built with
 var owner_card: RoomOwnerCard = null
 var _owner_card_done: bool = false
+var signature_card: SignatureCard = null   # Day 16: the room's signature cat joins the album (finale)
+var _signature_card_done: bool = false
 var intro_card: IntroCard = null
 const BIG_BED_WAVE_STEP := 0.06
 const PEAK_END_SPEED := 0.7   # the peak level's end scene plays ~40% longer (design 7.5)
@@ -284,6 +286,13 @@ func _build_ui() -> void:
 	owner_card.closed.connect(_on_owner_card_closed)
 	add_child(owner_card)
 
+	# Day 16: after the owner's card, the signature cat card flips over (then the result card).
+	signature_card = SignatureCard.new()
+	signature_card.name = "SignatureCard"
+	signature_card.closed.connect(_on_signature_card_closed)
+	signature_card.visibility_changed.connect(_on_overlay_visibility_changed)
+	add_child(signature_card)
+
 
 func _make_action_button(node_name: String) -> Button:
 	var btn: Button = Button.new()
@@ -369,6 +378,7 @@ func _load_level() -> void:
 	board_view.set_board(board_state)
 	var room_level: int = _played_level if _played_level > 0 else GameState.current_level
 	board_view.room_index = Rooms.room_index(room_level)
+	_mark_signature_guest()
 	_apply_help_settings()
 	board_input.setup(board_view)
 	board_input.blanket_placed.connect(_on_blanket_placed)
@@ -389,6 +399,19 @@ func _load_level() -> void:
 		_on_level_solved.call_deferred()
 	else:
 		_maybe_open_intro()
+
+
+## Day 16: on generated boards one NORMAL cat (same one on every device) wears the room's signature
+## cat look. Purely cosmetic; tutorial levels, finales and debug level files have no guest.
+func _mark_signature_guest() -> void:
+	if board_view == null or level == null or _played_level <= 0:
+		return
+	var idx: int = SignatureCats.guest_cat_index(level, _played_level)
+	if idx < 0 or idx >= level.cats.size():
+		return
+	var cv: CatView = board_view.cat_view_at(level.cats[idx].pos)
+	if cv != null:
+		cv.signature_room = Rooms.room_index(_played_level)
 
 
 func _maybe_open_intro() -> void:
@@ -473,6 +496,8 @@ func _session_should_run() -> bool:
 		return false
 	if intro_card != null and intro_card.is_open():
 		return false
+	if signature_card != null and signature_card.is_open():
+		return false
 	if hint_controller != null and hint_controller.is_popup_open():
 		return false
 	return true
@@ -543,6 +568,8 @@ func _has_blocking_overlay() -> bool:
 	if intro_card != null and intro_card.is_open():
 		return true
 	if owner_card != null and owner_card.is_open():
+		return true
+	if signature_card != null and signature_card.is_open():
 		return true
 	if hint_controller != null and hint_controller.is_popup_open():
 		return true
@@ -779,6 +806,8 @@ func _on_level_solved() -> void:
 	if _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
+		if level.tag == "finale":
+			SignatureCats.mark_won(Rooms.room_index(_played_level))   # Day 16: the signature cat joins the album
 		var next_help: int = InvisibleHelp.update_after(_played_level, level.tier, session)
 		LevelRepository.prebuild(_played_level + 1, next_help)
 		GameState.complete_level()
@@ -859,6 +888,11 @@ func _show_complete_overlay() -> void:
 	if level != null and level.tag == "finale" and _played_level > 0 and not _owner_card_done and owner_card != null:
 		owner_card.open(Rooms.room_index(_played_level))
 		return
+	# Day 16: then the signature cat card flips over; the result card only after it flew away.
+	if level != null and level.tag == "finale" and _played_level > 0 and not _signature_card_done \
+			and signature_card != null:
+		signature_card.open(Rooms.room_index(_played_level))
+		return
 	var extra: PackedStringArray = PackedStringArray()
 	if level != null and level.tag == "peak":
 		extra.append("PEAK_DONE")
@@ -870,6 +904,11 @@ func _show_complete_overlay() -> void:
 
 func _on_owner_card_closed() -> void:
 	_owner_card_done = true
+	_show_complete_overlay()
+
+
+func _on_signature_card_closed() -> void:
+	_signature_card_done = true
 	_show_complete_overlay()
 
 

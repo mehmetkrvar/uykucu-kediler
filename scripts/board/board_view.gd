@@ -17,6 +17,8 @@ const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
 const SolverScript = preload("res://scripts/core/solver.gd")
 const RoomThemeScript = preload("res://scripts/core/room_theme.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const BoardDecorScript = preload("res://scripts/board/board_decor.gd")
+const RoomEffectsScript = preload("res://scripts/board/room_effects.gd")
 
 signal layout_changed
 
@@ -176,6 +178,7 @@ var room_index: int = 0:
 		if room_index != value:
 			room_index = value
 			_rebuild_steam_sources()
+			_sync_room_effects(true)
 			_sync_processing()
 			_request_redraw()
 
@@ -199,11 +202,22 @@ var _base_candidates_built: bool = false
 var _sure_glow_cats: Dictionary[Vector2i, bool] = {}
 var _sure_glow_dirty: bool = true
 var _sure_glow_recompute_count: int = 0
+var _room_effects: RoomEffectsScript = null
+var _fx_effect: StringName = &""
+var _fx_rect: Rect2 = Rect2()
+var _fx_cell_size: float = 0.0
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	set_process(false)
+	# Day 16: ambient room effect layer, added before CatView children so it draws above the board's
+	# own drawing and below every CatView.
+	_room_effects = RoomEffectsScript.new()
+	_room_effects.name = "RoomEffects"
+	_room_effects.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_room_effects)
+	_room_effects.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _ready() -> void:
@@ -315,6 +329,7 @@ func set_board(s: BoardStateScript) -> void:
 	if state == null or state.level == null:
 		_known_blankets.clear()
 		layout = null
+		_sync_room_effects(true)
 		_sync_processing()
 		queue_redraw()
 		return
@@ -326,6 +341,9 @@ func set_board(s: BoardStateScript) -> void:
 
 	if not state.changed.is_connected(_on_state_changed):
 		state.changed.connect(_on_state_changed)
+
+	if _room_effects != null and _room_effects.get_parent() == self:
+		move_child(_room_effects, 0)
 
 	for cat_data: CatDataScript in state.level.cats:
 		var cv: CatViewScript = CatViewScript.new()
@@ -340,8 +358,13 @@ func set_board(s: BoardStateScript) -> void:
 	_refresh_mistakes()
 	if sure_glow:
 		_recompute_sure_glow()
-	_recompute_layout()
+	_recompute_layout(true)
 	_sync_processing()
+
+
+## Day 16: the ambient room effect layer (dust, pollen, snow, sakura...), below the cat views.
+func room_effects() -> RoomEffectsScript:
+	return _room_effects
 
 
 func is_animating() -> bool:
@@ -827,10 +850,32 @@ func _should_reduce_motion() -> bool:
 
 
 func _on_theme_changed(_is_night: bool) -> void:
+	_sync_room_effects(true)
 	queue_redraw()
 
 
-func _recompute_layout() -> void:
+## Passes the room's ambient effect, the board rect and the cell size to the RoomEffects layer.
+## force = false skips the call when nothing changed (a resize to the same layout keeps the effect running).
+## EFFECT_STEAM stays BoardView's own (RoomEffects draws nothing for it).
+func _sync_room_effects(force: bool) -> void:
+	if _room_effects == null:
+		return
+	var effect: StringName = RoomThemeScript.EFFECT_NONE
+	var board_r: Rect2 = Rect2()
+	var cs: float = 0.0
+	if state != null and state.level != null and layout != null and layout.cell_size > 0.0:
+		effect = RoomThemeScript.effect(room_index)
+		board_r = layout.board_rect()
+		cs = layout.cell_size
+	if not force and effect == _fx_effect and board_r == _fx_rect and is_equal_approx(cs, _fx_cell_size):
+		return
+	_fx_effect = effect
+	_fx_rect = board_r
+	_fx_cell_size = cs
+	_room_effects.setup(effect, board_r, cs)
+
+
+func _recompute_layout(force_effects: bool = false) -> void:
 	if state == null or state.level == null:
 		return
 	var avail_size: Vector2 = Vector2(
@@ -840,6 +885,7 @@ func _recompute_layout() -> void:
 	var available: Rect2 = Rect2(Vector2(INNER_PADDING, INNER_PADDING), avail_size)
 	layout = BoardLayoutScript.fit(Vector2i(state.level.width, state.level.height), available)
 	_position_cat_views()
+	_sync_room_effects(force_effects)
 	layout_changed.emit()
 	queue_redraw()
 
@@ -944,6 +990,7 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 	var radius: float = minf(FLOOR_CORNER_RADIUS, layout.cell_size * 0.25)
 	var seam_col: Color = alt_col.darkened(0.11) if is_night else alt_col.darkened(0.06)
 	seam_col.a = 0.65 if is_night else 0.72
+	var is_decor: bool = BoardDecorScript.draws_floor(style)
 
 	if not _has_void_cells(level):
 		var br: Rect2 = layout.board_rect()
@@ -968,6 +1015,8 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 					var cr: Vector4 = _cell_outer_radii(level, p, radius)
 					var tile_pts: PackedVector2Array = _rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w)
 					draw_colored_polygon(tile_pts, alt_col)
+		elif is_decor:
+			_draw_decor_floor_cells(level, style, PackedColorArray([base_col, alt_col]), radius, is_night)
 		else:
 			for y: int in range(level.height):
 				for x: int in range(level.width):
@@ -1007,9 +1056,59 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 			if style == RoomThemeScript.FLOOR_CHECKER:
 				var tile_col: Color = alt_col if ((x + y) % 2 == 1) else base_col
 				draw_colored_polygon(tile_pts, tile_col)
+			elif is_decor:
+				draw_colored_polygon(tile_pts, base_col)
 			else:
 				draw_colored_polygon(tile_pts, base_col)
 				_draw_parquet_cell(p, r, cr, alt_col, seam_col)
+
+	# Day 16 floors: textures go on after every base tile, so a border that reaches into a neighbour
+	# (carpet, concave corners) is not painted over by that neighbour's base.
+	if is_decor:
+		_draw_decor_floor_cells(level, style, PackedColorArray([base_col, alt_col]), radius, is_night)
+
+
+## Day 16: carpet / grass / knit / straw / tile / tatami texture on every non-void cell via BoardDecor.
+func _draw_decor_floor_cells(
+	level: LevelDataScript,
+	style: StringName,
+	colors: PackedColorArray,
+	radius: float,
+	is_night: bool
+) -> void:
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) == LevelDataScript.CELL_VOID:
+				continue
+			BoardDecorScript.draw_floor_cell(
+				self,
+				style,
+				layout.cell_rect(p),
+				p,
+				colors,
+				_cell_outer_radii(level, p, radius),
+				is_night,
+				_cell_edge_mask(level, p)
+			)
+
+
+## BoardDecor.EDGE_* bits for the neighbours of p that are void or outside the board.
+func _cell_edge_mask(level: LevelDataScript, p: Vector2i) -> int:
+	var mask: int = 0
+	var offsets: Array[Vector2i] = [
+		Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0),
+		Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(-1, -1),
+	]
+	var bits: Array[int] = [
+		BoardDecorScript.EDGE_TOP, BoardDecorScript.EDGE_RIGHT, BoardDecorScript.EDGE_BOTTOM,
+		BoardDecorScript.EDGE_LEFT, BoardDecorScript.EDGE_TOP_RIGHT, BoardDecorScript.EDGE_BOTTOM_RIGHT,
+		BoardDecorScript.EDGE_BOTTOM_LEFT, BoardDecorScript.EDGE_TOP_LEFT,
+	]
+	for i: int in range(offsets.size()):
+		if level.cell(p + offsets[i]) == LevelDataScript.CELL_VOID:
+			mask |= bits[i]
+	return mask
 
 
 func _cell_outer_radii(level: LevelDataScript, p: Vector2i, radius: float) -> Vector4:
@@ -1205,8 +1304,14 @@ func _draw_obstacles(level: LevelDataScript, outline: Color, is_night: bool) -> 
 					_draw_teapot(cell_r, p, outline, is_night)
 				RoomThemeScript.OBSTACLE_CUP:
 					_draw_cup(cell_r, p, outline, is_night)
-				_:
+				RoomThemeScript.OBSTACLE_PLANT:
 					_draw_potted_plant(cell_r, outline, is_night)
+				_:
+					if BoardDecorScript.draws_obstacle(style):
+						var variant: int = posmod(p.x * 7 + p.y * 13 + (p.x >> 1) * 3, 1024)
+						BoardDecorScript.draw_obstacle(self, style, cell_r, outline, is_night, variant)
+					else:
+						_draw_potted_plant(cell_r, outline, is_night)
 
 			if has_xform:
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

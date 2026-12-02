@@ -8,6 +8,7 @@ extends Control
 ## animations respecting SaveManager settings.reduce_motion.
 
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
+const SignatureCatsScript = preload("res://scripts/core/signature_cats.gd")
 
 enum State { WAITING, RESTLESS, SLEEPING }
 enum _Reaction { NONE, LOOK_UP, YAWN }
@@ -103,6 +104,22 @@ var mirror_side: int = 0:
 		if mirror_side != clamped:
 			mirror_side = clamped
 			queue_redraw()
+
+## Room index (0..23) for a signature cat look; -1 = regular board cat.
+var signature_room: int = -1:
+	set(value):
+		if signature_room != value:
+			signature_room = value
+			queue_redraw()
+
+## When false, omits the puzzle number and special-kind badges (used on portrait cards).
+var show_badge: bool = true:
+	set(value):
+		if show_badge != value:
+			show_badge = value
+			queue_redraw()
+
+var _draw_sig_look: Dictionary = {}
 
 var _blink_timer: Timer = null
 var _is_blinking: bool = false
@@ -786,16 +803,83 @@ func _night_lamp_color() -> Color:
 	return Color("#FFD98E")
 
 
+func _apply_night_fur_tint(col: Color) -> Color:
+	if _is_night_mode():
+		var warmed: Color = col.lerp(_night_lamp_color(), 0.10)
+		return Color.from_hsv(warmed.h, warmed.s * 0.90, warmed.v * 0.94, col.a)
+	return col
+
+
+func _apply_night_accent_tint(col: Color) -> Color:
+	if _is_night_mode():
+		var warmed: Color = col.lerp(_night_lamp_color(), 0.08)
+		return Color.from_hsv(warmed.h, warmed.s * 0.92, warmed.v * 0.94, col.a)
+	return col
+
+
+func _has_signature_look() -> bool:
+	return signature_room >= 0 and not _draw_sig_look.is_empty()
+
+
+func _sig_pattern() -> StringName:
+	if not _has_signature_look():
+		return SignatureCatsScript.PATTERN_NONE
+	return _draw_sig_look.get("pattern", SignatureCatsScript.PATTERN_NONE) as StringName
+
+
+func _sig_pattern_color(fallback: Color) -> Color:
+	if not _has_signature_look():
+		return fallback
+	var col: Color = _draw_sig_look.get("pattern_color", fallback) as Color
+	return _apply_night_fur_tint(col)
+
+
+func _sig_accessory() -> StringName:
+	if not _has_signature_look():
+		return SignatureCatsScript.ACCESSORY_NONE
+	return _draw_sig_look.get("accessory", SignatureCatsScript.ACCESSORY_NONE) as StringName
+
+
+func _sig_ears() -> StringName:
+	if not _has_signature_look():
+		return SignatureCatsScript.EARS_NORMAL
+	return _draw_sig_look.get("ears", SignatureCatsScript.EARS_NORMAL) as StringName
+
+
+func _sig_tail() -> StringName:
+	if not _has_signature_look():
+		return SignatureCatsScript.TAIL_NORMAL
+	return _draw_sig_look.get("tail", SignatureCatsScript.TAIL_NORMAL) as StringName
+
+
+func _sig_eye_color(side: float, fallback: Color) -> Color:
+	if not _has_signature_look():
+		return fallback
+	var raw_eyes: Variant = _draw_sig_look.get("eyes", null)
+	if raw_eyes is Array:
+		var arr: Array = raw_eyes as Array
+		if arr.size() >= 2:
+			var idx: int = 0 if side < 0.0 else 1
+			if arr[idx] is Color:
+				return _apply_night_accent_tint(arr[idx] as Color)
+	return fallback
+
+
+func _calico_dark_color() -> Color:
+	return _apply_night_fur_tint(Color("#473837"))
+
+
 func _fur_color() -> Color:
+	if signature_room >= 0:
+		var look: Dictionary = _draw_sig_look if not _draw_sig_look.is_empty() else SignatureCatsScript.look(signature_room)
+		var sig_fur: Color = look.get("fur", FUR_PALETTE[0]) as Color
+		return _apply_night_fur_tint(sig_fur)
 	var idx: int = 0
 	if cat != null:
 		# Non-zero mod 6 for every orthogonal & diagonal neighbor offset.
 		idx = posmod(cat.pos.x * 5 + cat.pos.y * 2, FUR_PALETTE.size())
 	var col: Color = FUR_PALETTE[idx]
-	if _is_night_mode():
-		col = col.lerp(_night_lamp_color(), 0.10)
-		col = Color.from_hsv(col.h, col.s * 0.90, col.v * 0.94, 1.0)
-	return col
+	return _apply_night_fur_tint(col)
 
 
 func _pair_draw_color() -> Color:
@@ -812,6 +896,8 @@ func _draw() -> void:
 	var s: float = minf(size.x, size.y)
 	if s < 8.0:
 		return
+
+	_draw_sig_look = SignatureCatsScript.look(signature_room) if signature_room >= 0 else {}
 
 	var cx: float = size.x * 0.5
 	var top_y: float = (size.y - s) * 0.5
@@ -848,6 +934,8 @@ func _draw() -> void:
 		_draw_shadow(Vector2(cx, ground_y), m_shadow_rx, m_shadow_ry, outline)
 		_draw_mystery_back_body(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
 		_draw_mystery_back_head(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt, base_xform)
+		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+			_draw_signature_scarf(cx, top_y, s, body_scale, outline, lw, 0.0)
 		_draw_mystery_back_tail(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
 	elif cat.kind == CatDataScript.Kind.BOX:
 		_draw_shadow(Vector2(cx, ground_y), s * 0.345, s * 0.058, outline)
@@ -856,6 +944,8 @@ func _draw() -> void:
 			_draw_box_tail(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
 		_draw_box_cat_body(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
 		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+			_draw_signature_scarf(cx, top_y - s * 0.04, s, 0.90, outline, lw, curl_t)
 		_draw_box_front(cx, top_y, ground_y, s, fur, outline, lw, curl_t)
 	elif cat.kind == CatDataScript.Kind.LONG:
 		var long_body_x: float = cx + s * 0.02
@@ -864,6 +954,9 @@ func _draw() -> void:
 		_draw_long_tail(long_body_x, long_rx, cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
 		_draw_long_body(long_body_x, long_rx, top_y, ground_y, s, fur, outline, lw, curl_t, stretch_amt)
 		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+			var long_head_x: float = maxf(long_body_x - long_rx * lerpf(0.62, 0.56, curl_t), cx - s * 0.27)
+			_draw_signature_scarf(long_head_x, top_y, s, 0.78, outline, lw, curl_t)
 	else:
 		var shadow_rx: float = s * (lerpf(0.29, 0.325, curl_t) - 0.03 * stretch_amt) * body_scale
 		var shadow_ry: float = s * lerpf(0.060, 0.066, curl_t) * body_scale
@@ -871,6 +964,8 @@ func _draw() -> void:
 		_draw_tail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
 		_draw_body(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
 		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+			_draw_signature_scarf(cx, top_y, s, body_scale, outline, lw, curl_t)
 		if cat.kind == CatDataScript.Kind.TWIN and pair_color.a > 0.01:
 			_draw_twin_ribbon(cx, top_y, s, body_scale, outline, lw, curl_t)
 
@@ -881,13 +976,16 @@ func _draw() -> void:
 	elif cat.kind == CatDataScript.Kind.MIRROR and pair_color.a > 0.01:
 		_draw_mirror_sparkle(cx, top_y, s, outline, lw)
 
-	var badge_half_w: float = _draw_badge(cx, top_y, s, outline, lw)
-	_draw_kind_badge(cx, top_y, s, badge_half_w, outline, lw)
+	if show_badge:
+		var badge_half_w: float = _draw_badge(cx, top_y, s, outline, lw)
+		_draw_kind_badge(cx, top_y, s, badge_half_w, outline, lw)
 	if state == State.SLEEPING:
 		if _should_reduce_motion():
 			_draw_sleep_z(cx, top_y, s, outline)
 		elif not _zzz_items.is_empty():
 			_draw_rising_zzz(cx, top_y, s, outline)
+
+	_draw_sig_look = {}
 
 
 func _eye_close_amount(curl_t: float) -> float:
@@ -918,8 +1016,25 @@ func _draw_tail(
 	curl_t: float,
 	stretch_amt: float
 ) -> void:
+	var sig_tail: StringName = _sig_tail()
+	var sig_pattern: StringName = _sig_pattern()
+	if sig_tail == SignatureCatsScript.TAIL_BOBTAIL:
+		_draw_bobtail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+		return
+
 	var tail_thick: float = clampf(s * 0.068 * body_scale, 3.2, 8.5)
+	if sig_tail == SignatureCatsScript.TAIL_FLUFFY:
+		tail_thick = clampf(tail_thick * 1.35, 4.2, 11.2)
+	elif sig_tail == SignatureCatsScript.TAIL_AUBURN:
+		tail_thick = clampf(tail_thick * 1.12, 3.6, 9.6)
+
 	var tail_fur: Color = fur.darkened(0.06)
+	if (
+		sig_tail == SignatureCatsScript.TAIL_AUBURN
+		or sig_pattern == SignatureCatsScript.PATTERN_VAN
+		or sig_pattern == SignatureCatsScript.PATTERN_POINTS
+	):
+		tail_fur = _sig_pattern_color(tail_fur)
 
 	var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
 	var w0: Vector2 = Vector2(cx + s * 0.21 * body_scale, top_y + s * 0.79)
@@ -959,8 +1074,74 @@ func _draw_tail(
 	var outer_w: float = tail_thick + lw * 2.0
 	draw_polyline(pts, outline, outer_w, true)
 	draw_circle(pts[pts.size() - 1], outer_w * 0.5, outline)
-	draw_polyline(pts, tail_fur, tail_thick, true)
-	draw_circle(pts[pts.size() - 1], tail_thick * 0.5, tail_fur)
+	if sig_tail == SignatureCatsScript.TAIL_FLUFFY:
+		var last_i: int = pts.size() - 1
+		var fluff_indices: Array[int] = [int(last_i * 0.55), int(last_i * 0.78), last_i]
+		var fluff_scales: Array[float] = [0.64, 0.72, 0.68]
+		for fi: int in range(fluff_indices.size()):
+			var f_pt: Vector2 = pts[fluff_indices[fi]]
+			var f_r: float = tail_thick * fluff_scales[fi]
+			draw_circle(f_pt, f_r + lw, outline)
+		draw_polyline(pts, tail_fur, tail_thick, true)
+		draw_circle(pts[last_i], tail_thick * 0.5, tail_fur)
+		for fi: int in range(fluff_indices.size()):
+			var f_pt: Vector2 = pts[fluff_indices[fi]]
+			var f_r: float = tail_thick * fluff_scales[fi]
+			draw_circle(f_pt, f_r, tail_fur)
+		# Soft plush highlight puff near the tip of the fluffy tail.
+		draw_circle(pts[last_i], tail_thick * 0.34, tail_fur.lightened(0.22))
+	else:
+		draw_polyline(pts, tail_fur, tail_thick, true)
+		draw_circle(pts[pts.size() - 1], tail_thick * 0.5, tail_fur)
+		if sig_pattern == SignatureCatsScript.PATTERN_TABBY and pts.size() >= 6:
+			var ring_col: Color = _sig_pattern_color(fur.darkened(0.20))
+			var ring_w: float = maxf(lw * 0.78, 1.3)
+			var last_i: int = pts.size() - 1
+			for frac: float in [0.35, 0.58, 0.80]:
+				var idx_p: int = clampi(int(roundf(float(last_i) * frac)), 1, last_i - 1)
+				var tang: Vector2 = (pts[idx_p + 1] - pts[idx_p - 1]).normalized()
+				var perp: Vector2 = Vector2(-tang.y, tang.x) * (tail_thick * 0.44)
+				draw_line(pts[idx_p] - perp, pts[idx_p] + perp, ring_col, ring_w, true)
+		elif sig_tail == SignatureCatsScript.TAIL_AUBURN:
+			draw_circle(pts[pts.size() - 1], tail_thick * 0.28, tail_fur.lightened(0.18))
+
+
+func _draw_bobtail(
+	cx: float,
+	top_y: float,
+	s: float,
+	body_scale: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
+) -> void:
+	var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
+	var bob_r: float = clampf(s * 0.088 * body_scale, 4.8, 12.2)
+	var bob_c: Vector2 = Vector2(
+		cx + s * lerpf(0.258, 0.292, curl_t) * body_scale,
+		top_y + s * (lerpf(0.775, 0.818, curl_t) - 0.025 * perk - 0.025 * stretch_amt)
+	)
+	var puff_r: float = bob_r * 0.56
+	var puff_offs: Array[Vector2] = [
+		Vector2(-bob_r * 0.36, -bob_r * 0.32),
+		Vector2(bob_r * 0.34, -bob_r * 0.30),
+		Vector2(bob_r * 0.42, bob_r * 0.22),
+		Vector2(-bob_r * 0.14, bob_r * 0.38),
+	]
+	draw_circle(bob_c, bob_r + lw, outline)
+	for off: Vector2 in puff_offs:
+		draw_circle(bob_c + off, puff_r + lw, outline)
+	draw_circle(bob_c, bob_r, fur)
+	for off: Vector2 in puff_offs:
+		draw_circle(bob_c + off, puff_r, fur)
+	if _sig_pattern() == SignatureCatsScript.PATTERN_CALICO:
+		draw_circle(
+			bob_c + Vector2(bob_r * 0.24, -bob_r * 0.16),
+			bob_r * 0.42,
+			_sig_pattern_color(fur)
+		)
 
 
 func _draw_body(
@@ -974,9 +1155,11 @@ func _draw_body(
 	curl_t: float,
 	stretch_amt: float
 ) -> void:
+	var sig_pattern: StringName = _sig_pattern()
 	var breath: float = _breath_scale if (state == State.SLEEPING and not _curl_active) else 1.0
+	var plush_mul: float = 1.05 if sig_pattern == SignatureCatsScript.PATTERN_PLUSH else 1.0
 	var base_body_y: float = top_y + s * (lerpf(0.750, 0.780, curl_t) - 0.020 * stretch_amt)
-	var base_rx: float = s * (lerpf(0.262, 0.305, curl_t) - 0.020 * stretch_amt) * body_scale
+	var base_rx: float = s * (lerpf(0.262, 0.305, curl_t) - 0.020 * stretch_amt) * body_scale * plush_mul
 	var base_ry: float = s * (lerpf(0.158, 0.140, curl_t) + 0.022 * stretch_amt) * body_scale
 	var rx: float = base_rx * breath
 	var ry: float = base_ry * breath
@@ -996,6 +1179,9 @@ func _draw_body(
 	)
 	draw_colored_polygon(belly_pts, belly_col)
 
+	if _has_signature_look():
+		_draw_body_signature_pattern(body_center, rx, ry, fur, outline, lw)
+
 	draw_polyline(_close_polyline(body_pts), outline, lw, true)
 
 	# Two tiny tucked front paws at the base of the loaf.
@@ -1003,12 +1189,78 @@ func _draw_body(
 	var paw_ry: float = s * lerpf(0.042, 0.036, curl_t) * body_scale
 	var paw_y: float = base_body_y + base_ry * lerpf(0.78, 0.74, curl_t) + s * 0.012 * stretch_amt
 	var paw_dx: float = base_rx * (lerpf(0.40, 0.31, curl_t) - 0.03 * stretch_amt)
-	var paw_col: Color = fur.lightened(0.22)
+	var paw_col: Color = _sig_pattern_color(fur.lightened(0.22)) if sig_pattern == SignatureCatsScript.PATTERN_POINTS else fur.lightened(0.22)
 	for side: float in [-1.0, 1.0]:
 		var paw_center: Vector2 = Vector2(cx + side * paw_dx, paw_y)
 		var paw_pts: PackedVector2Array = _ellipse_points(paw_center, paw_rx, paw_ry, 16)
 		draw_colored_polygon(paw_pts, paw_col)
 		draw_polyline(_close_polyline(paw_pts), outline, lw * 0.9, true)
+
+
+func _draw_body_signature_pattern(
+	body_center: Vector2,
+	rx: float,
+	ry: float,
+	fur: Color,
+	outline: Color,
+	lw: float
+) -> void:
+	var sig_pattern: StringName = _sig_pattern()
+	var p_col: Color = _sig_pattern_color(fur.darkened(0.18))
+	if sig_pattern == SignatureCatsScript.PATTERN_TABBY:
+		var sw: float = maxf(lw * 0.92, 1.4)
+		for side: float in [-1.0, 1.0]:
+			for row: int in range(2):
+				var y_off: float = ry * (-0.28 + float(row) * 0.42)
+				var p0: Vector2 = body_center + Vector2(side * rx * 0.84, y_off - ry * 0.08)
+				var p1: Vector2 = body_center + Vector2(side * rx * 0.56, y_off + ry * 0.05)
+				var p2: Vector2 = body_center + Vector2(side * rx * 0.38, y_off - ry * 0.04)
+				draw_polyline(PackedVector2Array([p0, p1, p2]), p_col, sw, true)
+	elif sig_pattern == SignatureCatsScript.PATTERN_CALICO:
+		var patch_a: PackedVector2Array = _ellipse_points(
+			body_center + Vector2(rx * 0.44, -ry * 0.06),
+			rx * 0.34,
+			ry * 0.52,
+			16
+		)
+		draw_colored_polygon(patch_a, p_col)
+		var patch_b: PackedVector2Array = _ellipse_points(
+			body_center + Vector2(-rx * 0.46, ry * 0.08),
+			rx * 0.30,
+			ry * 0.46,
+			16
+		)
+		draw_colored_polygon(patch_b, _calico_dark_color())
+	elif sig_pattern == SignatureCatsScript.PATTERN_SPOTS:
+		var spot_defs: Array[Vector4] = [
+			Vector4(-0.52, -0.18, 0.13, 0.17),
+			Vector4(-0.28, 0.16, 0.11, 0.15),
+			Vector4(0.06, -0.04, 0.10, 0.14),
+			Vector4(0.40, -0.22, 0.13, 0.16),
+			Vector4(0.50, 0.18, 0.11, 0.14),
+		]
+		for sd: Vector4 in spot_defs:
+			var sc: Vector2 = body_center + Vector2(rx * sd.x, ry * sd.y)
+			draw_colored_polygon(_ellipse_points(sc, rx * sd.z, ry * sd.w, 12), p_col)
+	elif sig_pattern == SignatureCatsScript.PATTERN_MANE:
+		# Fluffy scalloped chest mane tucked snugly below the head.
+		var mane_y: float = body_center.y - ry * 0.24
+		var tuft_col: Color = p_col
+		var edge_col: Color = Color(outline.r, outline.g, outline.b, 0.26)
+		var tufts: Array[Vector3] = [
+			Vector3(-0.34, -0.04, 0.26),
+			Vector3(-0.14, 0.08, 0.30),
+			Vector3(0.14, 0.08, 0.30),
+			Vector3(0.34, -0.04, 0.26),
+		]
+		for t: Vector3 in tufts:
+			var tc: Vector2 = Vector2(body_center.x + rx * t.x, mane_y + ry * t.y)
+			var tr_x: float = rx * t.z
+			var tr_y: float = ry * (t.z * 1.18)
+			draw_colored_polygon(_ellipse_points(tc, tr_x, tr_y, 14), tuft_col)
+			var arc_pts: PackedVector2Array = PackedVector2Array()
+			_append_ellipse_arc(arc_pts, tc, tr_x, tr_y, 0.18, PI - 0.18, 8)
+			draw_polyline(arc_pts, edge_col, maxf(lw * 0.60, 1.0), true)
 
 
 func _draw_head_and_face(
@@ -1061,6 +1313,9 @@ func _draw_head_and_face(
 		neck_dy_mul = 0.72
 	else:
 		head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt + 0.007 * breath_phase + 0.022 * stretch_amt
+	if _sig_pattern() == SignatureCatsScript.PATTERN_PLUSH:
+		# Chubby round cheeks (Pamuk, Box King).
+		rx *= 1.05
 
 	var hc: Vector2 = Vector2(head_x, top_y + s * head_y_frac)
 	var neck_pivot: Vector2 = Vector2(hc.x + neck_dx, hc.y + ry * neck_dy_mul)
@@ -1115,6 +1370,13 @@ func _draw_head_and_face(
 
 	var left_tip: Vector2 = awake_left_tip.lerp(sleep_left_tip, curl_t)
 	var right_tip: Vector2 = awake_right_tip.lerp(sleep_right_tip, curl_t)
+	var sig_folded: bool = _sig_ears() == SignatureCatsScript.EARS_FOLDED
+	if sig_folded:
+		left_tip = _folded_ear_tip(hc, left_tip)
+		right_tip = _folded_ear_tip(hc, right_tip)
+	var sig_pattern: StringName = _sig_pattern()
+	if sig_pattern == SignatureCatsScript.PATTERN_MANE:
+		_draw_signature_cheek_ruff(hc, rx, ry, fur, outline, lw)
 
 	# Build one seamless silhouette combining forehead, right ear, cheeks/chin, and left ear.
 	var silhouette: PackedVector2Array = PackedVector2Array()
@@ -1134,9 +1396,16 @@ func _draw_head_and_face(
 	)
 
 	draw_colored_polygon(silhouette, fur)
+	if _has_signature_look():
+		_draw_signature_head_pattern(hc, rx, ry, fur, lw, silhouette)
 
-	# Soft inner-ear blush triangles.
+	# Soft inner-ear blush triangles (folded ears show a darker fur flap instead;
+	# pointed coats get darker ear insides).
 	var inner_ear_col: Color = Color("#F4B6BF").lerp(fur, 0.25)
+	if sig_folded:
+		inner_ear_col = fur.darkened(0.14)
+	elif sig_pattern == SignatureCatsScript.PATTERN_POINTS:
+		inner_ear_col = _sig_pattern_color(fur.darkened(0.3)).lerp(Color("#F4B6BF"), 0.25)
 	_draw_inner_ear(
 		_ellipse_pt(hc, rx, ry, t_l_outer),
 		left_tip,
@@ -1150,17 +1419,20 @@ func _draw_head_and_face(
 		inner_ear_col
 	)
 
-	# Subtle warm forehead tabby marks.
-	var stripe_col: Color = fur.darkened(0.16)
-	var stripe_w: float = maxf(lw * 0.85, 1.3)
-	for idx: int in [-1, 0, 1]:
-		var sx: float = hc.x + float(idx) * rx * 0.16
-		var sy_top: float = hc.y - ry * 0.86
-		var sy_bot: float = hc.y - ry * (0.56 if idx == 0 else 0.64)
-		draw_line(Vector2(sx, sy_top), Vector2(sx, sy_bot), stripe_col, stripe_w, true)
+	if not _has_signature_look():
+		# Subtle warm forehead tabby marks.
+		var stripe_col: Color = fur.darkened(0.16)
+		var stripe_w: float = maxf(lw * 0.85, 1.3)
+		for idx: int in [-1, 0, 1]:
+			var sx: float = hc.x + float(idx) * rx * 0.16
+			var sy_top: float = hc.y - ry * 0.86
+			var sy_bot: float = hc.y - ry * (0.56 if idx == 0 else 0.64)
+			draw_line(Vector2(sx, sy_top), Vector2(sx, sy_bot), stripe_col, stripe_w, true)
 
 	# Seamless head + ears outline.
 	draw_polyline(_close_polyline(silhouette), outline, lw, true)
+	if sig_folded:
+		_draw_folded_ear_creases(hc, rx, ry, left_tip, right_tip, outline, lw)
 
 	# Soft rosy cheeks.
 	var blush_col: Color = Color("#F49AA6")
@@ -1223,6 +1495,11 @@ func _draw_head_and_face(
 		for side: float in [-1.0, 1.0]:
 			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y)
 			draw_circle(ec, eff_eye_r, outline)
+			if _has_signature_look():
+				# Coloured iris ring around a big soft pupil (odd eyes for the Van cat).
+				var iris: Color = _sig_eye_color(side, outline)
+				draw_circle(ec, eff_eye_r * 0.80, iris)
+				draw_circle(ec + Vector2(0.0, eff_eye_r * 0.06), eff_eye_r * 0.50, outline)
 			var glint_r: float = maxf(eff_eye_r * lerpf(0.28, 0.35, look_amt), 0.8)
 			var glint_off: Vector2 = Vector2(-eff_eye_r * 0.28, -eff_eye_r * lerpf(0.30, 0.38, look_amt))
 			draw_circle(ec + glint_off, glint_r, glint_col)
@@ -1248,12 +1525,18 @@ func _draw_head_and_face(
 	var nose_y: float = hc.y + ry * (0.22 - 0.08 * look_amt - 0.06 * yawn_amt)
 	var nose_w: float = maxf(rx * 0.14, 2.0)
 	var nose_h: float = maxf(ry * 0.12, 1.6)
+	var nose_col: Color = Color("#EA8FA0")
+	if sig_pattern == SignatureCatsScript.PATTERN_PLUSH:
+		# Plush coats: a slightly bigger button nose in the coat's nose colour
+		# (Pamuk pink, Box King blue-grey).
+		nose_w *= 1.18
+		nose_h *= 1.18
+		nose_col = _sig_pattern_color(nose_col)
 	var nose_pts: PackedVector2Array = PackedVector2Array([
 		Vector2(hc.x - nose_w, nose_y - nose_h * 0.45),
 		Vector2(hc.x + nose_w, nose_y - nose_h * 0.45),
 		Vector2(hc.x, nose_y + nose_h * 0.65),
 	])
-	var nose_col: Color = Color("#EA8FA0")
 	draw_colored_polygon(nose_pts, nose_col)
 
 	# Kitty mouth: open rosy yawn mouth when yawning, wavy frown when restless, :3 otherwise.
@@ -1298,6 +1581,12 @@ func _draw_head_and_face(
 		_append_ellipse_arc(right_m, Vector2(hc.x + mouth_r, mouth_y), mouth_r, mouth_r * 0.8, 0.2, PI - 0.15, 8)
 		draw_polyline(left_m, outline, mouth_w, true)
 		draw_polyline(right_m, outline, mouth_w, true)
+
+	var accessory: StringName = _sig_accessory()
+	if accessory == SignatureCatsScript.ACCESSORY_GLASSES:
+		_draw_signature_glasses(hc, rx, eye_dx, eye_y, eye_r, outline, lw)
+	elif accessory != SignatureCatsScript.ACCESSORY_NONE:
+		_draw_signature_head_accessory(accessory, hc, rx, ry, outline, lw, t_l_outer, t_r_outer)
 
 	if has_head_xform:
 		draw_set_transform_matrix(base_xform)
@@ -1398,6 +1687,10 @@ func _draw_mystery_back_head(
 		ear_y = lerpf(ear_y, 1.20, yawn_amt)
 		left_tip = hc + Vector2(-rx * ear_x, -ry * ear_y)
 		right_tip = hc + Vector2(rx * ear_x, -ry * ear_y)
+	var sig_folded: bool = _sig_ears() == SignatureCatsScript.EARS_FOLDED
+	if sig_folded:
+		left_tip = _folded_ear_tip(hc, left_tip)
+		right_tip = _folded_ear_tip(hc, right_tip)
 
 	var silhouette: PackedVector2Array = PackedVector2Array()
 	_append_ellipse_arc(silhouette, hc, rx, ry, t_l_inner, t_r_inner, 8)
@@ -1433,9 +1726,16 @@ func _draw_mystery_back_head(
 	)
 
 	# Soft tabby nape stripes on the back of the head (no face: no eyes, nose, or mouth).
+	# Signature coats: solid coats skip them, tabbies use their own stripe colour.
 	var stripe_col: Color = fur.darkened(0.16)
 	var stripe_w: float = maxf(lw * 0.85, 1.3)
-	for idx: int in [-1, 0, 1]:
+	var nape_stripes: Array[int] = [-1, 0, 1]
+	if _has_signature_look():
+		if _sig_pattern() == SignatureCatsScript.PATTERN_TABBY:
+			stripe_col = _sig_pattern_color(stripe_col)
+		else:
+			nape_stripes = []
+	for idx: int in nape_stripes:
 		var sx: float = hc.x + float(idx) * rx * 0.22
 		var sy_top: float = hc.y - ry * (0.45 if idx == 0 else 0.36)
 		var sy_bot: float = hc.y + ry * (0.28 if idx == 0 else 0.16)
@@ -1461,6 +1761,12 @@ func _draw_mystery_back_head(
 		)
 
 	draw_polyline(_close_polyline(silhouette), outline, lw, true)
+	if sig_folded:
+		_draw_folded_ear_creases(hc, rx, ry, left_tip, right_tip, outline, lw)
+	var accessory: StringName = _sig_accessory()
+	if accessory != SignatureCatsScript.ACCESSORY_NONE and accessory != SignatureCatsScript.ACCESSORY_GLASSES:
+		# Seen from behind the head accessory sits mirrored (the daisy is still behind "its" ear).
+		_draw_signature_head_accessory(accessory, hc, rx, ry, outline, lw, t_l_outer, t_r_outer)
 
 	if has_head_xform:
 		draw_set_transform_matrix(base_xform)
@@ -1478,6 +1784,17 @@ func _draw_mystery_back_tail(
 ) -> void:
 	var tail_thick: float = clampf(s * 0.072 * body_scale, 3.4, 9.0)
 	var tail_fur: Color = fur.darkened(0.06)
+	var sig_tail: StringName = _sig_tail()
+	if sig_tail == SignatureCatsScript.TAIL_FLUFFY:
+		tail_thick *= 1.3
+	elif sig_tail == SignatureCatsScript.TAIL_BOBTAIL:
+		tail_thick *= 1.2
+	if (
+		sig_tail == SignatureCatsScript.TAIL_AUBURN
+		or _sig_pattern() == SignatureCatsScript.PATTERN_VAN
+		or _sig_pattern() == SignatureCatsScript.PATTERN_POINTS
+	):
+		tail_fur = _sig_pattern_color(tail_fur)
 	var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
 
 	var p0: Vector2 = Vector2(cx, top_y + s * 0.835)
@@ -1980,6 +2297,297 @@ func _draw_sparkle_star(
 		pts[i] = center + Vector2(cos(ang) * rad, sin(ang) * rad)
 	draw_colored_polygon(pts, fill_col)
 	draw_polyline(_close_polyline(pts), outline_col, lw, true)
+
+
+## Scottish Fold ear: the tip is pulled down and forward into a small rounded flap.
+func _folded_ear_tip(hc: Vector2, tip: Vector2) -> Vector2:
+	var d: Vector2 = tip - hc
+	return hc + Vector2(d.x * 0.90, d.y * 0.76)
+
+
+func _draw_folded_ear_creases(
+	hc: Vector2,
+	rx: float,
+	ry: float,
+	left_tip: Vector2,
+	right_tip: Vector2,
+	outline: Color,
+	lw: float
+) -> void:
+	var crease_col: Color = Color(outline.r, outline.g, outline.b, 0.70)
+	var crease_w: float = maxf(lw * 0.70, 1.0)
+	var bases: Array[Vector2] = [
+		_ellipse_pt(hc, rx, ry, -2.62), _ellipse_pt(hc, rx, ry, -1.94),
+		_ellipse_pt(hc, rx, ry, -1.20), _ellipse_pt(hc, rx, ry, -0.52),
+	]
+	var tips: Array[Vector2] = [left_tip, right_tip]
+	for i: int in range(2):
+		var base_a: Vector2 = bases[i * 2]
+		var base_b: Vector2 = bases[i * 2 + 1]
+		var tip: Vector2 = tips[i]
+		var mid: Vector2 = (base_a + base_b) * 0.5
+		var crease: PackedVector2Array = PackedVector2Array([
+			base_a.lerp(tip, 0.38),
+			mid.lerp(tip, 0.62),
+			base_b.lerp(tip, 0.38),
+		])
+		draw_polyline(crease, crease_col, crease_w, true)
+
+
+## Fluffy cheek ruff for mane coats (Norwegian Forest, Maine Coon...). Drawn before
+## the head so the head covers the inner half and only soft tufts peek out.
+func _draw_signature_cheek_ruff(
+	hc: Vector2,
+	rx: float,
+	ry: float,
+	fur: Color,
+	outline: Color,
+	lw: float
+) -> void:
+	var ruff_col: Color = fur.lerp(_sig_pattern_color(fur), 0.5)
+	var tufts: Array[Vector3] = [
+		Vector3(0.94, 0.22, 0.17),
+		Vector3(0.84, 0.56, 0.18),
+		Vector3(0.58, 0.84, 0.17),
+	]
+	for side: float in [-1.0, 1.0]:
+		for t: Vector3 in tufts:
+			draw_circle(hc + Vector2(side * rx * t.x, ry * t.y), rx * t.z + lw, outline)
+	for side: float in [-1.0, 1.0]:
+		for t: Vector3 in tufts:
+			draw_circle(hc + Vector2(side * rx * t.x, ry * t.y), rx * t.z, ruff_col)
+
+
+## Coat pattern on the face, clipped to the head silhouette.
+func _draw_signature_head_pattern(
+	hc: Vector2,
+	rx: float,
+	ry: float,
+	fur: Color,
+	lw: float,
+	silhouette: PackedVector2Array
+) -> void:
+	var sig_pattern: StringName = _sig_pattern()
+	var p_col: Color = _sig_pattern_color(fur.darkened(0.18))
+	if sig_pattern == SignatureCatsScript.PATTERN_TABBY:
+		var stripe_w: float = maxf(lw * 0.95, 1.4)
+		for idx: int in [-1, 0, 1]:
+			var sx: float = hc.x + float(idx) * rx * 0.17
+			var sy_top: float = hc.y - ry * 0.88
+			var sy_bot: float = hc.y - ry * (0.54 if idx == 0 else 0.62)
+			draw_line(Vector2(sx, sy_top), Vector2(sx, sy_bot), p_col, stripe_w, true)
+		for side: float in [-1.0, 1.0]:
+			for y_frac: float in [-0.20, -0.04]:
+				draw_line(
+					hc + Vector2(side * rx * 0.94, ry * y_frac),
+					hc + Vector2(side * rx * 0.74, ry * (y_frac + 0.05)),
+					p_col,
+					stripe_w,
+					true
+				)
+	elif sig_pattern == SignatureCatsScript.PATTERN_CALICO:
+		_draw_clipped_patch(
+			_ellipse_points(hc + Vector2(rx * 0.56, -ry * 0.58), rx * 0.46, ry * 0.56, 18),
+			silhouette,
+			p_col
+		)
+		_draw_clipped_patch(
+			_ellipse_points(hc + Vector2(-rx * 0.66, -ry * 0.66), rx * 0.30, ry * 0.40, 16),
+			silhouette,
+			_calico_dark_color()
+		)
+	elif sig_pattern == SignatureCatsScript.PATTERN_VAN:
+		for side: float in [-1.0, 1.0]:
+			_draw_clipped_patch(
+				_ellipse_points(hc + Vector2(side * rx * 0.46, -ry * 0.80), rx * 0.27, ry * 0.32, 14),
+				silhouette,
+				p_col
+			)
+	elif sig_pattern == SignatureCatsScript.PATTERN_POINTS:
+		var mask_col: Color = fur.lerp(p_col, 0.62)
+		_draw_clipped_patch(
+			_ellipse_points(hc + Vector2(0.0, ry * 0.22), rx * 0.50, ry * 0.56, 20),
+			silhouette,
+			mask_col
+		)
+	elif sig_pattern == SignatureCatsScript.PATTERN_SPOTS:
+		var spots: Array[Vector3] = [
+			Vector3(-0.22, -0.64, 0.075),
+			Vector3(0.20, -0.68, 0.070),
+			Vector3(0.0, -0.46, 0.060),
+			Vector3(-0.62, -0.30, 0.065),
+			Vector3(0.64, -0.28, 0.065),
+		]
+		for sp: Vector3 in spots:
+			draw_circle(hc + Vector2(rx * sp.x, ry * sp.y), rx * sp.z, p_col)
+
+
+func _draw_clipped_patch(patch: PackedVector2Array, clip: PackedVector2Array, col: Color) -> void:
+	var parts: Array[PackedVector2Array] = Geometry2D.intersect_polygons(patch, clip)
+	for part: PackedVector2Array in parts:
+		if part.size() >= 3:
+			draw_colored_polygon(part, col)
+
+
+## Professor's small round glasses (drawn in every state, over open or closed eyes).
+func _draw_signature_glasses(
+	hc: Vector2,
+	rx: float,
+	eye_dx: float,
+	eye_y: float,
+	eye_r: float,
+	outline: Color,
+	lw: float
+) -> void:
+	var rim_r: float = eye_r * 1.62
+	var rim_w: float = maxf(lw * 0.72, 1.1)
+	var lens_col: Color = Color(1.0, 1.0, 1.0, 0.16)
+	var glint_col: Color = Color(1.0, 1.0, 1.0, 0.55)
+	for side: float in [-1.0, 1.0]:
+		var lc: Vector2 = Vector2(hc.x + side * eye_dx, eye_y)
+		draw_circle(lc, rim_r, lens_col)
+		draw_arc(lc, rim_r, 0.0, TAU, 20, outline, rim_w, true)
+		draw_arc(lc, rim_r * 0.66, PI * 1.10, PI * 1.45, 5, glint_col, maxf(rim_w * 0.8, 1.0), true)
+		# Temple arm back toward the side of the head.
+		draw_line(
+			Vector2(lc.x + side * rim_r, lc.y - rim_r * 0.25),
+			Vector2(hc.x + side * rx * 0.97, lc.y - rim_r * 0.55),
+			outline,
+			rim_w,
+			true
+		)
+	var bridge: PackedVector2Array = PackedVector2Array()
+	var gap_half: float = maxf(eye_dx - rim_r, 0.5)
+	_append_ellipse_arc(
+		bridge,
+		Vector2(hc.x, eye_y - rim_r * 0.15),
+		gap_half,
+		rim_r * 0.35,
+		PI,
+		TAU,
+		6
+	)
+	draw_polyline(bridge, outline, rim_w, true)
+
+
+## Small head accessories: daisy behind the ear, tiny crown, sakura petal. They stay
+## below the number badge (the badge sits above the ear tips).
+func _draw_signature_head_accessory(
+	accessory: StringName,
+	hc: Vector2,
+	rx: float,
+	ry: float,
+	outline: Color,
+	lw: float,
+	t_l_outer: float,
+	t_r_outer: float
+) -> void:
+	var a_lw: float = maxf(lw * 0.62, 1.0)
+	if accessory == SignatureCatsScript.ACCESSORY_DAISY:
+		var dc: Vector2 = _ellipse_pt(hc, rx, ry, t_r_outer) + Vector2(-rx * 0.06, ry * 0.02)
+		var pr: float = clampf(rx * 0.085, 1.6, 6.0)
+		var petal_col: Color = _apply_night_accent_tint(Color("#FFFDF6"))
+		var center_col: Color = _apply_night_accent_tint(Color("#F5C342"))
+		var petal_centres: Array[Vector2] = []
+		for i: int in range(7):
+			var ang: float = float(i) * TAU / 7.0 - PI * 0.5
+			petal_centres.append(dc + Vector2(cos(ang), sin(ang)) * pr * 1.05)
+		for pc: Vector2 in petal_centres:
+			draw_circle(pc, pr * 0.62 + a_lw, outline)
+		for pc: Vector2 in petal_centres:
+			draw_circle(pc, pr * 0.62, petal_col)
+		draw_circle(dc, pr * 0.62, center_col)
+		draw_arc(dc, pr * 0.62, 0.0, TAU, 12, outline, maxf(a_lw * 0.8, 0.9), true)
+	elif accessory == SignatureCatsScript.ACCESSORY_CROWN:
+		var base: Vector2 = hc + Vector2(0.0, -ry * 0.90)
+		var w: float = rx * 0.50
+		var h: float = ry * 0.36
+		var pts: PackedVector2Array = PackedVector2Array([
+			Vector2(-w * 0.5, 0.0),
+			Vector2(-w * 0.5, -h),
+			Vector2(-w * 0.25, -h * 0.48),
+			Vector2(0.0, -h * 1.08),
+			Vector2(w * 0.25, -h * 0.48),
+			Vector2(w * 0.5, -h),
+			Vector2(w * 0.5, 0.0),
+		])
+		var tilt: float = -0.12
+		for i: int in range(pts.size()):
+			pts[i] = base + pts[i].rotated(tilt)
+		var gold: Color = _apply_night_accent_tint(Color("#F2C14E"))
+		var jewel: Color = _apply_night_accent_tint(Color("#E66F93"))
+		draw_colored_polygon(pts, gold)
+		draw_polyline(_close_polyline(pts), outline, a_lw, true)
+		var jewel_r: float = maxf(w * 0.07, 0.9)
+		for tip_i: int in [1, 3, 5]:
+			draw_circle(pts[tip_i], jewel_r, jewel)
+		draw_circle(base + Vector2(0.0, -h * 0.30).rotated(tilt), jewel_r * 1.2, jewel)
+	elif accessory == SignatureCatsScript.ACCESSORY_PETAL:
+		var pc: Vector2 = _ellipse_pt(hc, rx, ry, t_l_outer) + Vector2(rx * 0.16, ry * 0.10)
+		var prx: float = clampf(rx * 0.13, 2.0, 7.5)
+		var pry: float = prx * 0.62
+		var petal_col: Color = _apply_night_accent_tint(Color("#F7B6C8"))
+		var petal_pts: PackedVector2Array = _ellipse_points(Vector2.ZERO, prx, pry, 14)
+		for i: int in range(petal_pts.size()):
+			petal_pts[i] = pc + petal_pts[i].rotated(-0.55)
+		draw_colored_polygon(petal_pts, petal_col)
+		draw_polyline(_close_polyline(petal_pts), outline, a_lw, true)
+		# Little notch line at the petal tip and a lighter vein.
+		var tip: Vector2 = pc + Vector2(prx, 0.0).rotated(-0.55)
+		draw_line(tip, pc + Vector2(prx * 0.55, 0.0).rotated(-0.55), outline, maxf(a_lw * 0.8, 0.9), true)
+		draw_circle(pc + Vector2(-prx * 0.15, -pry * 0.15).rotated(-0.55), pry * 0.32, petal_col.lightened(0.30))
+
+
+## Kardan's red scarf around the neck, with one knitted end hanging down.
+func _draw_signature_scarf(
+	cx: float,
+	top_y: float,
+	s: float,
+	body_scale: float,
+	outline: Color,
+	lw: float,
+	curl_t: float
+) -> void:
+	var red: Color = _apply_night_accent_tint(Color("#D9574F"))
+	var stripe: Color = _apply_night_accent_tint(Color("#F6E6CC"))
+	var neck_c: Vector2 = Vector2(
+		cx - s * 0.015 * body_scale * curl_t,
+		top_y + s * lerpf(0.790, 0.815, curl_t)
+	)
+	var band_rx: float = s * 0.165 * body_scale
+	var band_ry: float = s * 0.042 * body_scale
+	var band_w: float = maxf(s * 0.048 * body_scale, 3.0)
+	var band: PackedVector2Array = PackedVector2Array()
+	_append_ellipse_arc(band, neck_c - Vector2(0.0, band_ry), band_rx, band_ry, 0.10 * PI, 0.90 * PI, 14)
+	draw_polyline(band, outline, band_w + lw * 2.0, true)
+	draw_circle(band[0], (band_w + lw * 2.0) * 0.5, outline)
+	draw_circle(band[band.size() - 1], (band_w + lw * 2.0) * 0.5, outline)
+	draw_polyline(band, red, band_w, true)
+	draw_circle(band[0], band_w * 0.5, red)
+	draw_circle(band[band.size() - 1], band_w * 0.5, red)
+
+	# Hanging end on the cat's left (viewer's right), tilted slightly outward.
+	var knot: Vector2 = _ellipse_pt(neck_c - Vector2(0.0, band_ry), band_rx, band_ry, 0.30 * PI)
+	var ew: float = band_w * 0.95
+	var drop: float = s * 0.085 * body_scale * (1.0 - 0.35 * curl_t)
+	var lean: float = s * 0.018
+	var end_pts: PackedVector2Array = PackedVector2Array([
+		knot + Vector2(-ew * 0.5, 0.0),
+		knot + Vector2(ew * 0.5, 0.0),
+		knot + Vector2(ew * 0.5 + lean, drop),
+		knot + Vector2(-ew * 0.5 + lean, drop),
+	])
+	draw_colored_polygon(end_pts, red)
+	var s_w: float = maxf(lw * 0.7, 1.0)
+	for frac: float in [0.40, 0.72]:
+		var a: Vector2 = end_pts[0].lerp(end_pts[3], frac)
+		var b: Vector2 = end_pts[1].lerp(end_pts[2], frac)
+		draw_line(a, b, stripe, s_w, true)
+	draw_polyline(_close_polyline(end_pts), outline, maxf(lw * 0.8, 1.0), true)
+	# Tiny fringe.
+	for i: int in range(3):
+		var f0: Vector2 = end_pts[3].lerp(end_pts[2], 0.2 + 0.3 * float(i))
+		draw_line(f0, f0 + Vector2(lean * 0.2, s * 0.018), outline, maxf(lw * 0.55, 0.9), true)
 
 
 func _draw_closing_eyes(

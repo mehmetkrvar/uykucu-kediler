@@ -768,6 +768,30 @@ class _RoomArt extends Control:
 		if w < 10.0 or h < 10.0:
 			return
 		var night: bool = Palette.is_night()
+		var room: int = posmod(room_index, Rooms.ROOM_COUNT)
+		match room:
+			2:
+				RoomArtLibrary.draw(self, w, h, level_in_room, night)
+				return
+			3:
+				RoomArtGarden.draw(self, w, h, level_in_room, night)
+				return
+			4:
+				RoomArtAttic.draw(self, w, h, level_in_room, night)
+				return
+			5:
+				RoomArtWinterCabin.draw(self, w, h, level_in_room, night)
+				return
+			6:
+				RoomArtBeach.draw(self, w, h, level_in_room, night)
+				return
+			7:
+				RoomArtIstanbul.draw(self, w, h, level_in_room, night)
+				return
+			8:
+				RoomArtKyoto.draw(self, w, h, level_in_room, night)
+				return
+
 		var text_col: Color = Palette.color("text")
 		var grid_col: Color = Palette.color("grid")
 		var bg_col: Color = Palette.color("bg")
@@ -775,7 +799,7 @@ class _RoomArt extends Control:
 		var ink: Color = Color(text_col.r, text_col.g, text_col.b, 0.55 if night else 0.45)
 		var u: float = minf(w, h * 1.6) / 100.0   # scale unit
 
-		if posmod(room_index, Rooms.ROOM_COUNT) == 1:
+		if room == 1:
 			_draw_kitchen(w, h, u, night, bg_col, grid_col, lamp_col, ink)
 		else:
 			_draw_living_room(w, h, u, night, bg_col, grid_col, lamp_col, ink)

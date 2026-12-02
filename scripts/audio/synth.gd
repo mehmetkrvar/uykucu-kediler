@@ -692,8 +692,901 @@ static func guitar(hz: float, dur: float = 1.0) -> AudioStreamWAV:
 	return _encode_wav(buf, peak, false)
 
 
+## Per-room instrument voice dispatch (Day 16): cello, flute, music_box, ukulele, oud, koto,
+## plus existing piano (pluck) and guitar; unknown instrument names fall back to pluck.
+static func voice(instrument: StringName, hz: float, dur: float = 0.55) -> AudioStreamWAV:
+	match instrument:
+		&"piano":
+			return pluck(hz, dur, 0.35)
+		&"guitar":
+			return guitar(hz, dur)
+		&"cello":
+			return _voice_cello(hz, dur)
+		&"flute":
+			return _voice_flute(hz, dur)
+		&"music_box":
+			return _voice_music_box(hz, dur)
+		&"ukulele":
+			return _voice_ukulele(hz, dur)
+		&"oud":
+			return _voice_oud(hz, dur)
+		&"koto":
+			return _voice_koto(hz, dur)
+	return pluck(hz, dur)
+
+
+## Soft, breathy Turkish ney reed-flute phrase note (slow attack, hollow harmonics, velvety air).
+static func ney(hz: float, dur: float = 1.6) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.12)
+	var safe_hz: float = clampf(hz, 140.0, MAX_PARTIAL_HZ * 0.4)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var att_n: int = clampi(roundi(clampf(safe_dur * 0.28, 0.04, 0.38) * float(MIX_RATE)), 1, n >> 1)
+	var rel_n: int = clampi(roundi(clampf(safe_dur * 0.34, 0.05, 0.45) * float(MIX_RATE)), 1, n - att_n)
+	var rel_start: int = n - rel_n
+	var inv_att: float = 1.0 / float(att_n)
+	var inv_rel: float = 1.0 / float(rel_n)
+
+	var g2: float = _harmonic_gain(safe_hz * 2.0, 0.14, 2400.0)
+	var g3: float = _harmonic_gain(safe_hz * 3.0, 0.09, 2400.0)
+
+	# Slow soulful vibrato (~4.3 Hz) easing in after the initial breath scoop.
+	var w_vib: float = TAU * 4.3 * INV_RATE
+	var a_vib: float = 2.0 * cos(w_vib)
+	var vib_0: float = 0.0
+	var vib_1: float = sin(w_vib)
+	var vib_delay_n: int = roundi(minf(0.14, safe_dur * 0.25) * float(MIX_RATE))
+	var vib_ramp_n: int = maxi(1, roundi(0.24 * float(MIX_RATE)))
+	var inv_vramp: float = 1.0 / float(vib_ramp_n)
+
+	var scoop: float = 1.0
+	var scoop_mul: float = exp(-INV_RATE / 0.055)
+
+	# Velvety 3-pole low-pass breath noise (no hiss above ~1.5 kHz) minus low mud (< 420 Hz).
+	var seed_val: int = 0x4E455900 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * 1500.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 420.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	for _w: int in range(48):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (w0 - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var breath: float = lp3 - hp
+
+		var vib_env: float = 0.0 if i < vib_delay_n else minf(1.0, float(i - vib_delay_n) * inv_vramp)
+		var cur_hz: float = safe_hz * (1.0 - 0.016 * scoop + 0.0075 * vib_env * vib_0)
+		scoop *= scoop_mul
+
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var s3: float = s1 * (3.0 - 4.0 * s1 * s1)
+		var tone: float = s1 + g2 * s2 + g3 * s3
+
+		var env: float = 1.0
+		if i < att_n:
+			var u: float = float(i) * inv_att
+			env = u * u * (3.0 - 2.0 * u)
+		elif i >= rel_start:
+			var u: float = float(n - 1 - i) * inv_rel
+			env = u * u * (3.0 - 2.0 * u)
+
+		var v: float = (tone + 0.32 * breath) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+		var nv: float = a_vib * vib_1 - vib_0
+		vib_0 = vib_1
+		vib_1 = nv
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Kyoto wind chime cluster: 3 delicate staggered tinkles (~0.62 s total). The tinkles sit a whole tone
+## and a fifth above hz, so a C or G base stays inside C major pentatonic (C D G / G A D).
+static func chime(hz: float) -> AudioStreamWAV:
+	var safe_dur: float = 0.62
+	var safe_hz: float = clampf(hz, 260.0, 2600.0)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var offsets: Array[float] = [0.0, 0.11, 0.23]
+	var ratios: Array[float] = [1.0, 1.122462, 1.498307]
+	var gains: Array[float] = [1.0, 0.72, 0.48]
+
+	for t_idx: int in range(3):
+		var start: int = clampi(roundi(offsets[t_idx] * float(MIX_RATE)), 0, n - 4)
+		var t_len: int = n - start
+		var t_hz: float = minf(safe_hz * ratios[t_idx], 3200.0)
+		var t_gain: float = gains[t_idx]
+
+		var d1: float = 12.5
+		var w1: float = TAU * t_hz * INV_RATE
+		var r1: float = exp(-d1 * INV_RATE)
+		var a1: float = 2.0 * r1 * cos(w1)
+		var b1: float = r1 * r1
+		var y1_0: float = 0.0
+		var y1_1: float = r1 * sin(w1)
+
+		var hz_sh: float = minf(t_hz * 1.004, MAX_PARTIAL_HZ)
+		var amp_sh: float = 0.18 if (t_hz * 1.004 < MAX_PARTIAL_HZ) else 0.0
+		var w_sh: float = TAU * hz_sh * INV_RATE
+		var r_sh: float = exp(-(d1 * 1.12) * INV_RATE)
+		var a_sh: float = 2.0 * r_sh * cos(w_sh)
+		var b_sh: float = r_sh * r_sh
+		var ysh_0: float = 0.0
+		var ysh_1: float = amp_sh * r_sh * sin(w_sh)
+
+		var hz2_raw: float = t_hz * 2.76
+		var amp2: float = _harmonic_gain(hz2_raw, 0.16, 2600.0)
+		var w2: float = TAU * minf(hz2_raw, MAX_PARTIAL_HZ) * INV_RATE
+		var r2: float = exp(-(d1 * 2.6) * INV_RATE)
+		var a2: float = 2.0 * r2 * cos(w2)
+		var b2: float = r2 * r2
+		var y2_0: float = 0.0
+		var y2_1: float = amp2 * r2 * sin(w2)
+
+		var fi: int = mini(t_len >> 2, roundi(0.011 * float(MIX_RATE)))
+		var inv_fi: float = 1.0 / float(maxi(1, fi))
+		for k: int in range(t_len):
+			var env_t: float = 1.0
+			if k < fi:
+				var u: float = float(k) * inv_fi
+				env_t = u * u
+			buf[start + k] += (y1_0 + ysh_0 + y2_0) * t_gain * env_t
+			var n1: float = a1 * y1_1 - b1 * y1_0
+			y1_0 = y1_1
+			y1_1 = n1
+			var n_sh: float = a_sh * ysh_1 - b_sh * ysh_0
+			ysh_0 = ysh_1
+			ysh_1 = n_sh
+			var n2: float = a2 * y2_1 - b2 * y2_0
+			y2_0 = y2_1
+			y2_1 = n2
+
+	var fo: int = mini(n >> 2, roundi(0.025 * float(MIX_RATE)))
+	if fo > 0:
+		var inv_fo: float = 1.0 / float(fo)
+		var fstart: int = n - fo
+		for i: int in range(fo):
+			var u: float = float(fo - 1 - i) * inv_fo
+			buf[fstart + i] *= u * u
+
+	return _to_wav(buf, false)
+
+
+## Soft wooden / paper / cardboard knock (~0.13-0.145 s, 2 deterministic variants).
+static func knock(variant: int = 0) -> AudioStreamWAV:
+	var idx: int = posmod(variant, 2)
+	# Body pitches sit above ~300 Hz so the knock still reads on small phone speakers.
+	var dur: float = 0.13 if idx == 0 else 0.145
+	var f0: float = 430.0 if idx == 0 else 360.0
+	var f1: float = 330.0 if idx == 0 else 280.0
+	var f_hi: float = 860.0 if idx == 0 else 730.0
+	var body_d: float = 34.0 if idx == 0 else 30.0
+	var lp_hz: float = 1400.0 if idx == 0 else 1200.0
+	var seed_val: int = 0x4B4E4F00 if idx == 0 else 0x4B4E4F01
+
+	var n: int = maxi(8, roundi(dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var drop: float = 1.0
+	var drop_mul: float = exp(-INV_RATE / 0.015)
+	var b_env: float = 1.0
+	var b_mul: float = exp(-body_d * INV_RATE)
+
+	var w_hi: float = TAU * f_hi * INV_RATE
+	var r_hi: float = exp(-(body_d * 1.9) * INV_RATE)
+	var a_hi: float = 2.0 * r_hi * cos(w_hi)
+	var b_hi: float = r_hi * r_hi
+	var yhi_0: float = 0.0
+	var yhi_1: float = 0.36 * r_hi * sin(w_hi)
+
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * lp_hz * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var tap_env: float = 1.0
+	var tap_mul: float = exp(-75.0 * INV_RATE)
+
+	var fi: int = mini(n >> 2, roundi(0.010 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.020 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+
+		var cur_hz: float = f1 + (f0 - f1) * drop
+		drop *= drop_mul
+		var body: float = sin(phase) * b_env + yhi_0
+		b_env *= b_mul
+		var tap: float = lp3 * tap_env * 0.65
+		tap_env *= tap_mul
+
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (body + tap) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+		var nhi: float = a_hi * yhi_1 - b_hi * yhi_0
+		yhi_0 = yhi_1
+		yhi_1 = nhi
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+static func _harmonic_gain(freq: float, base_gain: float, rolloff_hz: float) -> float:
+	if freq >= MAX_PARTIAL_HZ:
+		return 0.0
+	if freq <= rolloff_hz:
+		return base_gain
+	var span: float = maxf(1.0, 4200.0 - rolloff_hz)
+	var t: float = clampf((freq - rolloff_hz) / span, 0.0, 1.0)
+	var keep: float = 1.0 - t
+	return base_gain * keep * keep
+
+
+## Bowed warm cello: slow smooth attack, rich low-passed harmonics, gentle vibrato, subtle rosin.
+## Long notes (sustained chord pairs) swell in and out more slowly than short melody notes.
+static func _voice_cello(hz: float, dur: float) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.08)
+	var safe_hz: float = clampf(hz, 60.0, MAX_PARTIAL_HZ * 0.4)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var att_n: int = clampi(roundi(clampf(safe_dur * 0.14, 0.020, 0.50) * float(MIX_RATE)), 1, n >> 1)
+	var rel_n: int = clampi(roundi(clampf(safe_dur * 0.30, 0.025, 1.00) * float(MIX_RATE)), 1, n - att_n)
+	var rel_start: int = n - rel_n
+	var inv_att: float = 1.0 / float(att_n)
+	var inv_rel: float = 1.0 / float(rel_n)
+
+	var g2: float = _harmonic_gain(safe_hz * 2.0, 0.58, 2600.0)
+	var g3: float = _harmonic_gain(safe_hz * 3.0, 0.32, 2600.0)
+	var g4: float = _harmonic_gain(safe_hz * 4.0, 0.15, 2600.0)
+	var g5: float = _harmonic_gain(safe_hz * 5.0, 0.07, 2600.0)
+
+	var w_vib: float = TAU * 5.2 * INV_RATE
+	var a_vib: float = 2.0 * cos(w_vib)
+	var vib_0: float = 0.0
+	var vib_1: float = sin(w_vib)
+	var vib_delay_n: int = roundi(minf(0.08, safe_dur * 0.25) * float(MIX_RATE))
+	var vib_ramp_n: int = maxi(1, roundi(0.18 * float(MIX_RATE)))
+	var inv_vramp: float = 1.0 / float(vib_ramp_n)
+
+	var body_cutoff: float = clampf(safe_hz * 4.5, 950.0, 1800.0)
+	var a_body: float = 1.0 - exp(-TAU * body_cutoff * INV_RATE)
+	var body_lp1: float = 0.0
+	var body_lp2: float = 0.0
+
+	var seed_val: int = 0x43454C00 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var a_ros: float = 1.0 - exp(-TAU * 900.0 * INV_RATE)
+	var ros_lp1: float = 0.0
+	var ros_lp2: float = 0.0
+	var ros_lp3: float = 0.0
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		ros_lp1 += a_ros * (white - ros_lp1)
+		ros_lp2 += a_ros * (ros_lp1 - ros_lp2)
+		ros_lp3 += a_ros * (ros_lp2 - ros_lp3)
+
+		var vib_env: float = 0.0 if i < vib_delay_n else minf(1.0, float(i - vib_delay_n) * inv_vramp)
+		var cur_hz: float = safe_hz * (1.0 + 0.0055 * vib_env * vib_0)
+
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var c2: float = 2.0 * c1 * c1 - 1.0
+		var s3: float = s2 * c1 + c2 * s1
+		var s4: float = 2.0 * s2 * c2
+		var c4: float = 2.0 * c2 * c2 - 1.0
+		var s5: float = s4 * c1 + c4 * s1
+		var raw_harm: float = s1 + g2 * s2 + g3 * s3 + g4 * s4 + g5 * s5
+		body_lp1 += a_body * (raw_harm - body_lp1)
+		body_lp2 += a_body * (body_lp1 - body_lp2)
+
+		var env: float = 1.0
+		if i < att_n:
+			var u: float = float(i) * inv_att
+			env = u * u * (3.0 - 2.0 * u)
+		elif i >= rel_start:
+			var u: float = float(n - 1 - i) * inv_rel
+			env = u * u * (3.0 - 2.0 * u)
+
+		var v: float = (body_lp2 + 0.05 * ros_lp3) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+		var nv: float = a_vib * vib_1 - vib_0
+		vib_0 = vib_1
+		vib_1 = nv
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Breathy garden flute: pure warm sine + gentle 2nd harmonic + 3-pole low-passed air chiff.
+static func _voice_flute(hz: float, dur: float) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.06)
+	var safe_hz: float = clampf(hz, 110.0, MAX_PARTIAL_HZ * 0.45)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var att_n: int = clampi(roundi(clampf(safe_dur * 0.18, 0.022, 0.09) * float(MIX_RATE)), 1, n >> 1)
+	var rel_n: int = clampi(roundi(clampf(safe_dur * 0.30, 0.035, 0.22) * float(MIX_RATE)), 1, n - att_n)
+	var rel_start: int = n - rel_n
+	var inv_att: float = 1.0 / float(att_n)
+	var inv_rel: float = 1.0 / float(rel_n)
+
+	var g2: float = _harmonic_gain(safe_hz * 2.0, 0.18, 2600.0)
+	var g3: float = _harmonic_gain(safe_hz * 3.0, 0.04, 2600.0)
+
+	var w_vib: float = TAU * 4.8 * INV_RATE
+	var a_vib: float = 2.0 * cos(w_vib)
+	var vib_0: float = 0.0
+	var vib_1: float = sin(w_vib)
+	var vib_delay_n: int = roundi(minf(0.07, safe_dur * 0.22) * float(MIX_RATE))
+	var vib_ramp_n: int = maxi(1, roundi(0.16 * float(MIX_RATE)))
+	var inv_vramp: float = 1.0 / float(vib_ramp_n)
+
+	var seed_val: int = 0x464C5500 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * 1900.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 480.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	for _w: int in range(32):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (w0 - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+
+	var chiff: float = 1.0
+	var chiff_mul: float = exp(-INV_RATE / 0.035)
+	var sustain: float = 1.0
+	var sustain_mul: float = exp(-0.85 * INV_RATE / safe_dur)
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var breath: float = lp3 - hp
+
+		var vib_env: float = 0.0 if i < vib_delay_n else minf(1.0, float(i - vib_delay_n) * inv_vramp)
+		var cur_hz: float = safe_hz * (1.0 + 0.0045 * vib_env * vib_0)
+
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var s3: float = s1 * (3.0 - 4.0 * s1 * s1)
+		var tone: float = (s1 + g2 * s2 + g3 * s3) * sustain
+		sustain *= sustain_mul
+
+		var breath_gain: float = 0.11 + 0.24 * chiff
+		chiff *= chiff_mul
+
+		var env: float = 1.0
+		if i < att_n:
+			var u: float = float(i) * inv_att
+			env = u * u * (3.0 - 2.0 * u)
+		elif i >= rel_start:
+			var u: float = float(n - 1 - i) * inv_rel
+			env = u * u * (3.0 - 2.0 * u)
+
+		var v: float = (tone + breath * breath_gain) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+		var nv: float = a_vib * vib_1 - vib_0
+		vib_0 = vib_1
+		vib_1 = nv
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Nostalgic attic music box: bright brass comb tines with gentle shimmer and quick metallic ping.
+static func _voice_music_box(hz: float, dur: float) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.06)
+	var safe_hz: float = clampf(hz, 160.0, MAX_PARTIAL_HZ * 0.45)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var d1: float = 4.6 / safe_dur
+	var w1: float = TAU * safe_hz * INV_RATE
+	var r1: float = exp(-d1 * INV_RATE)
+	var a1: float = 2.0 * r1 * cos(w1)
+	var b1: float = r1 * r1
+	var y1_0: float = 0.0
+	var y1_1: float = r1 * sin(w1)
+
+	var hz_sh: float = minf(safe_hz * 1.0018, MAX_PARTIAL_HZ)
+	var amp_sh: float = 0.15 if (safe_hz * 1.0018 < MAX_PARTIAL_HZ) else 0.0
+	var w_sh: float = TAU * hz_sh * INV_RATE
+	var r_sh: float = exp(-(d1 * 1.08) * INV_RATE)
+	var a_sh: float = 2.0 * r_sh * cos(w_sh)
+	var b_sh: float = r_sh * r_sh
+	var ysh_0: float = 0.0
+	var ysh_1: float = amp_sh * r_sh * sin(w_sh)
+
+	var hz2_raw: float = safe_hz * 2.0
+	var amp2: float = _harmonic_gain(hz2_raw, 0.26, 2800.0)
+	var w2: float = TAU * minf(hz2_raw, MAX_PARTIAL_HZ) * INV_RATE
+	var r2: float = exp(-(d1 * 1.9) * INV_RATE)
+	var a2: float = 2.0 * r2 * cos(w2)
+	var b2: float = r2 * r2
+	var y2_0: float = 0.0
+	var y2_1: float = amp2 * r2 * sin(w2)
+
+	var hz3_raw: float = safe_hz * 3.0
+	var amp3: float = _harmonic_gain(hz3_raw, 0.11, 2800.0)
+	var w3: float = TAU * minf(hz3_raw, MAX_PARTIAL_HZ) * INV_RATE
+	var r3: float = exp(-(d1 * 3.1) * INV_RATE)
+	var a3: float = 2.0 * r3 * cos(w3)
+	var b3: float = r3 * r3
+	var y3_0: float = 0.0
+	var y3_1: float = amp3 * r3 * sin(w3)
+
+	var hz4_raw: float = safe_hz * 4.18
+	var amp4: float = 0.045 if hz4_raw < 4500.0 else 0.0
+	var w4: float = TAU * minf(hz4_raw, MAX_PARTIAL_HZ) * INV_RATE
+	var r4: float = exp(-(d1 * 6.5) * INV_RATE)
+	var a4: float = 2.0 * r4 * cos(w4)
+	var b4: float = r4 * r4
+	var y4_0: float = 0.0
+	var y4_1: float = amp4 * r4 * sin(w4)
+
+	var fi: int = mini(n >> 2, roundi(0.011 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.024 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (y1_0 + ysh_0 + y2_0 + y3_0 + y4_0) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		var n1: float = a1 * y1_1 - b1 * y1_0
+		y1_0 = y1_1
+		y1_1 = n1
+		var n_sh: float = a_sh * ysh_1 - b_sh * ysh_0
+		ysh_0 = ysh_1
+		ysh_1 = n_sh
+		var n2: float = a2 * y2_1 - b2 * y2_0
+		y2_0 = y2_1
+		y2_1 = n2
+		var n3: float = a3 * y3_1 - b3 * y3_0
+		y3_0 = y3_1
+		y3_1 = n3
+		var n4: float = a4 * y4_1 - b4 * y4_0
+		y4_0 = y4_1
+		y4_1 = n4
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Sunny beach-house ukulele: brighter, snappier Karplus-Strong pluck with small-body resonance.
+static func _voice_ukulele(hz: float, dur: float) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.05)
+	var safe_hz: float = clampf(hz, 120.0, MAX_PARTIAL_HZ * 0.4)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var period: float = float(MIX_RATE) / safe_hz
+	var delay_f: float = maxf(2.0, period - 0.5)
+	var d_int: int = floori(delay_f)
+	var frac: float = delay_f - float(d_int)
+	var one_minus_frac: float = 1.0 - frac
+	var ring_len: int = d_int + 2
+
+	var cycles: float = maxf(safe_hz * safe_dur, 1.0)
+	var lp_gain: float = maxf(cos(PI * safe_hz * INV_RATE), 0.5)
+	var desired_per_cycle: float = pow(0.035, 1.0 / cycles)
+	var rho: float = clampf(desired_per_cycle / lp_gain, 0.94, 0.996)
+
+	var seed_val: int = 0x554B5500 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var exc_alpha: float = 1.0 - exp(-TAU * 2500.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for _w: int in range(64):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += exc_alpha * (w0 - lp1)
+		lp2 += exc_alpha * (lp1 - lp2)
+
+	var ring: PackedFloat32Array = PackedFloat32Array()
+	ring.resize(ring_len)
+	var mean_sum: float = 0.0
+	var inv_delay: float = TAU / delay_f
+	for k: int in range(ring_len):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += exc_alpha * (white - lp1)
+		lp2 += exc_alpha * (lp1 - lp2)
+		var ang: float = float(k) * inv_delay
+		var sample_init: float = lp2 + 0.18 * sin(ang) + 0.07 * sin(2.0 * ang)
+		ring[k] = sample_init
+		mean_sum += sample_init
+
+	var mean_val: float = mean_sum / float(ring_len)
+	for k: int in range(ring_len):
+		ring[k] -= mean_val
+
+	var fi: int = mini(n >> 2, roundi(0.011 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.022 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var write_idx: int = 0
+	var r0: int = posmod(write_idx - d_int, ring_len)
+	var r1: int = posmod(write_idx - d_int - 1, ring_len)
+	var prev_delayed: float = ring[r1]
+	var body_lp_a: float = 1.0 - exp(-TAU * 2950.0 * INV_RATE)
+	var body_hp_a: float = 1.0 - exp(-TAU * 150.0 * INV_RATE)
+	var body_lp: float = 0.0
+	var body_hp: float = 0.0
+
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		var delayed: float = ring[r0] * one_minus_frac + ring[r1] * frac
+		var next_val: float = 0.5 * (delayed + prev_delayed) * rho
+		prev_delayed = delayed
+		ring[write_idx] = next_val
+
+		write_idx += 1
+		if write_idx >= ring_len:
+			write_idx = 0
+		r0 += 1
+		if r0 >= ring_len:
+			r0 = 0
+		r1 += 1
+		if r1 >= ring_len:
+			r1 = 0
+
+		body_lp += body_lp_a * (next_val - body_lp)
+		body_hp += body_hp_a * (body_lp - body_hp)
+
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (body_lp - body_hp) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Istanbul oud: fretless double-course pluck with gentle upward slide-in and warm nasal formant.
+static func _voice_oud(hz: float, dur: float) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.06)
+	var safe_hz: float = clampf(hz, 80.0, MAX_PARTIAL_HZ * 0.4)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var base_weights: Array[float] = [1.0, 0.56, 0.42, 0.24, 0.11]
+	var gains: Array[float] = []
+	for k: int in range(5):
+		var fh: float = safe_hz * float(k + 1)
+		var df_norm: float = (fh - 950.0) / 380.0
+		var formant: float = 0.62 + 0.58 / (1.0 + df_norm * df_norm)
+		gains.append(_harmonic_gain(fh, base_weights[k] * formant, 2600.0))
+
+	var g1: float = gains[0]
+	var g2: float = gains[1]
+	var g3: float = gains[2]
+	var g4: float = gains[3]
+	var g5: float = gains[4]
+
+	var d1: float = 4.2 / safe_dur
+	var e1: float = 1.0
+	var e2: float = 1.0
+	var e3: float = 1.0
+	var e4: float = 1.0
+	var e5: float = 1.0
+	var e1_mul: float = exp(-d1 * INV_RATE)
+	var e2_mul: float = exp(-(d1 * 1.45) * INV_RATE)
+	var e3_mul: float = exp(-(d1 * 2.0) * INV_RATE)
+	var e4_mul: float = exp(-(d1 * 2.7) * INV_RATE)
+	var e5_mul: float = exp(-(d1 * 3.5) * INV_RATE)
+
+	var slide: float = 1.0
+	var slide_mul: float = exp(-INV_RATE / 0.018)
+
+	var seed_val: int = 0x4F554400 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * 1900.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 450.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	var pick_env: float = 1.0
+	var pick_mul: float = exp(-INV_RATE / 0.012)
+
+	var fi: int = mini(n >> 2, roundi(0.011 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.024 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var phase_a: float = 0.0
+	var phase_b: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var pick: float = (lp3 - hp) * pick_env * 0.22
+		pick_env *= pick_mul
+
+		var cur_hz: float = safe_hz * (1.0 - 0.030 * slide)
+		slide *= slide_mul
+
+		var s1: float = sin(phase_a)
+		var c1: float = cos(phase_a)
+		var s2: float = 2.0 * s1 * c1
+		var c2: float = 2.0 * c1 * c1 - 1.0
+		var s3: float = s2 * c1 + c2 * s1
+		var s4: float = 2.0 * s2 * c2
+		var c4: float = 2.0 * c2 * c2 - 1.0
+		var s5: float = s4 * c1 + c4 * s1
+
+		var sb1: float = sin(phase_b)
+		var cb1: float = cos(phase_b)
+		var sb2: float = 2.0 * sb1 * cb1
+
+		var course_a: float = g1 * e1 * s1 + g2 * e2 * s2 + g3 * e3 * s3 + g4 * e4 * s4 + g5 * e5 * s5
+		var course_b: float = 0.28 * (g1 * e1 * sb1 + 0.45 * g2 * e2 * sb2)
+
+		e1 *= e1_mul
+		e2 *= e2_mul
+		e3 *= e3_mul
+		e4 *= e4_mul
+		e5 *= e5_mul
+
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (course_a + course_b + pick) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		var step_rad: float = TAU * cur_hz * INV_RATE
+		phase_a += step_rad
+		phase_b += step_rad * 1.0032
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Kyoto koto: bright silk-string pluck with string-tension pitch snap and subtle oshide bend.
+static func _voice_koto(hz: float, dur: float) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.06)
+	var safe_hz: float = clampf(hz, 90.0, MAX_PARTIAL_HZ * 0.4)
+	var n: int = maxi(8, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var g1: float = 1.0
+	var g2: float = _harmonic_gain(safe_hz * 2.0, 0.52, 2900.0)
+	var g3: float = _harmonic_gain(safe_hz * 3.0, 0.34, 2900.0)
+	var g4: float = _harmonic_gain(safe_hz * 4.0, 0.18, 2900.0)
+	var g5: float = _harmonic_gain(safe_hz * 5.0, 0.09, 2900.0)
+
+	var d1: float = 4.4 / safe_dur
+	var e1: float = 1.0
+	var e2: float = 1.0
+	var e3: float = 1.0
+	var e4: float = 1.0
+	var e5: float = 1.0
+	var e1_mul: float = exp(-d1 * INV_RATE)
+	var e2_mul: float = exp(-(d1 * 1.5) * INV_RATE)
+	var e3_mul: float = exp(-(d1 * 2.2) * INV_RATE)
+	var e4_mul: float = exp(-(d1 * 3.1) * INV_RATE)
+	var e5_mul: float = exp(-(d1 * 4.2) * INV_RATE)
+
+	var snap: float = 1.0
+	var snap_mul: float = exp(-INV_RATE / 0.014)
+	var do_bend: bool = safe_dur >= 0.30
+	var inv_span: float = 1.0 / float(n - 1)
+
+	var seed_val: int = 0x4B4F5400 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * 2300.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 700.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	var pick_env: float = 1.0
+	var pick_mul: float = exp(-INV_RATE / 0.009)
+
+	var fi: int = mini(n >> 2, roundi(0.011 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.024 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var pick: float = (lp3 - hp) * pick_env * 0.24
+		pick_env *= pick_mul
+
+		var bend: float = 0.0
+		if do_bend:
+			var t_norm: float = float(i) * inv_span
+			if t_norm > 0.10 and t_norm < 0.44:
+				var u_b: float = (t_norm - 0.10) / 0.34
+				var arch: float = 4.0 * u_b * (1.0 - u_b)
+				bend = 0.012 * arch * arch
+
+		var cur_hz: float = safe_hz * (1.0 + 0.022 * snap + bend)
+		snap *= snap_mul
+
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var c2: float = 2.0 * c1 * c1 - 1.0
+		var s3: float = s2 * c1 + c2 * s1
+		var s4: float = 2.0 * s2 * c2
+		var c4: float = 2.0 * c2 * c2 - 1.0
+		var s5: float = s4 * c1 + c4 * s1
+
+		var body: float = g1 * e1 * s1 + g2 * e2 * s2 + g3 * e3 * s3 + g4 * e4 * s4 + g5 * e5 * s5
+		e1 *= e1_mul
+		e2 *= e2_mul
+		e3 *= e3_mul
+		e4 *= e4_mul
+		e5 *= e5_mul
+
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (body + pick) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
 ## Seamless ambience loop (LOOP_FORWARD, loop_begin 0, loop_end = sample count):
-## &"rain" (filtered noise + random drops), &"fire" (brown noise + crackles), &"wind" (slow filtered noise).
+## &"rain" (filtered noise + random drops), &"fire" (brown noise + crackles), &"wind" (slow filtered noise),
+## &"birds" (sparse soft chirps over airy bed), &"waves" (slow swells), &"harbour" (distant gulls + low ferry horn).
 static func ambience(kind: StringName, dur: float = 4.0) -> AudioStreamWAV:
 	var safe_dur: float = maxf(dur, 0.5)
 	var n: int = maxi(64, roundi(safe_dur * float(MIX_RATE)))
@@ -705,6 +1598,12 @@ static func ambience(kind: StringName, dur: float = 4.0) -> AudioStreamWAV:
 		raw = _ambience_rain(n, total)
 	elif kind == &"fire":
 		raw = _ambience_fire(n, total)
+	elif kind == &"birds":
+		raw = _ambience_birds(n, total, xfade)
+	elif kind == &"waves":
+		raw = _ambience_waves(n, total)
+	elif kind == &"harbour":
+		raw = _ambience_harbour(n, total, xfade)
 	else:
 		raw = _ambience_wind(n, total)
 
@@ -919,6 +1818,312 @@ static func _ambience_wind(n: int, total: int) -> PackedFloat32Array:
 		var nl2: float = a_l2 * l2_1 - l2_0
 		l2_0 = l2_1
 		l2_1 = nl2
+
+	return raw
+
+
+static func _ambience_birds(n: int, total: int, xfade: int) -> PackedFloat32Array:
+	var raw: PackedFloat32Array = PackedFloat32Array()
+	raw.resize(total)
+	var rng: int = _init_rng(0x42495244)
+	# Quiet, hiss-free airy garden breeze (3-pole LP at 620 Hz minus 140 Hz HP).
+	var a_lp: float = 1.0 - exp(-TAU * 620.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 140.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+
+	var w_l1: float = TAU * 1.0 / float(n)
+	var a_l1: float = 2.0 * cos(w_l1)
+	var l1_0: float = 0.0
+	var l1_1: float = sin(w_l1)
+
+	for _w: int in range(256):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (w0 - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(total):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var v: float = (lp3 - hp) * (0.82 + 0.18 * l1_0)
+		raw[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+		var nl1: float = a_l1 * l1_1 - l1_0
+		l1_0 = l1_1
+		l1_1 = nl1
+
+	var bed_peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	if bed_peak < 1e-6:
+		return raw
+
+	# Sparse soft garden bird chirps placed strictly away from the loop crossfade seam.
+	var span_start: int = xfade + 220
+	var span_end: int = n - 220
+	var span_len: int = span_end - span_start
+	if span_len <= 2600:
+		return raw
+
+	# About one short phrase every two seconds, a little quieter than the breeze peaks (never piercing).
+	var chirp_count: int = clampi(roundi(float(n) * INV_RATE * 0.45), 1, 8)
+	var slot_len: int = maxi(1, int(floor(float(span_len) / float(chirp_count))))
+	for c_idx: int in range(chirp_count):
+		var slot_start: int = span_start + c_idx * slot_len
+		var max_jitter: int = maxi(1, slot_len >> 2)
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var phrase_start: int = slot_start + (rng % max_jitter)
+
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var syllables: int = 2 if (rng & 1) == 0 else 1
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var base_hz: float = 1400.0 + float(rng >> 8) * (600.0 * INV_24)
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var amp: float = bed_peak * (0.55 + float(rng >> 8) * (0.30 * INV_24))
+
+		var cur_start: int = phrase_start
+		for syl: int in range(syllables):
+			rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+			var syl_len: int = roundi((0.085 + float(rng >> 8) * (0.040 * INV_24)) * float(MIX_RATE))
+			if cur_start + syl_len >= span_end:
+				break
+			var f_a: float = base_hz * (1.0 if syl == 0 else 1.08)
+			var f_b: float = minf(f_a * (1.16 if syl == 0 else 0.92), 2400.0)
+			var inv_s: float = 1.0 / float(maxi(1, syl_len - 1))
+			var ph: float = 0.0
+			var syl_amp: float = amp * (1.0 if syl == 0 else 0.82)
+			for k: int in range(syl_len):
+				var u: float = float(k) * inv_s
+				var glide: float = u * u * (3.0 - 2.0 * u)
+				var f_cur: float = f_a + (f_b - f_a) * glide
+				var env_c: float = 4.0 * u * (1.0 - u)
+				var s1: float = sin(ph)
+				raw[cur_start + k] += s1 * syl_amp * (env_c * env_c)
+				ph += TAU * f_cur * INV_RATE
+			cur_start += syl_len + roundi(0.055 * float(MIX_RATE))
+
+	return raw
+
+
+static func _ambience_waves(n: int, total: int) -> PackedFloat32Array:
+	var raw: PackedFloat32Array = PackedFloat32Array()
+	raw.resize(total)
+	var rng: int = _init_rng(0x57415645)
+
+	# 3-pole low-passed surf with slow periodic swell (1 full tide cycle + soft 2nd ripple per loop).
+	var a_lo: float = 1.0 - exp(-TAU * 220.0 * INV_RATE)
+	var a_hi: float = 1.0 - exp(-TAU * 920.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 95.0 * INV_RATE)
+	var a_under: float = 1.0 - exp(-TAU * 260.0 * INV_RATE)
+	var a_uhp: float = 1.0 - exp(-TAU * 85.0 * INV_RATE)
+
+	var w_l1: float = TAU * 1.0 / float(n)
+	var a_l1: float = 2.0 * cos(w_l1)
+	var l1_0: float = 0.0
+	var l1_1: float = sin(w_l1)
+	var c1_0: float = 1.0
+	var c1_1: float = cos(w_l1)
+
+	var w_l2: float = TAU * 2.0 / float(n)
+	var a_l2: float = 2.0 * cos(w_l2)
+	var l2_0: float = 0.0
+	var l2_1: float = sin(w_l2)
+
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	var u1: float = 0.0
+	var u2: float = 0.0
+	var uhp: float = 0.0
+	var a_mid: float = 0.5 * (a_lo + a_hi)
+
+	for _w: int in range(256):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_mid * (w0 - lp1)
+		lp2 += a_mid * (lp1 - lp2)
+		lp3 += a_mid * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		u1 += a_under * (w0 - u1)
+		u2 += a_under * (u1 - u2)
+		uhp += a_uhp * (u2 - uhp)
+
+	for i: int in range(total):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		var swell_raw: float = clampf(0.5 + 0.42 * l1_0 + 0.08 * l2_0, 0.0, 1.0)
+		var swell: float = swell_raw * swell_raw * (3.0 - 2.0 * swell_raw)
+		var alpha: float = a_lo + (a_hi - a_lo) * swell
+
+		lp1 += alpha * (white - lp1)
+		lp2 += alpha * (lp1 - lp2)
+		lp3 += alpha * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+
+		u1 += a_under * (white - u1)
+		u2 += a_under * (u1 - u2)
+		uhp += a_uhp * (u2 - uhp)
+
+		var surf_gain: float = 0.36 + 0.64 * swell
+		var under_gain: float = 0.42 + 0.22 * (0.5 - 0.5 * c1_0)
+		raw[i] = (lp3 - hp) * surf_gain + (u2 - uhp) * under_gain
+
+		var nl1: float = a_l1 * l1_1 - l1_0
+		l1_0 = l1_1
+		l1_1 = nl1
+		var nc1: float = a_l1 * c1_1 - c1_0
+		c1_0 = c1_1
+		c1_1 = nc1
+		var nl2: float = a_l2 * l2_1 - l2_0
+		l2_0 = l2_1
+		l2_1 = nl2
+
+	return raw
+
+
+static func _ambience_harbour(n: int, total: int, xfade: int) -> PackedFloat32Array:
+	var raw: PackedFloat32Array = PackedFloat32Array()
+	raw.resize(total)
+	var rng: int = _init_rng(0x48415242)
+
+	# Gentle Bosphorus water & breeze bed (3-pole LP 300-540 Hz, HP 110 Hz).
+	var a_lo: float = 1.0 - exp(-TAU * 300.0 * INV_RATE)
+	var a_hi: float = 1.0 - exp(-TAU * 540.0 * INV_RATE)
+	var a_mid: float = 0.5 * (a_lo + a_hi)
+	var a_span: float = 0.5 * (a_hi - a_lo)
+	var a_hp: float = 1.0 - exp(-TAU * 110.0 * INV_RATE)
+
+	var w_l1: float = TAU * 1.0 / float(n)
+	var a_l1: float = 2.0 * cos(w_l1)
+	var l1_0: float = 0.0
+	var l1_1: float = sin(w_l1)
+
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	for _w: int in range(256):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_mid * (w0 - lp1)
+		lp2 += a_mid * (lp1 - lp2)
+		lp3 += a_mid * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(total):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		var alpha: float = a_mid + a_span * l1_0
+		lp1 += alpha * (white - lp1)
+		lp2 += alpha * (lp1 - lp2)
+		lp3 += alpha * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var v: float = (lp3 - hp) * (0.85 + 0.15 * l1_0)
+		raw[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+		var nl1: float = a_l1 * l1_1 - l1_0
+		l1_0 = l1_1
+		l1_1 = nl1
+
+	var bed_peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	if bed_peak < 1e-6:
+		return raw
+
+	var span_start: int = xfade + 220
+	var span_end: int = n - 220
+	var span_len: int = span_end - span_start
+	if span_len <= 4400:
+		return raw
+
+	# Soft distant gulls (1-2 lazy downward cries, mellowed through a low-pass).
+	var gull_count: int = 2 if span_len >= 35000 else 1
+	var gull_a_lp: float = 1.0 - exp(-TAU * 2000.0 * INV_RATE)
+	for g_idx: int in range(gull_count):
+		var g_len: int = mini(roundi((0.36 + 0.05 * float(g_idx)) * float(MIX_RATE)), span_len >> 2)
+		var g_start: int = span_start + roundi(float(span_len) * (0.12 if g_idx == 0 else 0.72))
+		if g_start + g_len >= span_end:
+			continue
+		var f_lo: float = 1340.0 if g_idx == 0 else 1440.0
+		var f_peak: float = 1820.0 if g_idx == 0 else 1920.0
+		var f_end: float = 1160.0 if g_idx == 0 else 1240.0
+		var g_amp: float = bed_peak * (0.80 if g_idx == 0 else 0.65)
+		var inv_g: float = 1.0 / float(maxi(1, g_len - 1))
+		var ph: float = 0.0
+		var glp: float = 0.0
+		for k: int in range(g_len):
+			var u: float = float(k) * inv_g
+			var cur_hz: float
+			if u < 0.28:
+				var r_u: float = u / 0.28
+				cur_hz = f_lo + (f_peak - f_lo) * (r_u * (2.0 - r_u))
+			else:
+				var d_u: float = (u - 0.28) / 0.72
+				cur_hz = f_peak + (f_end - f_peak) * (d_u * d_u)
+			var s1: float = sin(ph)
+			var c1: float = cos(ph)
+			var sig: float = s1 + 0.14 * (2.0 * s1 * c1)
+			glp += gull_a_lp * (sig - glp)
+			var env_g: float = 4.0 * u * (1.0 - u)
+			raw[g_start + k] += glp * g_amp * env_g
+			ph += TAU * cur_hz * INV_RATE
+
+	# One distant warm Bosphorus ferry horn near the centre of the loop.
+	var horn_len: int = mini(roundi(1.05 * float(MIX_RATE)), span_len >> 1)
+	var horn_start: int = span_start + roundi(float(span_len) * 0.34)
+	if horn_len >= 4400 and horn_start + horn_len < span_end:
+		var h_att: int = maxi(1, roundi(float(horn_len) * 0.25))
+		var h_rel: int = maxi(1, roundi(float(horn_len) * 0.34))
+		var h_rel_start: int = horn_len - h_rel
+		var inv_ha: float = 1.0 / float(h_att)
+		var inv_hr: float = 1.0 / float(h_rel)
+		var h_amp: float = bed_peak * 0.95
+		var horn_lp_a: float = 1.0 - exp(-TAU * 780.0 * INV_RATE)
+		var hlp1: float = 0.0
+		var hlp2: float = 0.0
+		var ph1: float = 0.0
+		var ph2: float = 0.0
+		var step1: float = TAU * 182.0 * INV_RATE
+		var step2: float = TAU * 183.4 * INV_RATE
+		for k: int in range(horn_len):
+			var s1: float = sin(ph1)
+			var c1: float = cos(ph1)
+			var s2: float = 2.0 * s1 * c1
+			var c2: float = 2.0 * c1 * c1 - 1.0
+			var s3: float = s2 * c1 + c2 * s1
+			var s4: float = 2.0 * s2 * c2
+			var horn_raw: float = s1 + 0.55 * s2 + 0.28 * s3 + 0.12 * s4 + 0.30 * sin(ph2)
+			hlp1 += horn_lp_a * (horn_raw - hlp1)
+			hlp2 += horn_lp_a * (hlp1 - hlp2)
+
+			var env_h: float = 1.0
+			if k < h_att:
+				var u: float = float(k) * inv_ha
+				env_h = u * u * (3.0 - 2.0 * u)
+			elif k >= h_rel_start:
+				var u: float = float(horn_len - 1 - k) * inv_hr
+				env_h = u * u * (3.0 - 2.0 * u)
+
+			raw[horn_start + k] += hlp2 * h_amp * env_h
+			ph1 += step1
+			ph2 += step2
 
 	return raw
 

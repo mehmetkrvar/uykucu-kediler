@@ -95,15 +95,15 @@ func _test_room_theme() -> void:
 		"cup tap sfx is obstacle_clink"
 	)
 
-	# Room 5: fallback to Living Room look
-	_check(not RoomThemeScript.has_theme(5), "room 5 uses fallback theme")
-	_check(RoomThemeScript.floor_style(5) == RoomThemeScript.floor_style(0), "room 5 floor falls back to room 0")
-	_check(RoomThemeScript.floor_colors(5, false) == r0_day, "room 5 day colours fall back to room 0")
-	_check(RoomThemeScript.floor_colors(5, true) == r0_night, "room 5 night colours fall back to room 0")
-	_check(RoomThemeScript.obstacle_styles(5) == r0_obs, "room 5 obstacles fall back to room 0")
-	_check(RoomThemeScript.effect(5) == RoomThemeScript.EFFECT_NONE, "room 5 effect falls back to none")
-	_check(RoomThemeScript.instrument(5) == RoomThemeScript.INSTRUMENT_PIANO, "room 5 instrument falls back to piano")
-	_check(RoomThemeScript.percussion(5) == RoomThemeScript.PERCUSSION_NONE, "room 5 percussion falls back to none")
+	# Room 12: fallback to Living Room look
+	_check(not RoomThemeScript.has_theme(12), "room 12 uses fallback theme")
+	_check(RoomThemeScript.floor_style(12) == RoomThemeScript.floor_style(0), "room 12 floor falls back to room 0")
+	_check(RoomThemeScript.floor_colors(12, false) == r0_day, "room 12 day colours fall back to room 0")
+	_check(RoomThemeScript.floor_colors(12, true) == r0_night, "room 12 night colours fall back to room 0")
+	_check(RoomThemeScript.obstacle_styles(12) == r0_obs, "room 12 obstacles fall back to room 0")
+	_check(RoomThemeScript.effect(12) == RoomThemeScript.EFFECT_NONE, "room 12 effect falls back to none")
+	_check(RoomThemeScript.instrument(12) == RoomThemeScript.INSTRUMENT_PIANO, "room 12 instrument falls back to piano")
+	_check(RoomThemeScript.percussion(12) == RoomThemeScript.PERCUSSION_NONE, "room 12 percussion falls back to none")
 
 	# Room 24: wraps to room 0
 	_check(RoomThemeScript.has_theme(24), "room 24 wraps to room 0 (has_theme true)")

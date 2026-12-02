@@ -59,8 +59,63 @@ const PERC_SPOON_NIGHT_VOLUME_DB: float = -20.0
 const PERC_SPOON_BEAT0_HZ: float = 2380.0
 const PERC_SPOON_BEAT2_HZ: float = 2620.0
 
+# Day 16 room instruments. Melody register is a multiple of Synth.pentatonic_hz(step)
+# (piano and guitar keep 0.5 = C4..E5; cello plays one octave lower).
+const CELLO_MELODY_DURATION_SEC: float = 1.25
+const CELLO_PAIR_DURATION_SEC: float = 3.4
+const CELLO_PAIR_DAY_VOLUME_DB: float = -13.5
+const CELLO_PAIR_NIGHT_VOLUME_DB: float = -15.0
+const FLUTE_MELODY_DURATION_SEC: float = 0.85
+const FLUTE_PAD_VOLUME_DB: float = -16.0
+const MUSIC_BOX_MELODY_DURATION_SEC: float = 0.90
+const MUSIC_BOX_ARP_DURATION_SEC: float = 1.40
+const MUSIC_BOX_ARP_DAY_VOLUME_DB: float = -15.0
+const MUSIC_BOX_ARP_NIGHT_VOLUME_DB: float = -16.5
+const UKULELE_MELODY_DURATION_SEC: float = 0.60
+const UKULELE_CHORD_DURATION_SEC: float = 1.10
+const UKULELE_STRUM_DAY_DELAY_SEC: float = 0.022
+const UKULELE_STRUM_NIGHT_DELAY_SEC: float = 0.028
+const OUD_MELODY_DURATION_SEC: float = 0.90
+const OUD_CHORD_DURATION_SEC: float = 1.60
+const KOTO_MELODY_DURATION_SEC: float = 0.90
+const KOTO_CHORD_DURATION_SEC: float = 1.60
+const KOTO_STRUM_DAY_DELAY_SEC: float = 0.048
+const KOTO_STRUM_NIGHT_DELAY_SEC: float = 0.056
+
+const PERC_NEY_PROB: float = 0.15
+const PERC_NEY_DURATION_SEC: float = 2.6
+const PERC_NEY_DAY_VOLUME_DB: float = -19.0
+const PERC_NEY_NIGHT_VOLUME_DB: float = -21.0
+const PERC_CHIME_PROB: float = 0.3
+const PERC_CHIME_BEAT0_HZ: float = 1046.50   # C6 -> tinkles C6 D6 G6
+const PERC_CHIME_BEAT2_HZ: float = 783.99    # G5 -> tinkles G5 A5 D6
+const PERC_CHIME_DAY_VOLUME_DB: float = -19.0
+const PERC_CHIME_NIGHT_VOLUME_DB: float = -21.0
+
 const AMBIENCE_DURATION_SEC: float = 4.0
 const AMBIENCE_VOLUME_DB: float = -6.0
+# Longer loops for ambiences with recognisable events (chirps, swells, gulls, the ferry horn)
+# so they do not repeat every few seconds.
+const AMBIENCE_LOOP_SEC: Dictionary = {
+	&"birds": 10.0,
+	&"waves": 8.0,
+	&"harbour": 14.0,
+}
+# Instruments with their own Synth.voice melody (piano keeps the Day 11 pluck path).
+const VOICED_INSTRUMENTS: Array[StringName] = [
+	&"guitar",
+	&"cello",
+	&"flute",
+	&"music_box",
+	&"ukulele",
+	&"oud",
+	&"koto",
+]
+const AMBIENCE_KIND_VOLUME_DB: Dictionary = {
+	&"birds": -8.0,
+	&"waves": -7.0,
+	&"harbour": -8.0,
+}
 
 const SFX_IDS: Array[StringName] = [
 	&"ui_tap",
@@ -75,12 +130,16 @@ const SFX_IDS: Array[StringName] = [
 	&"mrr",
 	&"obstacle_clink",
 	&"obstacle_leaf",
+	&"obstacle_knock",
 ]
 
 const AMBIENCE_KINDS: Array[StringName] = [
 	&"rain",
 	&"fire",
 	&"wind",
+	&"birds",
+	&"waves",
+	&"harbour",
 ]
 
 # Warm I-vi-IV-V chord voicings in C major (174-392 Hz so phone speakers reproduce them clearly).
@@ -110,17 +169,24 @@ var _sfx_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var _pad_players: Array[AudioStreamPlayer] = []
 var _pad_pair_toggle: int = 0
-var _pad_cache: Dictionary = {}                 # int (centi-Hz) -> AudioStreamWAV
 var _melody_players: Array[AudioStreamPlayer] = []
 var _melody_voice_cursor: int = 0
-var _melody_cache: Dictionary = {}              # String ("<instrument>:<step>") -> AudioStreamWAV
 var _strum_players: Array[AudioStreamPlayer] = []
 var _strum_group_toggle: int = 0
-var _guitar_chord_cache: Dictionary = {}        # int (centi-Hz) -> AudioStreamWAV
 var _strum_timer: Timer = null
+var _strum_delay_sec: float = STRUM_DAY_DELAY_SEC
 var _pending_strum: Array[AudioStreamPlayer] = []
 var _perc_player: AudioStreamPlayer = null
-var _perc_cache: Dictionary = {}                # int (centi-Hz) -> AudioStreamWAV
+# Every music stream (pad, melody note, chord tone, percussion) keyed by its job key
+# ("pad:<centiHz>", "mel:<instrument>:<step>", "chord:<instrument>:<centiHz>", "perc:<kind>:<centiHz>").
+var _music_cache: Dictionary = {}               # String -> AudioStreamWAV
+# Background warm-up (not headless): a WorkerThreadPool task renders the room's streams so bar starts
+# never synthesize on the main thread; results wait in _warm_ready (guarded by _warm_mutex).
+var _warm_mutex: Mutex = Mutex.new()
+var _warm_ready: Dictionary = {}                # String -> AudioStreamWAV
+var _warm_tasks: Array[int] = []
+var _warm_generation: int = 0                   # bumped to stop older warm-up tasks early
+var _music_needed: Dictionary = {}              # String -> true: keys the current room can ask for
 var _music_timer: Timer = null
 var _music_fade_tween: Tween = null
 var _music_enabled: bool = true
@@ -155,6 +221,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_disconnect_palette()
+	_finish_warm_tasks(true)
 	_kill_music_fade_tween()
 	if _music_timer != null and is_instance_valid(_music_timer):
 		_music_timer.stop()
@@ -223,6 +290,7 @@ func set_music_enabled(on: bool) -> void:
 		music_changed.emit()
 	else:
 		if _music_requested and not _music_playing:
+			_prepare_room_streams(_music_room)
 			_begin_music_playback()
 		else:
 			music_changed.emit()
@@ -231,6 +299,9 @@ func set_music_enabled(on: bool) -> void:
 func start_music(room_index: int = 0, night: bool = false) -> void:
 	_ensure_buses()
 	_build_players()
+
+	# Day 16: the room's ambience follows the room (its own Ambient bus volume), music on or off.
+	start_ambience(RoomThemeScript.ambience(room_index))
 
 	var same_track: bool = _music_playing and _music_room == room_index and _music_night == night
 	if same_track and _music_fade_tween == null:
@@ -243,6 +314,7 @@ func start_music(room_index: int = 0, night: bool = false) -> void:
 	if not _music_enabled:
 		return
 
+	_prepare_room_streams(room_index)
 	_begin_music_playback()
 
 
@@ -298,7 +370,7 @@ func start_ambience(kind: StringName) -> void:
 	_ambience_playing = true
 	_ambience_player.stream = stream
 	_ambience_player.bus = BUS_AMBIENT
-	_ambience_player.volume_db = AMBIENCE_VOLUME_DB
+	_ambience_player.volume_db = float(AMBIENCE_KIND_VOLUME_DB.get(kind, AMBIENCE_VOLUME_DB))
 	_ambience_player.pitch_scale = 1.0
 	if not _is_headless():
 		_ambience_player.play()
@@ -387,10 +459,7 @@ func step_music_beat() -> Dictionary:
 	var played_chord: int = -1
 	if _music_beat_in_bar == 0:
 		played_chord = chord_id
-		if instrument == RoomThemeScript.INSTRUMENT_GUITAR:
-			_play_guitar_strum(chord_id)
-		else:
-			_play_pad_chord(chord_id)
+		_play_chord(chord_id, instrument)
 
 	var prob: float = BEAT_MELODY_PROBS[_music_beat_in_bar]
 	var roll: float = _music_rng.randf()
@@ -405,14 +474,15 @@ func step_music_beat() -> Dictionary:
 	else:
 		_music_beats_since_melody += 1
 
-	# Draw percussion RNG only when percussion is enabled so piano rooms keep identical sequences.
+	# Draw percussion RNG only on the beats where this room's percussion may play, so rooms without
+	# percussion keep identical sequences (Day 14 rule; spoon keeps its exact Day 14 draws).
 	var played_perc: bool = false
-	if perc_kind != RoomThemeScript.PERCUSSION_NONE \
-			and (_music_beat_in_bar == 0 or _music_beat_in_bar == 2):
+	var perc_prob: float = _perc_probability(perc_kind, _music_beat_in_bar)
+	if perc_prob > 0.0:
 		var perc_roll: float = _music_rng.randf()
-		if perc_roll < PERC_SPOON_PROB:
+		if perc_roll < perc_prob:
 			played_perc = true
-			_play_percussion(perc_kind, _music_beat_in_bar)
+			_play_percussion(perc_kind, _music_beat_in_bar, chord_id)
 
 	var event: Dictionary = {
 		"beat": _music_beat,
@@ -423,6 +493,7 @@ func step_music_beat() -> Dictionary:
 		"melody": played_melody,
 		"instrument": instrument,
 		"perc": played_perc,
+		"perc_kind": perc_kind if played_perc else RoomThemeScript.PERCUSSION_NONE,
 	}
 	_music_history.append(event)
 	if _music_history.size() > MUSIC_HISTORY_LIMIT:
@@ -679,6 +750,9 @@ func _build_sfx_variants(id: StringName) -> Array:
 		&"obstacle_leaf":
 			list.append(SynthScript.noise_burst(0.14, 1180.0, 0.015, 0.10, 909))
 			list.append(SynthScript.noise_burst(0.16, 1260.0, 0.018, 0.115, 1010))
+		&"obstacle_knock":
+			list.append(SynthScript.knock(0))
+			list.append(SynthScript.knock(1))
 	return list
 
 
@@ -714,6 +788,8 @@ func _sfx_base_db(id: StringName) -> float:
 			return -9.0
 		&"obstacle_leaf":
 			return -7.0
+		&"obstacle_knock":
+			return -8.0
 	return -6.0
 
 
@@ -749,34 +825,54 @@ func _begin_music_playback() -> void:
 
 
 func _on_music_timer_timeout() -> void:
+	_reap_warm_tasks()
 	if not _music_playing:
 		return
 	step_music_beat()
 
 
-func _play_pad_chord(chord_id: int) -> void:
-	var safe_idx: int = posmod(chord_id, CHORD_FREQS.size())
-	var freqs: Array = CHORD_FREQS[safe_idx] as Array
+func _is_strum_instrument(instrument: StringName) -> bool:
+	return instrument == RoomThemeScript.INSTRUMENT_GUITAR \
+		or instrument == RoomThemeScript.INSTRUMENT_UKULELE \
+		or instrument == RoomThemeScript.INSTRUMENT_OUD \
+		or instrument == RoomThemeScript.INSTRUMENT_KOTO \
+		or instrument == RoomThemeScript.INSTRUMENT_MUSIC_BOX
+
+
+## Bar-start harmony per instrument: plucked instruments strum (music box: a gentle 2-note arpeggio),
+## cello plays a soft sustained bowed pair, flute keeps a softer pad, piano (and anything else) the pad.
+func _play_chord(chord_id: int, instrument: StringName) -> void:
+	if _is_strum_instrument(instrument):
+		_play_strum(chord_id, instrument)
+	elif instrument == RoomThemeScript.INSTRUMENT_CELLO:
+		var cello_db: float = CELLO_PAIR_NIGHT_VOLUME_DB if _music_night else CELLO_PAIR_DAY_VOLUME_DB
+		_play_pad_pair(_chord_jobs(chord_id, instrument), cello_db)
+	elif instrument == RoomThemeScript.INSTRUMENT_FLUTE:
+		_play_pad_pair(_chord_jobs(chord_id, instrument), FLUTE_PAD_VOLUME_DB)
+	else:
+		_play_pad_pair(_chord_jobs(chord_id, instrument), PAD_VOLUME_DB)
+
+
+func _play_pad_pair(jobs: Array[Dictionary], volume_db: float) -> void:
 	var base_slot: int = _pad_pair_toggle * PAD_VOICES_PER_CHORD
 	_pad_pair_toggle = 1 - _pad_pair_toggle
 
-	var note_count: int = mini(freqs.size(), PAD_VOICES_PER_CHORD)
+	var note_count: int = mini(jobs.size(), PAD_VOICES_PER_CHORD)
 	for i: int in range(note_count):
-		var hz: float = float(freqs[i])
-		var stream: AudioStreamWAV = _get_pad_stream(hz)
+		var stream: AudioStreamWAV = _music_stream(jobs[i])
 		if stream == null:
 			continue
 		var player: AudioStreamPlayer = _pad_players[base_slot + i]
 		player.stream = stream
 		player.bus = BUS_MUSIC
 		player.pitch_scale = 1.0
-		player.volume_db = PAD_VOLUME_DB
+		player.volume_db = volume_db
 		if not _is_headless():
 			player.play()
 
 
 func _play_melody_note(step: int, beat_in_bar: int, instrument: StringName) -> void:
-	var stream: AudioStreamWAV = _get_melody_stream(step, instrument)
+	var stream: AudioStreamWAV = _music_stream(_melody_job(step, instrument))
 	if stream == null or _melody_players.is_empty():
 		return
 	var player: AudioStreamPlayer = _melody_players[_melody_voice_cursor]
@@ -786,34 +882,28 @@ func _play_melody_note(step: int, beat_in_bar: int, instrument: StringName) -> v
 	player.stream = stream
 	player.bus = BUS_MUSIC
 	player.pitch_scale = 1.0
-	player.volume_db = base_db + accent_db
+	player.volume_db = base_db + accent_db + _melody_offset_db(instrument)
 	if not _is_headless():
 		player.play()
 
 
-func _play_guitar_strum(chord_id: int) -> void:
+func _play_strum(chord_id: int, instrument: StringName) -> void:
 	_cancel_pending_strum()
 	if _strum_players.size() < STRUM_VOICES_PER_CHORD:
 		return
-	var safe_idx: int = posmod(chord_id, CHORD_FREQS.size())
-	var freqs: Array = CHORD_FREQS[safe_idx] as Array
-	if freqs.is_empty():
+	var jobs: Array[Dictionary] = _chord_jobs(chord_id, instrument)
+	if jobs.is_empty():
 		return
-
-	var root_hz: float = float(freqs[0])
-	var tones: Array[float] = [root_hz]
-	for i: int in range(1, freqs.size()):
-		tones.append(float(freqs[i]))
-	tones.append(root_hz * 2.0)
 
 	var base_slot: int = _strum_group_toggle * STRUM_VOICES_PER_CHORD
 	_strum_group_toggle = 1 - _strum_group_toggle
-	var chord_db: float = GUITAR_CHORD_NIGHT_VOLUME_DB if _music_night else GUITAR_CHORD_DAY_VOLUME_DB
-	var note_count: int = mini(tones.size(), STRUM_VOICES_PER_CHORD)
+	var chord_db: float = _strum_volume_db(instrument)
+	_strum_delay_sec = _strum_delay_for(instrument)
+	var note_count: int = mini(jobs.size(), STRUM_VOICES_PER_CHORD)
 	var headless: bool = _is_headless()
 
 	for i: int in range(note_count):
-		var stream: AudioStreamWAV = _get_guitar_chord_stream(tones[i])
+		var stream: AudioStreamWAV = _music_stream(jobs[i])
 		if stream == null:
 			continue
 		var player: AudioStreamPlayer = _strum_players[base_slot + i]
@@ -831,11 +921,28 @@ func _play_guitar_strum(chord_id: int) -> void:
 	if not headless and not _pending_strum.is_empty() \
 			and _strum_timer != null and is_instance_valid(_strum_timer) \
 			and _strum_timer.is_inside_tree():
-		_strum_timer.start(_strum_delay_seconds())
+		_strum_timer.start(_strum_delay_sec)
 
 
-func _strum_delay_seconds() -> float:
+func _strum_delay_for(instrument: StringName) -> float:
+	if instrument == RoomThemeScript.INSTRUMENT_MUSIC_BOX:
+		return music_beat_seconds() * 0.5
+	if instrument == RoomThemeScript.INSTRUMENT_UKULELE:
+		return UKULELE_STRUM_NIGHT_DELAY_SEC if _music_night else UKULELE_STRUM_DAY_DELAY_SEC
+	if instrument == RoomThemeScript.INSTRUMENT_KOTO:
+		return KOTO_STRUM_NIGHT_DELAY_SEC if _music_night else KOTO_STRUM_DAY_DELAY_SEC
 	return STRUM_NIGHT_DELAY_SEC if _music_night else STRUM_DAY_DELAY_SEC
+
+
+func _strum_volume_db(instrument: StringName) -> float:
+	if instrument == RoomThemeScript.INSTRUMENT_MUSIC_BOX:
+		return MUSIC_BOX_ARP_NIGHT_VOLUME_DB if _music_night else MUSIC_BOX_ARP_DAY_VOLUME_DB
+	var base_db: float = GUITAR_CHORD_NIGHT_VOLUME_DB if _music_night else GUITAR_CHORD_DAY_VOLUME_DB
+	if instrument == RoomThemeScript.INSTRUMENT_UKULELE:
+		return base_db + 1.0
+	if instrument == RoomThemeScript.INSTRUMENT_KOTO:
+		return base_db - 0.5
+	return base_db
 
 
 func _on_strum_timer_timeout() -> void:
@@ -848,7 +955,7 @@ func _on_strum_timer_timeout() -> void:
 	if not _pending_strum.is_empty() \
 			and _strum_timer != null and is_instance_valid(_strum_timer) \
 			and _strum_timer.is_inside_tree():
-		_strum_timer.start(_strum_delay_seconds())
+		_strum_timer.start(_strum_delay_sec)
 
 
 func _cancel_pending_strum() -> void:
@@ -857,69 +964,292 @@ func _cancel_pending_strum() -> void:
 		_strum_timer.stop()
 
 
-func _play_percussion(perc_kind: StringName, beat_in_bar: int) -> void:
-	if perc_kind != RoomThemeScript.PERCUSSION_SPOON:
-		return
+## Chance that this room's percussion sounds on this beat; 0 = no RNG draw at all on this beat.
+func _perc_probability(perc_kind: StringName, beat_in_bar: int) -> float:
+	var on_beat_0_or_2: bool = beat_in_bar == 0 or beat_in_bar == 2
+	if perc_kind == RoomThemeScript.PERCUSSION_SPOON:
+		return PERC_SPOON_PROB if on_beat_0_or_2 else 0.0
+	if perc_kind == RoomThemeScript.PERCUSSION_CHIME:
+		return PERC_CHIME_PROB if on_beat_0_or_2 else 0.0
+	if perc_kind == RoomThemeScript.PERCUSSION_NEY:
+		return PERC_NEY_PROB if beat_in_bar == 0 else 0.0
+	return 0.0
+
+
+func _play_percussion(perc_kind: StringName, beat_in_bar: int, chord_id: int) -> void:
 	if _perc_player == null or not is_instance_valid(_perc_player):
 		return
-	var hz: float = PERC_SPOON_BEAT0_HZ if beat_in_bar == 0 else PERC_SPOON_BEAT2_HZ
-	var stream: AudioStreamWAV = _get_perc_clink_stream(hz)
+	var job: Dictionary = _perc_job(perc_kind, beat_in_bar, chord_id)
+	if job.is_empty():
+		return
+	var stream: AudioStreamWAV = _music_stream(job)
 	if stream == null:
 		return
+	var volume_db: float = PERC_SPOON_NIGHT_VOLUME_DB if _music_night else PERC_SPOON_DAY_VOLUME_DB
+	if perc_kind == RoomThemeScript.PERCUSSION_CHIME:
+		volume_db = PERC_CHIME_NIGHT_VOLUME_DB if _music_night else PERC_CHIME_DAY_VOLUME_DB
+	elif perc_kind == RoomThemeScript.PERCUSSION_NEY:
+		volume_db = PERC_NEY_NIGHT_VOLUME_DB if _music_night else PERC_NEY_DAY_VOLUME_DB
 	_perc_player.stream = stream
 	_perc_player.bus = BUS_MUSIC
 	_perc_player.pitch_scale = 1.0
-	_perc_player.volume_db = PERC_SPOON_NIGHT_VOLUME_DB if _music_night else PERC_SPOON_DAY_VOLUME_DB
+	_perc_player.volume_db = volume_db
 	if not _is_headless():
 		_perc_player.play()
 
 
-func _get_pad_stream(hz: float) -> AudioStreamWAV:
-	var key: int = roundi(hz * 100.0)
-	if _pad_cache.has(key):
-		return _pad_cache[key] as AudioStreamWAV
-	var stream: AudioStreamWAV = SynthScript.pad(hz, PAD_DURATION_SEC)
-	_pad_cache[key] = stream
-	return stream
+# ---------------------------------------------------------------------------
+# Music stream jobs, cache and background warm-up
+# ---------------------------------------------------------------------------
+
+## [register multiplier of Synth.pentatonic_hz(step), note seconds, volume offset dB] per melody instrument.
+func _melody_spec(instrument: StringName) -> Array:
+	match instrument:
+		&"guitar":
+			return [0.5, GUITAR_MELODY_DURATION_SEC, 0.0]
+		&"cello":
+			return [0.25, CELLO_MELODY_DURATION_SEC, -6.5]
+		&"flute":
+			return [0.5, FLUTE_MELODY_DURATION_SEC, -6.0]
+		&"music_box":
+			return [1.0, MUSIC_BOX_MELODY_DURATION_SEC, -3.0]
+		&"ukulele":
+			return [0.5, UKULELE_MELODY_DURATION_SEC, 0.5]
+		&"oud":
+			return [0.5, OUD_MELODY_DURATION_SEC, 0.0]
+		&"koto":
+			return [0.5, KOTO_MELODY_DURATION_SEC, -0.5]
+	# Piano (and any unknown instrument): the Day 11 felt-piano pluck one octave below C5.
+	return [0.5, MELODY_DURATION_SEC, 0.0]
 
 
-func _get_melody_stream(step: int, instrument: StringName) -> AudioStreamWAV:
-	var key: String = "%s:%d" % [String(instrument), step]
-	if _melody_cache.has(key):
-		return _melody_cache[key] as AudioStreamWAV
-	# One octave below C5 pentatonic (C4..E5) gives a warm lo-fi felt-piano / nylon-guitar range.
-	var hz: float = SynthScript.pentatonic_hz(step) * 0.5
-	var stream: AudioStreamWAV = null
-	if instrument == RoomThemeScript.INSTRUMENT_GUITAR:
-		stream = SynthScript.guitar(hz, GUITAR_MELODY_DURATION_SEC)
-	else:
-		stream = SynthScript.pluck(hz, MELODY_DURATION_SEC, MELODY_BRIGHTNESS)
-	_melody_cache[key] = stream
-	return stream
+func _melody_offset_db(instrument: StringName) -> float:
+	return float(_melody_spec(instrument)[2])
 
 
-func _get_guitar_chord_stream(hz: float) -> AudioStreamWAV:
-	var key: int = roundi(hz * 100.0)
-	if _guitar_chord_cache.has(key):
-		return _guitar_chord_cache[key] as AudioStreamWAV
-	var stream: AudioStreamWAV = SynthScript.guitar(hz, GUITAR_CHORD_DURATION_SEC)
-	_guitar_chord_cache[key] = stream
-	return stream
+func _melody_job(step: int, instrument: StringName) -> Dictionary:
+	var spec: Array = _melody_spec(instrument)
+	var inst: StringName = instrument if VOICED_INSTRUMENTS.has(instrument) else RoomThemeScript.INSTRUMENT_PIANO
+	return {
+		"key": "mel:%s:%d" % [String(inst), step],
+		"type": &"voice",
+		"inst": inst,
+		"hz": SynthScript.pentatonic_hz(step) * float(spec[0]),
+		"dur": float(spec[1]),
+	}
 
 
-func _get_perc_clink_stream(hz: float) -> AudioStreamWAV:
-	var key: int = roundi(hz * 100.0)
-	if _perc_cache.has(key):
-		return _perc_cache[key] as AudioStreamWAV
-	var stream: AudioStreamWAV = SynthScript.clink(hz)
-	_perc_cache[key] = stream
+## The chord tones an instrument plays at a bar start, in strum / arpeggio order.
+func _chord_jobs(chord_id: int, instrument: StringName) -> Array[Dictionary]:
+	var freqs: Array = CHORD_FREQS[posmod(chord_id, CHORD_FREQS.size())] as Array
+	var root: float = float(freqs[0])
+	var upper: float = float(freqs[1])
+	var jobs: Array[Dictionary] = []
+	var tones: Array[float] = []
+	var dur: float = 0.0
+	match instrument:
+		&"guitar":
+			tones = [root, upper, root * 2.0]
+			dur = GUITAR_CHORD_DURATION_SEC
+		&"oud":
+			tones = [root, upper, root * 2.0]
+			dur = OUD_CHORD_DURATION_SEC
+		&"koto":
+			tones = [root, upper, root * 2.0]
+			dur = KOTO_CHORD_DURATION_SEC
+		&"ukulele":
+			# Bright re-entrant feel: everything an octave-ish higher than the guitar voicing.
+			tones = [upper, root * 2.0, upper * 2.0]
+			dur = UKULELE_CHORD_DURATION_SEC
+		&"music_box":
+			tones = [root * 2.0, upper * 2.0]
+			dur = MUSIC_BOX_ARP_DURATION_SEC
+		&"cello":
+			tones = [root, upper]
+			dur = CELLO_PAIR_DURATION_SEC
+	if tones.is_empty():
+		# Piano and flute (and anything unknown): the Day 11 warm pad pair.
+		for hz: float in [root, upper]:
+			jobs.append({"key": "pad:%d" % roundi(hz * 100.0), "type": &"pad", "hz": hz, "dur": PAD_DURATION_SEC})
+		return jobs
+	for hz: float in tones:
+		jobs.append({
+			"key": "chord:%s:%d" % [String(instrument), roundi(hz * 100.0)],
+			"type": &"voice",
+			"inst": instrument,
+			"hz": hz,
+			"dur": dur,
+		})
+	return jobs
+
+
+func _perc_job(perc_kind: StringName, beat_in_bar: int, chord_id: int) -> Dictionary:
+	var hz: float = 0.0
+	if perc_kind == RoomThemeScript.PERCUSSION_SPOON:
+		hz = PERC_SPOON_BEAT0_HZ if beat_in_bar == 0 else PERC_SPOON_BEAT2_HZ
+		return {"key": "perc:spoon:%d" % roundi(hz * 100.0), "type": &"clink", "hz": hz}
+	if perc_kind == RoomThemeScript.PERCUSSION_CHIME:
+		hz = PERC_CHIME_BEAT0_HZ if beat_in_bar == 0 else PERC_CHIME_BEAT2_HZ
+		return {"key": "perc:chime:%d" % roundi(hz * 100.0), "type": &"chime", "hz": hz}
+	if perc_kind == RoomThemeScript.PERCUSSION_NEY:
+		# The ney breathes the chord's upper tone (C4..G4), low and soft.
+		var freqs: Array = CHORD_FREQS[posmod(chord_id, CHORD_FREQS.size())] as Array
+		hz = float(freqs[1])
+		return {"key": "perc:ney:%d" % roundi(hz * 100.0), "type": &"ney", "hz": hz, "dur": PERC_NEY_DURATION_SEC}
+	return {}
+
+
+## Pure synthesis of one music job (safe on a worker thread).
+static func _render_job(job: Dictionary) -> AudioStreamWAV:
+	var hz: float = float(job.get("hz", 261.63))
+	var dur: float = float(job.get("dur", MELODY_DURATION_SEC))
+	match StringName(job.get("type", &"voice")):
+		&"pad":
+			return SynthScript.pad(hz, dur)
+		&"clink":
+			return SynthScript.clink(hz)
+		&"chime":
+			return SynthScript.chime(hz)
+		&"ney":
+			return SynthScript.ney(hz, dur)
+	var inst: StringName = StringName(job.get("inst", RoomThemeScript.INSTRUMENT_PIANO))
+	if inst == RoomThemeScript.INSTRUMENT_PIANO:
+		return SynthScript.pluck(hz, dur, MELODY_BRIGHTNESS)
+	return SynthScript.voice(inst, hz, dur)
+
+
+## Every stream a room's music can ask for: bar-0 chord last (the first beat renders it right away),
+## then the other chords, melody steps and percussion. Keys are unique.
+func _room_jobs(room_index: int) -> Array[Dictionary]:
+	var instrument: StringName = RoomThemeScript.instrument(room_index)
+	var perc_kind: StringName = RoomThemeScript.percussion(room_index)
+	var progression: Array = PROGRESSIONS[posmod(room_index, PROGRESSIONS.size())] as Array
+	var ordered: Array[Dictionary] = []
+	for slot: int in range(1, progression.size()):
+		ordered.append_array(_chord_jobs(int(progression[slot]), instrument))
+	for step: int in range(MELODY_MAX_STEP + 1):
+		ordered.append(_melody_job(step, instrument))
+	for chord: int in range(CHORD_FREQS.size()):
+		for beat: int in [0, 2]:
+			var perc: Dictionary = _perc_job(perc_kind, beat, chord)
+			if not perc.is_empty():
+				ordered.append(perc)
+	ordered.append_array(_chord_jobs(int(progression[0]), instrument))
+
+	var seen: Dictionary = {}
+	var unique: Array[Dictionary] = []
+	for job: Dictionary in ordered:
+		var key: String = String(job["key"])
+		if seen.has(key):
+			continue
+		seen[key] = true
+		unique.append(job)
+	return unique
+
+
+## Keeps only the new room's streams cached and (outside headless) renders the missing ones on a
+## WorkerThreadPool task, so later bar starts never synthesize on the main thread.
+func _prepare_room_streams(room_index: int) -> void:
+	_warm_mutex.lock()
+	_warm_generation += 1
+	var gen: int = _warm_generation
+	_warm_mutex.unlock()
+	_reap_warm_tasks()
+	var jobs: Array[Dictionary] = _room_jobs(room_index)
+	_music_needed.clear()
+	for job: Dictionary in jobs:
+		_music_needed[String(job["key"])] = true
+	for key: Variant in _music_cache.keys():
+		if not _music_needed.has(key):
+			_music_cache.erase(key)
+	_drain_warm_ready()
+
+	if _is_headless():
+		return
+	var missing: Array[Dictionary] = []
+	for job: Dictionary in jobs:
+		if not _music_cache.has(String(job["key"])):
+			missing.append(job)
+	if missing.is_empty():
+		return
+	var task_id: int = WorkerThreadPool.add_task(
+		_warm_worker.bind(missing, gen), false, "Audio music warm-up")
+	_warm_tasks.append(task_id)
+
+
+## Runs on a worker thread: only pure synthesis plus a mutex-guarded hand-over.
+func _warm_worker(jobs: Array[Dictionary], generation: int) -> void:
+	for job: Dictionary in jobs:
+		_warm_mutex.lock()
+		var current_gen: int = _warm_generation
+		_warm_mutex.unlock()
+		if generation != current_gen:
+			return
+		var stream: AudioStreamWAV = _render_job(job)
+		if stream == null:
+			continue
+		_warm_mutex.lock()
+		if generation == _warm_generation:
+			_warm_ready[String(job["key"])] = stream
+		_warm_mutex.unlock()
+
+
+func _drain_warm_ready() -> void:
+	_warm_mutex.lock()
+	var ready: Dictionary = _warm_ready
+	_warm_ready = {}
+	_warm_mutex.unlock()
+	for key: Variant in ready:
+		if _music_needed.has(key) and not _music_cache.has(key):
+			_music_cache[key] = ready[key]
+
+
+func _reap_warm_tasks() -> void:
+	if _warm_tasks.is_empty():
+		return
+	var running: Array[int] = []
+	for task_id: int in _warm_tasks:
+		if WorkerThreadPool.is_task_completed(task_id):
+			WorkerThreadPool.wait_for_task_completion(task_id)
+		else:
+			running.append(task_id)
+	_warm_tasks = running
+	_drain_warm_ready()
+
+
+func _finish_warm_tasks(cancel: bool = false) -> void:
+	if cancel:
+		_warm_mutex.lock()
+		_warm_generation += 1
+		_warm_mutex.unlock()
+	var pending: Array[int] = []
+	for task_id: int in _warm_tasks:
+		pending.append(task_id)
+	_warm_tasks.clear()
+	for task_id: int in pending:
+		WorkerThreadPool.wait_for_task_completion(task_id)
+	_drain_warm_ready()
+
+
+func _music_stream(job: Dictionary) -> AudioStreamWAV:
+	var key: String = String(job.get("key", ""))
+	if _music_cache.has(key):
+		return _music_cache[key] as AudioStreamWAV
+	if not _warm_tasks.is_empty():
+		_reap_warm_tasks()
+		if _music_cache.has(key):
+			return _music_cache[key] as AudioStreamWAV
+	var stream: AudioStreamWAV = _render_job(job)
+	if stream != null:
+		_music_cache[key] = stream
 	return stream
 
 
 func _get_ambience_stream(kind: StringName) -> AudioStreamWAV:
 	if _ambience_cache.has(kind):
 		return _ambience_cache[kind] as AudioStreamWAV
-	var stream: AudioStreamWAV = SynthScript.ambience(kind, AMBIENCE_DURATION_SEC)
+	var loop_sec: float = float(AMBIENCE_LOOP_SEC.get(kind, AMBIENCE_DURATION_SEC))
+	var stream: AudioStreamWAV = SynthScript.ambience(kind, loop_sec)
 	if stream == null:
 		push_warning("Audio: Synth.ambience returned null for '%s'." % String(kind))
 		return null

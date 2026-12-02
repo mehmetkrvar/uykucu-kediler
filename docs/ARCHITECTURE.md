@@ -1346,3 +1346,148 @@ static func rule_key(cat: CatData) -> String   # "RULE_" + kind name upper (NORM
   names such as GameState are unknown at compile time) and no longer sets the RuleTip size before adding it
   (full-rect anchors + a preset size doubled the width).
 - Rooms 3+ still show the Living Room plant obstacles until Day 16.
+
+---
+
+# Day 16 — The first nine rooms come alive
+
+Goal (design 8.1, 8.2, 8.6, EK A rooms 1-9, EK B signature cats): rooms 1-9 (index 0-8) each get their board
+floor, obstacles, ambient effect, instrument, ambience, main-menu vignette with the 50-level fill stages, and
+their signature cat (a guest on that room's boards, won at the room finale). Rooms 10+ keep the Living Room
+look until their day. Gameplay rules, generator and solver are unchanged.
+
+## RoomTheme (chef, written) — `res://scripts/core/room_theme.gd`
+Now 9 entries. New constants: floors FLOOR_CARPET, FLOOR_GRASS, FLOOR_KNIT, FLOOR_STRAW, FLOOR_TILE,
+FLOOR_TATAMI (Attic reuses FLOOR_PARQUET with old-plank colours); obstacles OBSTACLE_BOOKS, OBSTACLE_FLOWER_POT,
+OBSTACLE_WATERING_CAN, OBSTACLE_BOX, OBSTACLE_CHEST, OBSTACLE_WOODPILE, OBSTACLE_SANDCASTLE, OBSTACLE_SHELL,
+OBSTACLE_GERANIUM, OBSTACLE_SIMIT_TRAY, OBSTACLE_BONSAI, OBSTACLE_STONE_LANTERN; effects EFFECT_DUST,
+EFFECT_POLLEN, EFFECT_LIGHT_BEAM, EFFECT_SNOW, EFFECT_WAVE_LIGHT, EFFECT_GULL_SHADOW, EFFECT_SAKURA; instruments
+INSTRUMENT_CELLO, INSTRUMENT_FLUTE, INSTRUMENT_MUSIC_BOX, INSTRUMENT_UKULELE, INSTRUMENT_OUD, INSTRUMENT_KOTO;
+percussion PERCUSSION_NEY, PERCUSSION_CHIME; ambience AMBIENCE_NONE/RAIN/BIRDS/FIRE/WAVES/HARBOUR/WIND;
+SFX_OBSTACLE_KNOCK. New funcs: `ambience(room_index) -> StringName`, `themed_room_count() -> int`.
+
+## Board decor (agent: decor16) — new `res://scripts/board/board_decor.gd`, `res://scripts/board/board_view.gd`
+```gdscript
+class_name BoardDecor extends RefCounted   # static drawing helpers, draw on the given CanvasItem
+static func draws_floor(style: StringName) -> bool        # true for carpet, grass, knit, straw, tile, tatami
+static func draw_floor_cell(ci: CanvasItem, style: StringName, r: Rect2, cell: Vector2i,
+		colors: PackedColorArray, radii: Vector4, is_night: bool) -> void
+static func draws_obstacle(style: StringName) -> bool     # true for the 12 new obstacle styles
+static func draw_obstacle(ci: CanvasItem, style: StringName, r: Rect2, outline: Color, is_night: bool) -> void
+```
+- Floors stay LOW CONTRAST: texture lives inside cells, never a line that could be read as a grid line through
+  the middle of a cell (Day 14 lesson: parquet seams inside cells looked like extra grid lines). carpet = soft
+  pile speckle + a faint woven inner border on the board edge cells; grass = a few tiny blade ticks per cell;
+  knit = a gentle V-stitch pattern per cell; straw = woven over-under strands per cell; tile = a small centred
+  four-petal cini motif per cell; tatami = mats of 1 cell with a thin darker binding on two sides alternating.
+- Obstacles: same recessed tile base, outline weight, size and night tint approach as the plant/teapot/cup
+  already in board_view: books (stack of 3 coloured books), flower_pot (pot with round daisies), watering_can,
+  box (cardboard with tape), chest (old wooden chest with metal bands), woodpile (stacked logs, round ends),
+  sandcastle (with a tiny flag), shell (scallop), geranium (red geranium in a pot), simit_tray (round tray with a
+  simit and a tea glass), bonsai (in a shallow pot), stone_lantern (Japanese toro). Readable at 40 and 120 px.
+- BoardView: floor dispatch (parquet / checker stay as they are, other styles via BoardDecor), obstacle dispatch
+  (plant/teapot/cup stay, new styles via BoardDecor), and one RoomEffects child (below the cat views, above the
+  board's own drawing) set up on set_board / room_index change / resize: `effects.setup(RoomTheme.effect(room),
+  layout.board_rect(), layout.cell_size)`; EFFECT_STEAM stays BoardView's own. `func room_effects() -> RoomEffects`.
+
+## Room effects (agent: effects16) — new `res://scripts/board/room_effects.gd`
+```gdscript
+class_name RoomEffects extends Control      # mouse_filter IGNORE, full rect of the BoardView
+func setup(effect: StringName, board_rect: Rect2, cell_size: float) -> void   # restarts; &"" or unknown = nothing
+func current_effect() -> StringName
+func is_running() -> bool                   # processing an animated effect
+```
+Very subtle (alpha <= 0.35, never hides numbers), few particles (<= 14), deterministic random seed per setup,
+drawn inside the board rect only, processes only while an animated effect runs and the node is visible in tree;
+reduce_motion (SaveManager settings.reduce_motion): static faint version, no processing; night versions softer.
+dust = tiny motes drifting in a faint diagonal light band; pollen = one or two small butterflies on gentle
+curves + floating pollen dots; light_beam = a slanted soft beam slowly breathing + 3-4 motes; snow = slow
+snowflakes plus a faint warm glow from one side; wave_light = soft caustic ripples moving across; gull_shadow = a
+soft gull-shaped shadow crossing the board every 9-14 s; sakura = 5-8 pink petals falling and swaying.
+
+## Main menu vignettes (agents: menuA16, menuB16) — new files under `res://scripts/ui/room_art/`
+Each file: `class_name RoomArt<Name> extends RefCounted` with
+`static func draw(ci: CanvasItem, w: float, h: float, stage: int, night: bool) -> void`
+(stage = level in room 1..50; Palette colours via the Palette autoload; scale unit u = minf(w, h * 1.6) / 100).
+Same flat style, colours and stages as the Living Room and Kitchen (design 8.2): 1 empty room + lamp + window;
+10 rug; 20 furniture; 30 plants and small decorations; 40 cat bed + toy + a napping cat; 50 the room's final bed
+(EK A) and warm string lights. Night: dim, warm lamp glow, window at night. Rooms (EK A):
+menuA16: RoomArtLibrary (room_art_library.gd: shelves of books, reading chair, rain on the window, final:
+reading-armchair bed), RoomArtGarden (room_art_garden.gd: fence, flowers, watering can, final: flowery hammock),
+RoomArtAttic (room_art_attic.gd: sloped roof with roof window light beam, boxes, rocking horse, final: toy chest
+bed), RoomArtWinterCabin (room_art_winter_cabin.gd: log walls, fireplace, snowy window, final: fur rug bed).
+menuB16: RoomArtBeach (room_art_beach.gd: window to the sea, straw mat, surfboard, final: beach lounger bed),
+RoomArtIstanbul (room_art_istanbul.gd: balcony railing, Bosphorus + mosque silhouette, tea glasses, final: floor
+cushion bed), RoomArtKyoto (room_art_kyoto.gd: shoji screens, tatami, low table, sakura branch, final: futon).
+menuA16 also edits `res://scripts/ui/main_menu.gd` `_RoomArt._draw` to dispatch rooms 2..8 to these classes
+(rooms 0/1 unchanged, others Living Room).
+
+## Sound (agent: sound16) — `res://scripts/audio/synth.gd`, `res://scripts/autoload/audio.gd`
+- Melody voices per RoomTheme.instrument: cello (bowed, slow attack, low register: melody an octave lower),
+  flute (breathy sine + soft noise), music_box (bright short comb tines), ukulele (short bright pluck, strummed
+  chord like guitar), oud (plucked, slightly nasal, gentle pitch slide in), koto (plucked, bright, a little
+  bend). piano and guitar unchanged. `static func voice(instrument: StringName, hz: float, dur: float)
+  -> AudioStreamWAV` in Synth (falls back to pluck).
+- Percussion: ney = an occasional soft breathy long note (probability ~0.15 per bar start), chime = 2-3 high
+  tinkles (probability ~0.3 on beats 0/2). spoon unchanged. Same RNG rule as Day 14: roll only when the room
+  has that percussion so other rooms keep their sequence.
+- Ambience kinds added: birds (sparse soft chirps over a quiet airy bed), waves (slow swells), harbour (soft
+  distant gulls + a rare low ferry horn), all loopable, low-passed, cozy. `Audio.start_music(room, night)` also
+  starts `RoomTheme.ambience(room)` (or stops ambience when &""); the existing ambience volume setting applies.
+- New SFX `&"obstacle_knock"` (soft wooden/paper knock, 2 variants).
+
+## Signature cats (agent: signature16)
+New `res://scripts/core/signature_cats.gd`:
+```gdscript
+class_name SignatureCats extends RefCounted
+const SAVE_KEY := "signature_cats"                 # Array of room indices whose signature cat was won
+static func name_key(room_index: int) -> String    # "SIG_1".."SIG_24"
+static func look(room_index: int) -> Dictionary    # {"fur": Color, "pattern": StringName, "pattern_color": Color,
+		# "eyes": [Color, Color], "accessory": StringName, "ears": StringName, "tail": StringName}
+static func guest_cat_index(level: LevelData, level_number: int) -> int   # index into level.cats or -1
+static func has_won(room_index: int) -> bool
+static func mark_won(room_index: int) -> void
+static func won_rooms() -> Array[int]
+```
+Rooms 0-8: Pamuk (white, chubby, pink nose), Tarçın (ginger tabby), Profesör (grey Scottish Fold, folded ears,
+round glasses), Papatya (calico, a daisy behind the ear), Kutu Kral (blue-grey British Shorthair, tiny crown),
+Kardan (fluffy grey-white Norwegian Forest, mane, red scarf), Dalga (sand tabby, turquoise eyes), Van Kedisi
+(white, one blue and one amber eye, auburn tail), Sakura (white-red-black Japanese Bobtail, pom-pom tail, petal).
+Rooms 9-23: name keys and a simple coat from EK B (no accessory needed yet).
+guest_cat_index: for generated levels (n > 5, not finale) pick one NORMAL cat deterministically from the level
+number (FNV/hash, same on every device); -1 when no NORMAL cat. Guests are cosmetic only.
+CatView (`res://scripts/board/cat_view.gd`): `var signature_room: int = -1` (setter redraws) applies look(room):
+fur, pattern (tabby stripes, calico patches, points), eye colours (odd eyes), ear style (folded), tail style
+(pom-pom bobtail, fluffy), accessory (glasses, daisy, crown, scarf, petal) drawn small and cute in every state.
+GameScreen (`res://scripts/ui/game_screen.gd`): after the board is set, mark the guest cat view
+(signature_room = room). Finale: after the RoomOwnerCard closes, show a new `SignatureCard`
+(`res://scripts/ui/signature_card.gd`, class SignatureCard extends Control, `open(room_index)`, signal closed): a
+card flips over revealing the signature cat (a CatView with signature_room set, sleeping), its name
+tr(name_key), the line tr("SIG_NEW_FRIEND") (A new friend joins your album! / Yeni bir dost albüme katıldı!),
+then on tap / button it shrinks and flies to the top-right corner and closes; only then the result card.
+SignatureCats.mark_won(room) when the finale is solved. reduce_motion: no flip/flight, plain fade.
+Strings (en/tr): SIG_1..SIG_24 (names from design EK B NADİR list; tr names as written; en: keep proper names
+like Pamuk, Tarçın -> Cinnamon, Profesör -> Professor, Papatya -> Daisy, Kutu Kral -> Box King, Kardan ->
+Snowy, Dalga -> Wave, Van Kedisi -> Van Cat, Sakura), SIG_NEW_FRIEND.
+
+## Tests
+- tests/test_board_decor.gd (decor16): every floor style and obstacle style draws in a BoardView for rooms 0..8,
+  day and night, small and large cells, without errors; BoardView creates RoomEffects and passes the room effect.
+- tests/test_room_effects.gd (effects16): each effect sets up, runs, stays inside the board rect, stops for &"",
+  no processing under reduce_motion.
+- tests/test_room_art.gd (menuA16, covers all 7 classes): draw every room at stages 1,10,20,30,40,50 day/night.
+- tests/test_room_sound.gd (sound16): voice() for every instrument gives a valid stream; music in rooms 0..8
+  reports the right instrument; percussion only in the rooms that have it; ambience follows the room; piano room
+  sequence unchanged.
+- tests/test_signature.gd (signature16): look() for rooms 0..23, guest index deterministic and NORMAL, has_won /
+  mark_won with a temp save, SignatureCard open/close/closed, CatView draws every signature look in all states.
+
+### Day 16 implementation notes (chef)
+- Antigravity hit its quota mid-day; the same sub-tasks were continued by Claude subagents and then by
+  Antigravity continuation agents (sound16b, decor16b, menuA16b, menuB16b).
+- Audio warm-up runs in the background; `_finish_warm_tasks(cancel)` only bumps the generation when cancelling,
+  so finished warm-ups are kept.
+- room_art_kyoto `_hill_poly` clamps the hill height to a small positive minimum: the two sines could dip below
+  the base line and the self-crossing polygon failed to triangulate.
+- tests/test_obstacles.gd uses room 12 as the unthemed fallback room (rooms 0..8 are themed now).
+- Rooms 10+ still use the Living Room look; their themes come on later days.

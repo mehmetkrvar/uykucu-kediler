@@ -159,3 +159,28 @@ INTRO_MIRROR_TEXT,Their blankets must mirror each other across the dotted middle
 RULE_MIRROR,Their blankets must mirror each other across the dotted middle line.,İki ayna kedinin battaniyeleri ortadaki çizgiye göre birbirinin aynısı olmalı.
 RULE_NORMAL,The number is the blanket's size.,"Sayı, battaniyenin kaç kare olacağını söyler."
 RULE_MOTHER,Her kitten's blanket must touch hers.,Yavrusunun battaniyesi onunkine değmeli.
+SIG_1,Pamuk,Pamuk
+SIG_2,Cinnamon,Tarçın
+SIG_3,Professor,Profesör
+SIG_4,Daisy,Papatya
+SIG_5,Box King,Kutu Kral
+SIG_6,Snowy,Kardan
+SIG_7,Wave,Dalga
+SIG_8,Van Cat,Van Kedisi
+SIG_9,Sakura,Sakura
+SIG_10,Beret,Bereli
+SIG_11,Sand,Kum
+SIG_12,Moss,Yosun
+SIG_13,Mask,Maske
+SIG_14,Ankara Cat,Ankara Kedisi
+SIG_15,Smoke,Duman
+SIG_16,Jewel,Mücevher
+SIG_17,Speckle,Benek
+SIG_18,Aurora,Aurora
+SIG_19,Ticket,Bilet
+SIG_20,Lantern,Fener
+SIG_21,Cloudpuff,Pamukbulut
+SIG_22,Constellation,Takımyıldız
+SIG_23,Astronaut,Astronot
+SIG_24,Lullaby,Ninni
+SIG_NEW_FRIEND,A new friend joins your album!,Yeni bir dost albüme katıldı!
