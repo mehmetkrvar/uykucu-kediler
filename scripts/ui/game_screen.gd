@@ -9,6 +9,7 @@ extends Control
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const LevelEndSceneScript = preload("res://scripts/ui/level_end_scene.gd")
 const RuleTipScript = preload("res://scripts/ui/rule_tip.gd")
+const RewardsScript = preload("res://scripts/core/rewards.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -42,6 +43,7 @@ var won: bool = false
 var session: LevelSession = null   # play time and counters of this attempt (saved with the board)
 var _played_level: int = 0
 var _help: int = 0   # Day 13 invisible help level this board was built with
+var _reward: Dictionary = {}   # Day 17: fish reward granted on solve (empty for debug / unrewarded)
 var owner_card: RoomOwnerCard = null
 var _owner_card_done: bool = false
 var signature_card: SignatureCard = null   # Day 16: the room's signature cat joins the album (finale)
@@ -330,6 +332,7 @@ static func _resume_matches(saved: Variant, n: int) -> bool:
 func _load_level() -> void:
 	_hide_rule_tip()
 	_reset_cat_moods()
+	_reward = {}
 	_last_cat_sleep_sfx_ms = -CAT_SLEEP_SFX_COOLDOWN_MS
 	if level_end_scene != null:
 		level_end_scene.clear()
@@ -808,9 +811,16 @@ func _on_level_solved() -> void:
 		Progress.record_completion(level, _played_level, session)
 		if level.tag == "finale":
 			SignatureCats.mark_won(Rooms.room_index(_played_level))   # Day 16: the signature cat joins the album
+		var help_on: bool = bool(SaveManager.get_value("settings.show_mistakes", false)) \
+				or bool(SaveManager.get_value("settings.sure_glow", false))
+		var hints_used: int = session.hints_used if session != null else 0
+		var perfect: bool = RewardsScript.is_perfect(hints_used, help_on)
+		_reward = RewardsScript.grant(_played_level, level.tag, perfect)
 		var next_help: int = InvisibleHelp.update_after(_played_level, level.tier, session)
 		LevelRepository.prebuild(_played_level + 1, next_help)
 		GameState.complete_level()
+	else:
+		_reward = {}
 	_refresh_buttons()
 	var order: Array[CatData] = _sorted_cats()
 	for i: int in order.size():
@@ -886,6 +896,7 @@ func _show_complete_overlay() -> void:
 	_hide_rule_tip()
 	# Design 8.6: a room finale first shows the room owner's thank-you card.
 	if level != null and level.tag == "finale" and _played_level > 0 and not _owner_card_done and owner_card != null:
+		_play_sfx(&"room_final")
 		owner_card.open(Rooms.room_index(_played_level))
 		return
 	# Day 16: then the signature cat card flips over; the result card only after it flew away.
@@ -893,10 +904,19 @@ func _show_complete_overlay() -> void:
 			and signature_card != null:
 		signature_card.open(Rooms.room_index(_played_level))
 		return
+	var tag: String = level.tag if level != null else ""
+	if tag == "big_bed":
+		complete_overlay.set_headline("BIG_BED_DONE")
+	elif tag == "finale":
+		var room: int = Rooms.room_index(_played_level if _played_level > 0 else GameState.current_level)
+		complete_overlay.set_headline("RESULT_ROOM_ASLEEP", tr(Rooms.room_name_key(room)))
+	else:
+		complete_overlay.set_headline("")
+	complete_overlay.set_reward(_reward)
 	var extra: PackedStringArray = PackedStringArray()
-	if level != null and level.tag == "peak":
+	if tag == "peak":
 		extra.append("PEAK_DONE")
-	if level != null and (level.tag == "big_bed" or level.tag == "finale"):
+	if tag == "big_bed" or tag == "finale":
 		extra.append("REWARD_X3")
 	complete_overlay.set_extra(extra)
 	complete_overlay.open(_played_level, _level_title(), session.elapsed_ms if session != null else -1)

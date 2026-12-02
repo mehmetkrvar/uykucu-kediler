@@ -15,10 +15,11 @@ extends Node
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const RewardsScript = preload("res://scripts/core/rewards.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const IDLE_GLOW_SEC: float = 90.0
-const FISH_PRICE: int = 60
+const FISH_PRICE: int = RewardsScript.HINT_PRICE
 
 const MIN_IDLE_WAIT_SEC: float = 0.01
 const CARD_CORNER_RADIUS: int = 32

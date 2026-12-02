@@ -184,3 +184,7 @@ SIG_22,Constellation,Takımyıldız
 SIG_23,Astronaut,Astronot
 SIG_24,Lullaby,Ninni
 SIG_NEW_FRIEND,A new friend joins your album!,Yeni bir dost albüme katıldı!
+RESULT_PERFECT,Perfect! Solved without hints.,Mükemmel! İpucusuz çözdün.
+RESULT_PERFECT_BONUS,+%d perfect,+%d mükemmel
+RESULT_ROOM_ASLEEP,%s is asleep!,%s uyudu!
+RESULT_FISH,+%d,+%d

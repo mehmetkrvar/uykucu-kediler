@@ -9,6 +9,7 @@ extends Control
 ## resumes, design 11.1) and a tier chip for the level behind PLAY when it is already built.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -25,8 +26,7 @@ const ROOM_NAME_FONT_SIZE: int = 34
 const ROOM_PROGRESS_FONT_SIZE: int = 26
 const TIER_FONT_SIZE: int = 24
 const FISH_FONT_SIZE: int = 30
-const FISH_DOT_SIZE: float = 24.0
-const FISH_DOT_BLANKET_INDEX: int = 4
+const FISH_ICON_SIZE: Vector2 = Vector2(30.0, 22.0)
 const TIER_CHIP_BLANKET_INDEX: int = 2
 const TIER_POLL_SEC: float = 1.0
 const PRESS_SCALE: float = 0.96
@@ -54,7 +54,7 @@ var shown_tier: int = 0
 
 var _background: ColorRect
 var _fish_counter: PanelContainer
-var _fish_badge: Panel
+var _fish_badge: FishIconScript
 var _room_art: _RoomArt
 var _tier_timer: Timer
 var _press_tween: Tween
@@ -140,9 +140,9 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	fish_row.add_theme_constant_override("separation", 12)
 	_fish_counter.add_child(fish_row)
 
-	_fish_badge = Panel.new()
+	_fish_badge = FishIconScript.new()
 	_fish_badge.name = "FishBadge"
-	_fish_badge.custom_minimum_size = Vector2(FISH_DOT_SIZE, FISH_DOT_SIZE)
+	_fish_badge.custom_minimum_size = FISH_ICON_SIZE
 	_fish_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_fish_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fish_row.add_child(_fish_badge)
@@ -459,11 +459,8 @@ func _apply_palette() -> void:
 	fish_pill_style.content_margin_bottom = 14.0
 	_fish_counter.add_theme_stylebox_override("panel", fish_pill_style)
 
-	var badge_color: Color = Palette.blanket_color(FISH_DOT_BLANKET_INDEX)
-	var badge_style: StyleBoxFlat = _make_rounded_box(
-		badge_color, int(FISH_DOT_SIZE * 0.5), badge_color.darkened(0.12), 2,
-		Color(text_col.r, text_col.g, text_col.b, 0.0), 0, Vector2.ZERO)
-	_fish_badge.add_theme_stylebox_override("panel", badge_style)
+	if _fish_badge != null:
+		_fish_badge.queue_redraw()
 
 	# Room card: soft rounded panel with the vignette framed inside it.
 	var card_style: StyleBoxFlat = _make_rounded_box(

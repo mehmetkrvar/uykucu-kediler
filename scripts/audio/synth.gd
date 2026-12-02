@@ -964,6 +964,391 @@ static func knock(variant: int = 0) -> AudioStreamWAV:
 	return _encode_wav(buf, peak, false)
 
 
+## Short bubbly water-drop "bloop" for flying fish rewards (4 deterministic variants, 95-125 ms).
+## Rising pentatonic-friendly sine sweep with a tiny soft 2nd harmonic and 3-pole low-passed droplet breath.
+static func fish_fly(variant: int = 0) -> AudioStreamWAV:
+	var idx: int = posmod(variant, 4)
+	var dur: float = 0.105
+	var f0: float = 440.0       # A4 -> G5
+	var f1: float = 783.99
+	var seed_val: int = 0x46495300
+	if idx == 1:
+		dur = 0.095
+		f0 = 523.25             # C5 -> A5
+		f1 = 880.0
+		seed_val = 0x46495301
+	elif idx == 2:
+		dur = 0.115
+		f0 = 587.33             # D5 -> C6
+		f1 = 1046.5
+		seed_val = 0x46495302
+	elif idx == 3:
+		dur = 0.125
+		f0 = 659.25             # E5 -> D6
+		f1 = 1174.66
+		seed_val = 0x46495303
+
+	var n: int = maxi(8, roundi(dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var fi: int = mini(n >> 2, roundi(MIN_FADE_IN_SEC * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.022 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+	var inv_span: float = 1.0 / float(n - 1)
+	var df: float = f1 - f0
+
+	var body_env: float = 1.0
+	var body_mul: float = exp(-2.8 * INV_RATE / dur)
+	var h2_env: float = 1.0
+	var h2_mul: float = exp(-9.5 * INV_RATE / dur)
+
+	# Tiny 3-pole low-passed liquid meniscus warmth (no hiss above ~1.05 kHz).
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * 1050.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 260.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	for _w: int in range(32):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (w0 - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+	var drop_env: float = 1.0
+	var drop_mul: float = exp(-INV_RATE / 0.014)
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var splash: float = (lp3 - hp) * drop_env * 0.08
+		drop_env *= drop_mul
+
+		var t_norm: float = float(i) * inv_span
+		# Smooth accelerating pitch rise like a pinching water bubble.
+		var cur_hz: float = f0 + df * (0.28 * t_norm + 0.72 * t_norm * t_norm)
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var h2_gain: float = _harmonic_gain(cur_hz * 2.0, 0.14, 2400.0) * h2_env
+		var tone: float = (s1 + h2_gain * s2) * body_env
+		body_env *= body_mul
+		h2_env *= h2_mul
+
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (tone + splash) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Tiny happy meow-like formant glide + soft pentatonic sparkle chime (~0.60-0.64 s, 2 variants).
+static func cat_unlock(variant: int = 0) -> AudioStreamWAV:
+	var idx: int = posmod(variant, 2)
+	var dur: float = 0.60 if idx == 0 else 0.64
+	var meow_dur: float = 0.33 if idx == 0 else 0.35
+	var f_start: float = 500.0 if idx == 0 else 540.0
+	var f_peak: float = 720.0 if idx == 0 else 780.0
+	var f_end: float = 560.0 if idx == 0 else 605.0
+	var vib_hz: float = 24.0 if idx == 0 else 26.0
+	var seed_val: int = 0x43415400 if idx == 0 else 0x43415401
+
+	var n: int = maxi(16, roundi(dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	buf.fill(0.0)
+
+	# 1) Tiny formant-shaped meow ("me-ow") with soft 3-pole low-passed breath warmth.
+	var meow_n: int = mini(n - 4, maxi(8, roundi(meow_dur * float(MIX_RATE))))
+	var m_att: int = clampi(roundi(0.032 * float(MIX_RATE)), 1, meow_n >> 1)
+	var m_rel: int = clampi(roundi(0.085 * float(MIX_RATE)), 1, meow_n - m_att)
+	var m_rel_start: int = meow_n - m_rel
+	var inv_m_att: float = 1.0 / float(m_att)
+	var inv_m_rel: float = 1.0 / float(m_rel)
+	var inv_m_span: float = 1.0 / float(maxi(1, meow_n - 1))
+
+	var w_vib: float = TAU * vib_hz * INV_RATE
+	var a_vib: float = 2.0 * cos(w_vib)
+	var vib_0: float = 0.0
+	var vib_1: float = sin(w_vib)
+
+	var rng: int = _init_rng(seed_val)
+	var a_lp: float = 1.0 - exp(-TAU * 1350.0 * INV_RATE)
+	var a_hp: float = 1.0 - exp(-TAU * 360.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	var lp3: float = 0.0
+	var hp: float = 0.0
+	for _w: int in range(32):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (w0 - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+
+	var phase: float = 0.0
+	for i: int in range(meow_n):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += a_lp * (white - lp1)
+		lp2 += a_lp * (lp1 - lp2)
+		lp3 += a_lp * (lp2 - lp3)
+		hp += a_hp * (lp3 - hp)
+		var breath: float = lp3 - hp
+
+		var m_u: float = float(i) * inv_m_span
+		var cur_hz: float
+		if m_u < 0.42:
+			var r_u: float = m_u / 0.42
+			cur_hz = f_start + (f_peak - f_start) * (r_u * (2.0 - r_u))
+		else:
+			var d_u: float = (m_u - 0.42) / 0.58
+			cur_hz = f_peak + (f_end - f_peak) * (d_u * d_u * (3.0 - 2.0 * d_u))
+		cur_hz *= 1.0 + 0.009 * vib_0
+
+		# Vowel opening arch: mouth opens from "m" -> "ee/aa" -> closes to "oo".
+		var vowel: float = 4.0 * m_u * (1.0 - m_u)
+		var f_formant: float = 1050.0 + 800.0 * vowel
+		var d1_f: float = (cur_hz - f_formant) / 460.0
+		var d2_f: float = (cur_hz * 2.0 - f_formant) / 460.0
+		var d3_f: float = (cur_hz * 3.0 - f_formant) / 460.0
+		var d4_f: float = (cur_hz * 4.0 - f_formant) / 460.0
+
+		var w1: float = 0.58 + 0.42 / (1.0 + d1_f * d1_f)
+		var w2: float = _harmonic_gain(cur_hz * 2.0, 0.30 + 0.52 / (1.0 + d2_f * d2_f), 2500.0)
+		var w3: float = _harmonic_gain(cur_hz * 3.0, 0.14 + 0.36 / (1.0 + d3_f * d3_f), 2500.0)
+		var w4: float = _harmonic_gain(cur_hz * 4.0, 0.05 + 0.16 / (1.0 + d4_f * d4_f), 2400.0)
+
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var c2: float = 2.0 * c1 * c1 - 1.0
+		var s3: float = s2 * c1 + c2 * s1
+		var s4: float = 2.0 * s2 * c2
+		var voiced: float = w1 * s1 + w2 * s2 + w3 * s3 + w4 * s4
+
+		var m_env: float = 1.0
+		if i < m_att:
+			var u: float = float(i) * inv_m_att
+			m_env = u * u
+		elif i >= m_rel_start:
+			var u: float = float(meow_n - 1 - i) * inv_m_rel
+			m_env = u * u
+
+		buf[i] += (voiced + 0.06 * breath) * m_env * 0.68
+
+		phase += TAU * cur_hz * INV_RATE
+		var nv: float = a_vib * vib_1 - vib_0
+		vib_0 = vib_1
+		vib_1 = nv
+
+	# 2) Three ascending pentatonic sparkle chime tines blooming as the meow resolves.
+	var offsets: Array[float] = [0.18, 0.255, 0.33]
+	var steps: Array[int] = [5, 7, 8]
+	if idx == 1:
+		offsets[0] = 0.19
+		offsets[1] = 0.27
+		offsets[2] = 0.35
+		steps[0] = 6
+		steps[1] = 8
+		steps[2] = 9
+	var gains: Array[float] = [0.54, 0.48, 0.42]
+
+	for c_idx: int in range(3):
+		var start: int = clampi(roundi(offsets[c_idx] * float(MIX_RATE)), 0, n - 4)
+		var t_len: int = n - start
+		var t_hz: float = pentatonic_hz(steps[c_idx])
+		var t_gain: float = gains[c_idx]
+
+		var d1: float = 11.0
+		var w1_c: float = TAU * t_hz * INV_RATE
+		var r1: float = exp(-d1 * INV_RATE)
+		var a1: float = 2.0 * r1 * cos(w1_c)
+		var b1: float = r1 * r1
+		var y1_0: float = 0.0
+		var y1_1: float = r1 * sin(w1_c)
+
+		var hz_sh: float = minf(t_hz * 1.0028, MAX_PARTIAL_HZ)
+		var amp_sh: float = 0.20 if (t_hz * 1.0028 < MAX_PARTIAL_HZ) else 0.0
+		var w_sh: float = TAU * hz_sh * INV_RATE
+		var r_sh: float = exp(-(d1 * 1.12) * INV_RATE)
+		var a_sh: float = 2.0 * r_sh * cos(w_sh)
+		var b_sh: float = r_sh * r_sh
+		var ysh_0: float = 0.0
+		var ysh_1: float = amp_sh * r_sh * sin(w_sh)
+
+		var hz2_raw: float = t_hz * 2.0
+		var amp2: float = _harmonic_gain(hz2_raw, 0.16, 2500.0)
+		var w2_c: float = TAU * minf(hz2_raw, MAX_PARTIAL_HZ) * INV_RATE
+		var r2: float = exp(-(d1 * 2.2) * INV_RATE)
+		var a2: float = 2.0 * r2 * cos(w2_c)
+		var b2: float = r2 * r2
+		var y2_0: float = 0.0
+		var y2_1: float = amp2 * r2 * sin(w2_c)
+
+		var fi: int = mini(t_len >> 2, roundi(0.010 * float(MIX_RATE)))
+		var inv_fi: float = 1.0 / float(maxi(1, fi))
+		for k: int in range(t_len):
+			var env_t: float = 1.0
+			if k < fi:
+				var u: float = float(k) * inv_fi
+				env_t = u * u
+			buf[start + k] += (y1_0 + ysh_0 + y2_0) * t_gain * env_t
+			var n1: float = a1 * y1_1 - b1 * y1_0
+			y1_0 = y1_1
+			y1_1 = n1
+			var n_sh: float = a_sh * ysh_1 - b_sh * ysh_0
+			ysh_0 = ysh_1
+			ysh_1 = n_sh
+			var n2: float = a2 * y2_1 - b2 * y2_0
+			y2_0 = y2_1
+			y2_1 = n2
+
+	var fo: int = mini(n >> 2, roundi(0.035 * float(MIX_RATE)))
+	if fo > 0:
+		var inv_fo: float = 1.0 / float(fo)
+		var fstart: int = n - fo
+		for i: int in range(fo):
+			var u: float = float(fo - 1 - i) * inv_fo
+			buf[fstart + i] *= u * u
+
+	return _to_wav(buf, false)
+
+
+## Short nostalgic music-box melody for room finales (6 pentatonic notes + soft resolving chord, ~1.80 s).
+static func room_final() -> AudioStreamWAV:
+	var dur: float = 1.80
+	var n: int = maxi(16, roundi(dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	buf.fill(0.0)
+
+	# 6-note C-major pentatonic cadence (E5 - G5 - A5 - C6 - G5 - C6) plus soft C5/E5 harmony on the final note.
+	var note_times: Array[float] = [0.00, 0.21, 0.42, 0.64, 0.88, 1.10, 1.10, 1.10]
+	var note_steps: Array[int] = [2, 3, 4, 5, 3, 5, 0, 2]
+	var note_durs: Array[float] = [0.62, 0.62, 0.64, 0.68, 0.64, 0.70, 0.70, 0.70]
+	var note_gains: Array[float] = [0.78, 0.84, 0.90, 0.96, 0.78, 1.00, 0.36, 0.26]
+
+	for idx: int in range(note_times.size()):
+		var start: int = clampi(roundi(note_times[idx] * float(MIX_RATE)), 0, n - 4)
+		var safe_dur: float = maxf(note_durs[idx], 0.06)
+		var t_len: int = mini(n - start, maxi(8, roundi(safe_dur * float(MIX_RATE))))
+		var safe_hz: float = clampf(pentatonic_hz(note_steps[idx]), 160.0, MAX_PARTIAL_HZ * 0.45)
+		var gain: float = note_gains[idx]
+
+		var d1: float = 4.2 / safe_dur
+		var w1: float = TAU * safe_hz * INV_RATE
+		var r1: float = exp(-d1 * INV_RATE)
+		var a1: float = 2.0 * r1 * cos(w1)
+		var b1: float = r1 * r1
+		var y1_0: float = 0.0
+		var y1_1: float = r1 * sin(w1)
+
+		var hz_sh: float = minf(safe_hz * 1.0018, MAX_PARTIAL_HZ)
+		var amp_sh: float = 0.15 if (safe_hz * 1.0018 < MAX_PARTIAL_HZ) else 0.0
+		var w_sh: float = TAU * hz_sh * INV_RATE
+		var r_sh: float = exp(-(d1 * 1.08) * INV_RATE)
+		var a_sh: float = 2.0 * r_sh * cos(w_sh)
+		var b_sh: float = r_sh * r_sh
+		var ysh_0: float = 0.0
+		var ysh_1: float = amp_sh * r_sh * sin(w_sh)
+
+		var hz2_raw: float = safe_hz * 2.0
+		var amp2: float = _harmonic_gain(hz2_raw, 0.24, 2600.0)
+		var w2: float = TAU * minf(hz2_raw, MAX_PARTIAL_HZ) * INV_RATE
+		var r2: float = exp(-(d1 * 1.9) * INV_RATE)
+		var a2: float = 2.0 * r2 * cos(w2)
+		var b2: float = r2 * r2
+		var y2_0: float = 0.0
+		var y2_1: float = amp2 * r2 * sin(w2)
+
+		var hz3_raw: float = safe_hz * 3.0
+		var amp3: float = _harmonic_gain(hz3_raw, 0.09, 2500.0)
+		var w3: float = TAU * minf(hz3_raw, MAX_PARTIAL_HZ) * INV_RATE
+		var r3: float = exp(-(d1 * 3.1) * INV_RATE)
+		var a3: float = 2.0 * r3 * cos(w3)
+		var b3: float = r3 * r3
+		var y3_0: float = 0.0
+		var y3_1: float = amp3 * r3 * sin(w3)
+
+		var hz4_raw: float = safe_hz * 4.18
+		var amp4: float = 0.035 if hz4_raw < 3400.0 else 0.0
+		var w4: float = TAU * minf(hz4_raw, MAX_PARTIAL_HZ) * INV_RATE
+		var r4: float = exp(-(d1 * 6.5) * INV_RATE)
+		var a4: float = 2.0 * r4 * cos(w4)
+		var b4: float = r4 * r4
+		var y4_0: float = 0.0
+		var y4_1: float = amp4 * r4 * sin(w4)
+
+		var fi: int = mini(t_len >> 2, roundi(MIN_FADE_IN_SEC * float(MIX_RATE)))
+		var fo_n: int = mini(t_len >> 2, roundi(0.025 * float(MIX_RATE)))
+		var fstart_n: int = t_len - fo_n
+		var inv_fi: float = 1.0 / float(maxi(1, fi))
+		var inv_fo_n: float = 1.0 / float(maxi(1, fo_n))
+
+		for k: int in range(t_len):
+			var env: float = 1.0
+			if k < fi:
+				var u: float = float(k) * inv_fi
+				env = u * u
+			elif k >= fstart_n:
+				var u: float = float(t_len - 1 - k) * inv_fo_n
+				env = u * u
+			buf[start + k] += (y1_0 + ysh_0 + y2_0 + y3_0 + y4_0) * gain * env
+			var n1: float = a1 * y1_1 - b1 * y1_0
+			y1_0 = y1_1
+			y1_1 = n1
+			var n_sh: float = a_sh * ysh_1 - b_sh * ysh_0
+			ysh_0 = ysh_1
+			ysh_1 = n_sh
+			var n2: float = a2 * y2_1 - b2 * y2_0
+			y2_0 = y2_1
+			y2_1 = n2
+			var n3: float = a3 * y3_1 - b3 * y3_0
+			y3_0 = y3_1
+			y3_1 = n3
+			var n4: float = a4 * y4_1 - b4 * y4_0
+			y4_0 = y4_1
+			y4_1 = n4
+
+	var fo: int = mini(n >> 2, roundi(0.055 * float(MIX_RATE)))
+	if fo > 0:
+		var inv_fo: float = 1.0 / float(fo)
+		var fstart: int = n - fo
+		for i: int in range(fo):
+			var u: float = float(fo - 1 - i) * inv_fo
+			buf[fstart + i] *= u * u
+
+	return _to_wav(buf, false)
+
+
 static func _harmonic_gain(freq: float, base_gain: float, rolloff_hz: float) -> float:
 	if freq >= MAX_PARTIAL_HZ:
 		return 0.0

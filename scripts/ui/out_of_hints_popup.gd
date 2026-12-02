@@ -9,9 +9,12 @@ extends Control
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const RewardsScript = preload("res://scripts/core/rewards.gd")
+const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
-const DEFAULT_FISH_PRICE: int = 60
+const DEFAULT_FISH_PRICE: int = RewardsScript.HINT_PRICE
+const FISH_ICON_SIZE: Vector2 = Vector2(28.0, 20.0)
 const BUTTON_CORNER_RADIUS: int = 28
 const CARD_CORNER_RADIUS: int = 32
 const CORNER_DETAIL: int = 12
@@ -32,6 +35,8 @@ var card: PanelContainer = null
 var title_label: Label = null
 var watch_button: Button = null
 var buy_button: Button = null
+var buy_fish_icon: FishIconScript = null
+var buy_label: Label = null
 var close_button: Button = null
 
 var _ui_built: bool = false
@@ -227,6 +232,29 @@ func _ensure_ui() -> void:
 	buy_button.pressed.connect(_on_buy_pressed)
 	card_vbox.add_child(buy_button)
 
+	var buy_row: HBoxContainer = HBoxContainer.new()
+	buy_row.name = "BuyRow"
+	buy_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	buy_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	buy_row.add_theme_constant_override("separation", 10)
+	buy_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	buy_button.add_child(buy_row)
+
+	buy_fish_icon = FishIconScript.new()
+	buy_fish_icon.name = "FishIcon"
+	buy_fish_icon.custom_minimum_size = FISH_ICON_SIZE
+	buy_fish_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	buy_fish_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	buy_row.add_child(buy_fish_icon)
+
+	buy_label = Label.new()
+	buy_label.name = "BuyLabel"
+	buy_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	buy_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	buy_label.add_theme_font_size_override("font_size", BUTTON_FONT_SIZE)
+	buy_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	buy_row.add_child(buy_label)
+
 	close_button = Button.new()
 	close_button.name = "CloseButton"
 	close_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -328,7 +356,9 @@ func _refresh_texts() -> void:
 		watch_button.text = "%s (%s)" % [tr("WATCH_AD_HINT"), tr("SOON")]
 		watch_button.disabled = true
 	if buy_button != null:
-		buy_button.text = _format_tr("BUY_HINT", _fish_price)
+		buy_button.text = ""
+	if buy_label != null:
+		buy_label.text = _format_tr("BUY_HINT", _fish_price)
 	if close_button != null:
 		close_button.text = tr("CLOSE")
 
@@ -336,8 +366,20 @@ func _refresh_texts() -> void:
 func _refresh_buy_state() -> void:
 	if buy_button != null:
 		buy_button.disabled = _current_fish() < _fish_price
+		var buy_text_col: Color = _palette_color("bg") if _is_night_mode() else _palette_color("text")
+		_refresh_buy_visuals(buy_text_col)
 	if watch_button != null:
 		watch_button.disabled = true
+
+
+func _refresh_buy_visuals(base_text_col: Color) -> void:
+	var is_disabled: bool = buy_button != null and buy_button.disabled
+	if buy_label != null:
+		var col: Color = Color(base_text_col.r, base_text_col.g, base_text_col.b, 0.45) if is_disabled else base_text_col
+		buy_label.add_theme_color_override("font_color", col)
+	if buy_fish_icon != null:
+		buy_fish_icon.modulate.a = 0.55 if is_disabled else 1.0
+		buy_fish_icon.queue_redraw()
 
 
 func _current_fish() -> int:
@@ -437,6 +479,7 @@ func _apply_palette() -> void:
 			shadow_col,
 			20.0
 		)
+		_refresh_buy_visuals(buy_text_col)
 
 	if close_button != null:
 		_apply_button_palette(close_button, grid_col, border_col, text_col, shadow_col, 20.0)

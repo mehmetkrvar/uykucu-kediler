@@ -215,7 +215,7 @@ func _on_close_pressed() -> void:
 
 func _on_flip_middle() -> void:
 	_show_face(true)
-	_play_sfx(&"cat_sleep")
+	_play_sfx(&"cat_unlock")
 
 
 func _show_face(face: bool) -> void:

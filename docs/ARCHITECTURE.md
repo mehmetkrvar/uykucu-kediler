@@ -1491,3 +1491,95 @@ Snowy, Dalga -> Wave, Van Kedisi -> Van Cat, Sakura), SIG_NEW_FRIEND.
   the base line and the self-crossing polygon failed to triangulate.
 - tests/test_obstacles.gd uses room 12 as the unthemed fallback room (rooms 0..8 are themed now).
 - Rooms 10+ still use the Living Room look; their themes come on later days.
+
+---
+
+# Day 17 — Fish economy and the result card
+
+Goal (design 14.1-14.4, 15.3, 15.5, 17.5, 18.3 fish_fly / cat_unlock / room_final, EK F): every finished journey
+level pays fish once (10, Big Bed 30, Room Finale 150, +5 Perfect), the result card shows the reward with fish
+flying into a counter, the Perfect badge, special headlines, and the fish icon replaces the plain dot everywhere.
+No ads, no rewarded video (Day 25), no daily puzzle (Day 18). Gameplay, generator, solver and hints are unchanged.
+
+## Rewards (chef, written) — `res://scripts/core/rewards.gd`, `class_name Rewards` (static)
+Constants LEVEL_FISH 10, PERFECT_BONUS 5, BIG_BED_FISH 30, FINALE_FISH 150, DAILY_FISH 25, HINT_PRICE 60,
+STARTING_FISH 100, STARTING_HINTS 3. `base_for_tag(tag) -> int`; `is_perfect(hints_used, help_on) -> bool`
+(no paid hint — the free first nudge does not count — and settings.show_mistakes / settings.sure_glow off);
+`compute(tag, perfect) -> {base, perfect, bonus, total, tag}`; `can_grant(number) -> bool`;
+`grant(number, tag, perfect) -> compute(...) + {granted: bool, fish_before: int}` pays a level at most once
+(save "rewarded_level"), updates "perfect_streak" and stats.fish_earned, adds fish through GameState.add_fish;
+`perfect_streak() -> int`. Read it; do not change it (report needed changes).
+
+## FishIcon (chef, written) — `res://scripts/ui/fish_icon.gd`, `class_name FishIcon extends Control`
+Vector fish, mouse ignored, night aware. Props `tint: Color` (alpha 0 = palette), `flip: bool`. Static
+`draw_fish(ci: CanvasItem, rect: Rect2, body: Color, ink: Color, face_left := false)` for drawing fish anywhere
+(flying fish). `body_color()`, `ink_color()`. Read it; do not change it.
+
+## Result card (agent: result17) — `res://scripts/ui/level_complete_overlay.gd` (LevelCompleteOverlay)
+Keep the class, signals next_pressed / menu_pressed, open(level_number, title_text, time_ms), close(), set_extra,
+format_time, the fade-in, palette and reduce_motion handling, safe area, button sizes (NEXT 112, MENU 96).
+New API:
+- `set_reward(reward: Dictionary) -> void` (call before open). Keys as returned by Rewards.grant. Empty
+  dictionary = no reward row and no counter (old look). granted == false = no reward row, counter shows the
+  current fish without counting.
+- `set_headline(key: String, arg: String = "") -> void` (call before open): headline uses tr(key), with
+  arg formatted in when the text has %s. Default (never called / empty key) RESULT_ALL_ASLEEP. Re-translates.
+- `skip_animation() -> void` finishes every running count/flight at once (final numbers shown).
+- `is_animating() -> bool`.
+- Read-only for tests: `reward_row: Control` (null when hidden or not built), `perfect_label: Label`,
+  `fish_counter_label: Label`, `flying_count() -> int` (fish currently in the air).
+Layout: a fish counter pill (FishIcon 36 px + Label) in the top-right of the safe area on the overlay (outside
+the card). In the card, below title/time: when reward.perfect a Perfect line (tr RESULT_PERFECT) with a small
+drawn star; extra lines as today; then the reward row: FishIcon (44 px) + Label '+N' (base) and, when perfect,
+a small chip '+5' (tr RESULT_PERFECT_BONUS formatted with the bonus). All text from strings.csv, no text in art.
+Animation (reduce_motion off), after the fade-in: the '+N' label counts 0 -> base in 0.4 s, the perfect chip
+pops (scale 0.6 -> 1, 0.15 s), then F = clamp(total / 5, 3, 12) fish fly on curved (quadratic bezier, arc up)
+paths from the reward row to the counter pill, 0.07 s stagger, 0.55 s each, drawn with FishIcon.draw_fish in a
+full-rect child Control above the card (mouse ignored). On each landing the counter adds its share (the last
+one sets fish_before + total exactly), the pill pulses (scale 1.12, 0.12 s), Audio play_sfx("fish_fly") and
+Haptics.tick(). A tap on the backdrop or card while animating calls skip_animation(). NEXT and MENU work at any
+time (they call skip_animation first; never block or delay the player). reduce_motion: no counting and no
+flight, final numbers at once, one fish_fly sound.
+Strings (en, tr) added by result17 to strings.csv: RESULT_PERFECT (Perfect! Solved without hints. / Mükemmel!
+İpucusuz çözdün.), RESULT_PERFECT_BONUS (+%d perfect / +%d mükemmel), RESULT_ROOM_ASLEEP (%s is asleep! / %s
+uyudu!), RESULT_FISH (+%d / +%d). Existing BIG_BED_DONE, RESULT_ALL_ASLEEP, REWARD_X3, PEAK_DONE stay.
+
+## Wiring (agent: wire17) — `res://scripts/ui/game_screen.gd`, `res://scripts/ui/main_menu.gd`,
+`res://scripts/ui/out_of_hints_popup.gd`, `res://scripts/ui/hint_controller.gd`
+- GameScreen._on_level_solved: when _played_level > 0, before GameState.complete_level():
+  help_on = settings.show_mistakes or settings.sure_glow; perfect = Rewards.is_perfect(session.hints_used,
+  help_on); `_reward = Rewards.grant(_played_level, level.tag, perfect)`. Levels with _played_level <= 0 get no
+  reward (_reward = {}). Keep everything else in the solve flow.
+- GameScreen._show_complete_overlay: headline big_bed -> set_headline("BIG_BED_DONE"), finale ->
+  set_headline("RESULT_ROOM_ASLEEP", tr(Rooms.room_name_key(room))), else set_headline(""); then
+  complete_overlay.set_reward(_reward), existing set_extra, open. Owner card -> signature card -> result order stays.
+- GameScreen: finale solved also plays Audio sfx room_final when the owner card opens.
+- MainMenu: the fish counter's dot (_fish_badge, node name FishBadge) becomes a FishIcon (same node name, 30 x 22).
+- OutOfHintsPopup: a FishIcon (28 px) before the price on the buy button / price line; DEFAULT_FISH_PRICE =
+  Rewards.HINT_PRICE. HintController.FISH_PRICE = Rewards.HINT_PRICE.
+- tests/test_rewards.gd (temp save path like tests/test_assist.gd, never the player's save): compute and
+  base_for_tag for every tag, is_perfect, grant pays once (second grant granted=false, fish unchanged), perfect
+  streak counts and resets, stats.fish_earned, fish_before; GameState.fish and the saved fish match.
+
+## Sound (agent: sound17) — `res://scripts/audio/synth.gd`, `res://scripts/autoload/audio.gd`,
+`res://scripts/ui/signature_card.gd` (one call)
+New SFX ids with variants like the existing ones (deterministic, soft, 150 Hz - 3 kHz, phone friendly):
+fish_fly (4 variants: short bubbly 'bloop', a rising water-drop blip, 80-140 ms, pitch varies by variant;
+quiet enough to play 12 times in a row), cat_unlock (2 variants: tiny meow-like formant glide + sparkle
+chime, about 0.6 s), room_final (1 variant: short music-box melody, 5-7 notes, about 1.8 s, pentatonic).
+SignatureCard plays cat_unlock when the card flips to the cat face (instead of nothing new; keep its other sounds).
+tests/test_fish_sound.gd: every new id plays / gives a valid stream, variants differ, lengths in range, peak
+level under the existing loudest SFX.
+
+## Tests
+- tests/test_result_card.gd (result17): overlay with and without reward, granted false, perfect on/off
+  (perfect_label visible), headline keys (default, BIG_BED_DONE, RESULT_ROOM_ASLEEP with room name), animation
+  ends with the counter at fish_before + total, skip_animation, NEXT during animation emits next_pressed
+  immediately, reduce_motion shows final numbers with no flying fish, day and night, en and tr.
+- tests/test_rewards.gd (wire17), tests/test_fish_sound.gd (sound17).
+
+### Day 17 implementation notes (chef)
+- Players with an existing save start with rewarded_level 0: their next finished level is paid normally.
+- test_smoke solves a level on the real save, so it now also pays fish there; the chef runs it with the save
+  backed up and set to an early, non-finale level (a finale level opens the owner and signature cards first).
+- SignatureCard plays cat_unlock at the flip (was cat_sleep); GameScreen plays room_final when the owner card opens.

@@ -131,6 +131,9 @@ const SFX_IDS: Array[StringName] = [
 	&"obstacle_clink",
 	&"obstacle_leaf",
 	&"obstacle_knock",
+	&"fish_fly",
+	&"cat_unlock",
+	&"room_final",
 ]
 
 const AMBIENCE_KINDS: Array[StringName] = [
@@ -261,7 +264,8 @@ func play_sfx(id: StringName, pitch_step: int = -1) -> void:
 		if base_hz > 0.0 and target_hz > 0.0:
 			step_ratio = target_hz / base_hz
 
-	var jitter_pitch: float = _sfx_rng.randf_range(1.0 - SFX_PITCH_JITTER, 1.0 + SFX_PITCH_JITTER)
+	var pitch_jitter: float = 0.0 if id == &"room_final" else SFX_PITCH_JITTER
+	var jitter_pitch: float = _sfx_rng.randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter) if pitch_jitter > 0.0 else 1.0
 	var final_pitch: float = clampf(step_ratio * jitter_pitch, 0.25, 4.0)
 	var jitter_db: float = _sfx_rng.randf_range(-SFX_VOLUME_JITTER_DB, SFX_VOLUME_JITTER_DB)
 	var final_db: float = _sfx_base_db(id) + jitter_db
@@ -753,6 +757,16 @@ func _build_sfx_variants(id: StringName) -> Array:
 		&"obstacle_knock":
 			list.append(SynthScript.knock(0))
 			list.append(SynthScript.knock(1))
+		&"fish_fly":
+			list.append(SynthScript.fish_fly(0))
+			list.append(SynthScript.fish_fly(1))
+			list.append(SynthScript.fish_fly(2))
+			list.append(SynthScript.fish_fly(3))
+		&"cat_unlock":
+			list.append(SynthScript.cat_unlock(0))
+			list.append(SynthScript.cat_unlock(1))
+		&"room_final":
+			list.append(SynthScript.room_final())
 	return list
 
 
@@ -790,6 +804,12 @@ func _sfx_base_db(id: StringName) -> float:
 			return -7.0
 		&"obstacle_knock":
 			return -8.0
+		&"fish_fly":
+			return -10.5
+		&"cat_unlock":
+			return -6.0
+		&"room_final":
+			return -6.0
 	return -6.0
 
 
