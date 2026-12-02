@@ -70,6 +70,8 @@ var perfect_label: Label = null
 var fish_counter_label: Label = null
 
 var _extra_keys: PackedStringArray = PackedStringArray()
+var _extra_args: Dictionary = {}   # Day 18: extra key -> int, formatted into texts that have %d
+var _next_key: String = ""         # Day 18: NEXT button text key ("" = NEXT_LEVEL); reset by close()
 var _headline_key: String = ""
 var _headline_arg: String = ""
 var _reward: Dictionary = {}
@@ -166,6 +168,20 @@ func set_extra(keys: PackedStringArray) -> void:
 	_extra_keys = keys
 
 
+## Day 18: values for extra keys whose text has %d (e.g. {"DAILY_STREAK": 5}); {} clears.
+func set_extra_args(args: Dictionary) -> void:
+	_extra_args = args.duplicate()
+	if _ui_built and _is_open:
+		_refresh_texts()
+
+
+## Day 18: text key of the NEXT button ("" = NEXT_LEVEL). close() resets it.
+func set_next_key(key: String) -> void:
+	_next_key = key
+	if _ui_built:
+		_refresh_texts()
+
+
 ## Day 17: headline key for the next open() (empty = default RESULT_ALL_ASLEEP).
 ## When the translated pattern has %s and arg is non-empty, arg is formatted in (and re-translated).
 func set_headline(key: String, arg: String = "") -> void:
@@ -195,7 +211,8 @@ func set_reward(reward: Dictionary) -> void:
 	_reward_perfect = bool(_reward.get("perfect", false))
 	_reward_base = maxi(0, int(_reward.get("base", 0)))
 	var raw_bonus: int = maxi(0, int(_reward.get("bonus", 0)))
-	_reward_bonus = raw_bonus if _reward_perfect else 0
+	# Perfect: the '+5 perfect' chip. Day 18: a bonus without perfect (the daily weekly chest) shows '+N'.
+	_reward_bonus = raw_bonus
 	_reward_total = maxi(0, int(_reward.get("total", _reward_base + _reward_bonus)))
 	_has_explicit_fish_before = _reward.has("fish_before")
 	if _has_explicit_fish_before:
@@ -248,7 +265,7 @@ func open(level_number: int, title_text: String, time_ms: int = -1) -> void:
 	if _fish_pill != null:
 		_fish_pill.scale = Vector2.ONE
 	if _perfect_bonus_chip != null:
-		if will_animate_reward and _reward_perfect and _reward_bonus > 0:
+		if will_animate_reward and _reward_bonus > 0:
 			_perfect_bonus_chip.scale = Vector2(CHIP_POP_START_SCALE, CHIP_POP_START_SCALE)
 			_perfect_bonus_chip.modulate.a = 0.0
 		else:
@@ -278,6 +295,10 @@ func close() -> void:
 	_is_open = false
 	visible = false
 	modulate.a = 1.0
+	if not _next_key.is_empty():
+		_next_key = ""
+		if next_button != null:
+			next_button.text = tr("NEXT_LEVEL")
 	if _fish_pill != null:
 		_fish_pill.scale = Vector2.ONE
 		_fish_pill.visible = false
@@ -708,7 +729,7 @@ func _sync_reward_visibility() -> void:
 	var show_pill: bool = _is_open and _has_reward
 	var show_perfect: bool = _is_open and _has_reward and _reward_perfect
 	var show_reward_row: bool = _is_open and _has_reward and _reward_granted
-	var show_bonus_chip: bool = show_reward_row and _reward_perfect and _reward_bonus > 0
+	var show_bonus_chip: bool = show_reward_row and _reward_bonus > 0
 
 	if _top_spacer != null:
 		_top_spacer.custom_minimum_size = Vector2(0.0, TOP_PILL_CLEARANCE if show_pill else 0.0)
@@ -747,7 +768,7 @@ func _start_reward_sequence() -> void:
 	_reward_tween = create_tween()
 	_reward_tween.tween_method(_on_count_step, 0.0, float(_reward_base), COUNT_DURATION) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	if _reward_perfect and _reward_bonus > 0 and _perfect_bonus_chip != null:
+	if _reward_bonus > 0 and _perfect_bonus_chip != null:
 		_reward_tween.tween_callback(_prepare_perfect_chip_pivot)
 		_reward_tween.tween_property(_perfect_bonus_chip, "scale", Vector2.ONE, CHIP_POP_DURATION) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -989,7 +1010,10 @@ func _refresh_texts() -> void:
 	if extra_label != null:
 		var parts: PackedStringArray = PackedStringArray()
 		for k: String in _extra_keys:
-			parts.append(tr(k))
+			var line: String = tr(k)
+			if _extra_args.has(k) and line.contains("%d"):
+				line = line % int(_extra_args[k])
+			parts.append(line)
 		extra_label.text = "  ·  ".join(parts)
 		extra_label.visible = not _extra_keys.is_empty()
 	if time_label != null:
@@ -998,11 +1022,12 @@ func _refresh_texts() -> void:
 	if _reward_amount_label != null:
 		_reward_amount_label.text = _format_fish_gain(_displayed_base)
 	if _perfect_bonus_label != null:
-		_perfect_bonus_label.text = _format_perfect_bonus(_reward_bonus)
+		_perfect_bonus_label.text = _format_perfect_bonus(_reward_bonus) if _reward_perfect \
+				else _format_fish_gain(_reward_bonus)
 	if fish_counter_label != null:
 		fish_counter_label.text = _format_fish_count(_displayed_fish)
 	if next_button != null:
-		next_button.text = tr("NEXT_LEVEL")
+		next_button.text = tr(_next_key if not _next_key.is_empty() else "NEXT_LEVEL")
 	if menu_button != null:
 		menu_button.text = tr("MAIN_MENU")
 

@@ -9,6 +9,9 @@ signal level_changed(level: int)
 var current_level: int = 1
 var fish: int = 100
 var hints: int = 3
+## Day 18: date (YYYY-MM-DD) of the daily puzzle the next GameScreen opens; "" = journey level. Not saved.
+## GameScreen copies it in _ready and clears it, so the next journey Play is never daily.
+var daily_date: String = ""
 
 
 func _ready() -> void:

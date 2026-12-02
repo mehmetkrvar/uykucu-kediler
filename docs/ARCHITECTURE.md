@@ -1583,3 +1583,144 @@ level under the existing loudest SFX.
 - test_smoke solves a level on the real save, so it now also pays fish there; the chef runs it with the save
   backed up and set to an early, non-finale level (a finale level opens the owner and signature cards first).
 - SignatureCard plays cat_unlock at the flip (was cat_sleep); GameScreen plays room_final when the owner card opens.
+
+---
+
+# Day 18 — Daily Puzzle and streak
+
+Goal (design 11.2, 12.1, 13.3, 14.2, 22.3): the same puzzle for everyone on a date (local calendar day), Monday
+easy to Sunday hard, opens after level 20, 25 fish once per date, a streak with one free freeze per week (extra
+freezes bought for 200 fish), a weekly chest (100 fish) every 7th streak day, and a share text that never gives the
+solution away. Journey levels, their save (board_in_progress), rewards and progress are not touched by daily play.
+No ads, no notifications, no friends (later days).
+
+## Rewards (chef, written) — new constants in `res://scripts/core/rewards.gd`
+DAILY_FISH 25, WEEKLY_CHEST_FISH 100, FREEZE_PRICE 200.
+
+## Strings (chef, written) — `res://localization/strings.csv`
+DAILY_TITLE_N, DAILY_LOCKED, DAILY_NEW, DAILY_PLAY, DAILY_CONTINUE, DAILY_SOLVED_TODAY, DAILY_STREAK, DAILY_BEST,
+DAILY_SHARE, DAILY_COPIED, DAILY_FREEZE_FREE, DAILY_FREEZE_USED, DAILY_FREEZE_OWNED, DAILY_FREEZE_BUY, DAILY_DONE,
+DAILY_CHEST, DAILY_FREEZE_SAVED, DAILY_OK, DAILY_SHARE_LINE, DAILY_TODAY_TIME, WEEKDAY_1..7 (Monday..Sunday),
+WEEKDAY_SHORT_1..7. Existing: DAILY_PUZZLE (menu button), TIER_1..10, BACK, TITLE. Do not add keys; report needs.
+
+## DailyPuzzle (agent: daily18core) — new `res://scripts/core/daily_puzzle.gd`, `class_name DailyPuzzle` (static)
+Dates are YYYY-MM-DD strings. Day arithmetic treats a date as a UTC calendar day (Time.get_unix_time_from_datetime_dict
+with hour 0) so it never depends on DST; today comes from the device's local date (Time.get_date_dict_from_system()).
+- Constants: UNLOCK_LEVEL := 21 (GameState.current_level needed, i.e. level 20 finished), EPOCH := "2026-01-01"
+  (puzzle #1), HISTORY_MAX := 60, SPECS (index 0 = Monday): 7x7 T3, 7x8 T4, 8x8 T4, 8x9 T5, 9x9 T5, 9x10 T6,
+  10x10 T7 (width x height, height >= width).
+- `today() -> String`; `date_from_unix(unix: int) -> String`; `unix_from_date(date) -> int`;
+  `day_index(date) -> int` (days since 1970-01-01); `add_days(date, n) -> String`; `weekday(date) -> int` (1 = Monday
+  .. 7 = Sunday); `week_monday(date) -> String`; `puzzle_number(date) -> int` (EPOCH = 1); `is_valid_date(s) -> bool`.
+- `spec(date) -> Dictionary` {width, height, tier}; `seed_for(date, attempt) -> int` = LevelPlan.fnv1a_32 of
+  "daily:<date>:<attempt>"; `params(date, attempt) -> GenParams` (size and tier from spec, no kinds, no obstacles,
+  no mask, LevelPlan.DEFAULT_MIN_AREA / DEFAULT_MAX_AREA, id "daily_<date>").
+- `build(date) -> LevelData`: like LevelBuilder.build (read it): up to 24 attempts (+ simplified fallback), target
+  Difficulty.score_for_tier_q(4 * tier), must be solvable, BoringFilter clean, lookahead allowed only for tier >= 7;
+  closest to target wins with the same early-accept rules. Result: id "daily_<date>", tag "daily", tier measured.
+  Deterministic: the same date gives the same level on every device.
+- `load_level(date) -> LevelData` with a cache file user://levels/daily/<date>.json (LevelData to_dict /
+  from_dict; a broken cache is rebuilt); `prebuild(date)` builds it on a WorkerThreadPool task like
+  LevelRepository.prebuild (no duplicate tasks for the same date); `prune_cache(keep_date)` removes other dates.
+- `is_unlocked(current_level) -> bool`.
+- Save key "daily" (SaveManager autoload, read via the tree root like Progress): {"last": date or "", "streak": int,
+  "best": int, "history": {date: {"ms", "hints", "flow"}} (newest HISTORY_MAX kept), "freeze_week": monday date of
+  the week whose free freeze was used, "freezes": int (bought, unused), "freeze_days": [dates a freeze covered]
+  (newest 14 kept), "board": in-progress daily board dict or null, "seen_unlock": bool}. `state() -> Dictionary`
+  returns a deep copy with defaults filled in.
+- `is_solved(date) -> bool`; `result_for(date) -> Dictionary` ({} or {"ms","hints","flow"}).
+- `free_freeze_available(date) -> bool` (freeze_week != week_monday(date)); `freezes_owned() -> int`;
+  `buy_freeze() -> bool` (GameState.spend_fish(Rewards.FREEZE_PRICE), then freezes + 1).
+- `streak_for(today) -> int`: the live streak: last == today or yesterday -> streak; last == today - 2 and a freeze
+  could cover yesterday (free for that week, or an owned one) -> streak (still alive); otherwise 0.
+- `best_streak() -> int`.
+- `on_solved(date, ms, hints, flow) -> Dictionary`: once per date (already solved -> granted false, nothing changes).
+  gap = day_index(date) - day_index(last): last empty -> streak 1; gap 1 -> streak + 1; gap 2 -> the missed day is
+  covered by the free freeze of its week (freeze_week = week_monday(missed)) or else by an owned freeze
+  (freezes - 1), streak + 1, missed day added to freeze_days; otherwise streak 1. best = max. History entry added,
+  board cleared, last = date. Fish: Rewards.DAILY_FISH, plus Rewards.WEEKLY_CHEST_FISH when the new streak is a
+  multiple of 7, paid with GameState.add_fish. Returns {granted, fish, chest, total, streak, best, freeze_used: bool,
+  fish_before}.
+- `save_board(date, d: Dictionary)`, `load_board(date) -> Dictionary` ({} when none or another date), `clear_board()`.
+- `flow_squares(events: Array[Vector2i], total_ms: int) -> String`: events are (ms, delta) with delta +1 for a placed
+  blanket and -1 for a removed / undone one; 5 equal time slices, each G (only placements), Y (any removal) or
+  W (nothing happened). total_ms <= 0 -> GGGGG.
+- `share_text(date, cats: int, ms: int, hints: int, streak: int, flow: String) -> String`: three lines:
+  tr(TITLE) + " #" + puzzle number + a moon emoji; tr(DAILY_SHARE_LINE) with cats, cats, m:ss time like
+  LevelCompleteOverlay.format_time, hints, streak; the flow with G -> green square emoji, Y -> yellow square emoji,
+  W -> white square emoji. No board, no numbers of the puzzle.
+- `week_status(date) -> Array[String]` 7 entries Monday..Sunday of date's week: "solved", "freeze", "missed",
+  "today" (not solved yet), "future".
+- `seen_unlock() -> bool`, `mark_seen_unlock()`.
+- tests/test_daily.gd: date math across month/year ends and leap day, weekday of known dates (2026-12-07 is a
+  Monday), spec per weekday, determinism (two builds of one date are identical, different dates differ), built
+  level sizes and solvability for a full week, cache round trip, streak rules (first, consecutive, one missed day
+  with free freeze, second miss in the same week with and without an owned freeze, two missed days -> 1, same day
+  twice -> granted false), chest on day 7 and 14, buy_freeze with and without enough fish, flow_squares cases,
+  share_text format, week_status, streak_for. Temp save path, never the player's save. Use fixed dates, never today().
+
+## Daily screen (agent: daily18screen) — new `res://scripts/ui/daily_screen.gd` (`class_name DailyScreen extends
+Control`), new `res://scenes/daily.tscn`, `res://scripts/autoload/router.gd` (SCENES gets "daily"),
+`res://scripts/ui/main_menu.gd`
+- Router: "daily": "res://scenes/daily.tscn". Android back / Back button -> main_menu.
+- DailyScreen (built in code like MainMenu, SafeAreaContainer, Palette colours, night aware, reduce_motion, theme):
+  top bar Back + fish counter pill (FishIcon + GameState.fish); title tr(DAILY_TITLE_N) with the puzzle number; a
+  paper card with tr(WEEKDAY_n), the board size "7 × 7" and tr(TIER_n), a difficulty row of 5 small paws filled
+  tier - 2; the streak row (a small drawn moon + tr(DAILY_STREAK) with streak_for(today), tr(DAILY_BEST)); the week
+  strip: 7 circles with tr(WEEKDAY_SHORT_n) under them, filled for solved, a snowflake mark for freeze, a ring for
+  today, faint for future/missed. Main button (min height 112): tr(DAILY_PLAY), or tr(DAILY_CONTINUE) when
+  load_board(today) is not empty; when today is solved the button is replaced by tr(DAILY_SOLVED_TODAY), the time
+  line tr(DAILY_TODAY_TIME) and a tr(DAILY_SHARE) button (DisplayServer.clipboard_set(share_text(...)) and a short
+  tr(DAILY_COPIED) toast). Freeze row: tr(DAILY_FREEZE_FREE) or tr(DAILY_FREEZE_USED), tr(DAILY_FREEZE_OWNED) when
+  > 0, and a small tr(DAILY_FREEZE_BUY) button with FishIcon + 200 (disabled when fish < price; buys through
+  DailyPuzzle.buy_freeze and refreshes). Play: GameState.daily_date = today, Router.go_to("game").
+  The day changes while the screen is open (midnight): refresh on NOTIFICATION_APPLICATION_RESUMED and every 30 s.
+  Calls DailyPuzzle.prebuild(today) in _ready so the board is ready when Play is pressed.
+- MainMenu: the daily button is enabled when DailyPuzzle.is_unlocked(GameState.current_level); disabled with
+  tr(DAILY_LOCKED) as a small caption under it (or as its text, whatever fits the existing layout) otherwise. When
+  unlocked and not seen_unlock(): a small tr(DAILY_NEW) badge until pressed once (mark_seen_unlock). When unlocked
+  and today not solved: a small dot on the button. Pressing it -> Router.go_to("daily"). Also prebuild(today) in
+  _ready when unlocked. Keep the room vignette, fish counter, play button and left-handed layout as they are.
+- tests/test_daily_screen.gd: builds DailyScreen with a temp save (unlocked, not solved / solved / with board / with
+  freezes), checks texts, buttons, week strip states, buy freeze enabling, Play sets GameState.daily_date; main menu
+  daily button locked at level 5, unlocked at 21 with the New badge, cleared after press. Never the player's save.
+
+## Daily game (agent: daily18game) — `res://scripts/ui/game_screen.gd`, `res://scripts/autoload/game_state.gd`,
+`res://scripts/ui/level_complete_overlay.gd`
+- GameState: `var daily_date: String = ""` (not saved). GameScreen._ready copies it into `_daily_date` and sets
+  GameState.daily_date = "" (so the next journey Play is never daily).
+- GameScreen daily mode (_daily_date not empty): `_played_level = 0`, level = DailyPuzzle.load_level(_daily_date);
+  resume from DailyPuzzle.load_board(date) when its level_id matches (board_state.load_dict + session); _save_board
+  writes DailyPuzzle.save_board(date, d) instead of board_in_progress (never touches board_in_progress); the debug
+  path that clears the board for _played_level == 0 must not run in daily mode. Room look of the player's current
+  room (Rooms.room_index(GameState.current_level)). Title tr(DAILY_TITLE_N) % number + "  ·  " + tr(WEEKDAY_n).
+  Hints work as usual (paid hints count). No tutorial, intro card, signature guest, invisible help, Progress,
+  Rewards.grant, LevelRepository.prebuild or GameState.complete_level in daily mode. The debug complete button is
+  hidden. Record events (session.current_ms(), +1) on blanket_placed and (ms, -1) on blanket_removed / undo / restart
+  removals for flow_squares.
+- On solve (daily): r = DailyPuzzle.on_solved(date, ms, hints_used, DailyPuzzle.flow_squares(events, ms)); overlay:
+  set_headline("DAILY_DONE"); set_reward({base: r.fish, bonus: r.chest, total: r.total, perfect: false,
+  fish_before: r.fish_before, granted: r.granted}); extra lines DAILY_STREAK (with r.streak), DAILY_CHEST (with
+  r.chest) when chest > 0, DAILY_FREEZE_SAVED when freeze_used; NEXT text tr(DAILY_OK) and next -> Router.go_to(
+  "daily"); MENU -> main_menu. Sleep wave, end scene and sounds as for journey levels.
+- LevelCompleteOverlay additions (keep everything else): `set_extra_args(args: Dictionary)` — an extra key whose text
+  has %d is formatted with args[key] (int); `set_next_key(key: String)` — NEXT button text key (default the current
+  one, reset by close()); when reward.bonus > 0 and not reward.perfect the chip shows tr(RESULT_FISH) % bonus
+  (chest) instead of the perfect text.
+- tests/test_daily_game.gd: daily mode loads the date's level (use a fixed date and a temp save; prebuilt cache in a
+  temp dir is fine), journey board_in_progress untouched, board saved under daily.board and resumed, solving pays
+  25 once and shows the daily headline / streak line / Done button, GameState.current_level unchanged, debug button
+  hidden, GameState.daily_date cleared. Never the player's save.
+
+## Tests
+- tests/test_daily.gd (daily18core), tests/test_daily_screen.gd (daily18screen), tests/test_daily_game.gd (daily18game).
+
+### Day 18 implementation notes (chef)
+- Done by Claude subagents (Antigravity quota was out): daily18core, daily18screen, daily18game.
+- DailyPuzzle.load_level shares LevelRepository's build mutex, so a daily build never runs next to a journey
+  prebuild (the generator keeps static stats). on_solved and buy_freeze flush the save.
+- The daily board dict also stores "session" and "events" (flow squares survive a resume).
+- In daily mode the top bar shows only "Daily Puzzle #N" (the weekday did not fit next to Back); the result card
+  title keeps the weekday. Back from a daily board goes to the Daily screen.
+- The main menu New badge sits inside the daily button's top-right corner (above it, it covered the tier pill).
+- Buying a streak freeze is one tap without a confirm popup (200 fish); revisit with the settings/shop day.

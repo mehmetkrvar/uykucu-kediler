@@ -44,6 +44,12 @@ var session: LevelSession = null   # play time and counters of this attempt (sav
 var _played_level: int = 0
 var _help: int = 0   # Day 13 invisible help level this board was built with
 var _reward: Dictionary = {}   # Day 17: fish reward granted on solve (empty for debug / unrewarded)
+# Day 18: daily puzzle mode. _daily_date (YYYY-MM-DD) not empty = this board is that date's daily puzzle:
+# no journey save (board_in_progress), progress, rewards, help, tutorial or intro cards are touched.
+var _daily_date: String = ""
+var _daily_events: Array[Vector2i] = []   # (ms, +1 placed / -1 removed) for DailyPuzzle.flow_squares
+var _daily_result: Dictionary = {}        # DailyPuzzle.on_solved result
+var _last_route: String = ""              # last Router key this screen asked for (tests)
 var owner_card: RoomOwnerCard = null
 var _owner_card_done: bool = false
 var signature_card: SignatureCard = null   # Day 16: the room's signature cat joins the album (finale)
@@ -77,6 +83,9 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if theme == null and ResourceLoader.exists(THEME_PATH):
 		theme = load(THEME_PATH) as Theme
+	# Day 18: take the daily date once; the next journey Play is never daily.
+	_daily_date = GameState.daily_date
+	GameState.daily_date = ""
 
 	_build_ui()
 	_connect_signals()
@@ -225,7 +234,7 @@ func _build_ui() -> void:
 	debug_complete_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	debug_complete_button.add_theme_font_size_override("font_size", DEBUG_FONT_SIZE)
 	debug_complete_button.pressed.connect(_on_debug_complete_pressed)
-	debug_complete_button.visible = OS.is_debug_build()
+	debug_complete_button.visible = OS.is_debug_build() and not is_daily()
 	bottom_section.add_child(debug_complete_button)
 
 	undo_button.pressed.connect(_on_undo_pressed)
@@ -336,6 +345,11 @@ func _load_level() -> void:
 	_last_cat_sleep_sfx_ms = -CAT_SLEEP_SFX_COOLDOWN_MS
 	if level_end_scene != null:
 		level_end_scene.clear()
+	_daily_events.clear()
+	_daily_result = {}
+	if is_daily():
+		_load_daily_level()
+		return
 	_played_level = GameState.current_level
 	# Day 13: the level is (number, help level). A board in progress keeps the help level it was built with.
 	_help = InvisibleHelp.help_level()
@@ -375,6 +389,32 @@ func _load_level() -> void:
 		elif solved_demo:
 			for r: Rect2i in level.solution:
 				board_state.place(r)
+	_finish_level_setup()
+
+
+## Day 18: the date's daily puzzle (same level on every device). Its board in progress lives under the
+## "daily" save key (DailyPuzzle.save_board / load_board), never in board_in_progress.
+func _load_daily_level() -> void:
+	_played_level = 0
+	_help = 0
+	level = DailyPuzzle.load_level(_daily_date)
+	if level == null:
+		push_error("GameScreen: no daily level for %s" % _daily_date)
+		return
+	board_state = BoardState.new(level)
+	session = null
+	var saved: Dictionary = DailyPuzzle.load_board(_daily_date)
+	if not saved.is_empty() and str(saved.get("level_id", "")) == level.id:
+		board_state.load_dict(saved)
+		session = _restore_session(saved.get("session", null))
+		_daily_events = _events_from_save(saved.get("events", null))
+	if session == null:
+		session = LevelSession.new(0, level.id)
+	_finish_level_setup()
+
+
+## Board view, input, hints and cat states for the loaded level (journey and daily).
+func _finish_level_setup() -> void:
 	undo_stack = UndoStack.new(board_state)
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
@@ -402,6 +442,37 @@ func _load_level() -> void:
 		_on_level_solved.call_deferred()
 	else:
 		_maybe_open_intro()
+
+
+## Day 18: true while this screen plays a daily puzzle.
+func is_daily() -> bool:
+	return not _daily_date.is_empty()
+
+
+## Day 18: (ms, +1) for a placed blanket, (ms, -1) for a removed / undone one (daily mode only).
+func _record_daily_event(delta: int, count: int = 1) -> void:
+	if not is_daily() or won or count <= 0:
+		return
+	var ms: int = session.current_ms() if session != null else 0
+	for i: int in count:
+		_daily_events.append(Vector2i(ms, delta))
+
+
+static func _events_from_save(raw: Variant) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if not raw is Array:
+		return out
+	for item: Variant in raw as Array:
+		if item is Array and (item as Array).size() >= 2:
+			out.append(Vector2i(int((item as Array)[0]), int((item as Array)[1])))
+	return out
+
+
+func _events_to_save() -> Array:
+	var out: Array = []
+	for e: Vector2i in _daily_events:
+		out.append([e.x, e.y])
+	return out
 
 
 ## Day 16: on generated boards one NORMAL cat (same one on every device) wears the room's signature
@@ -540,8 +611,19 @@ func _apply_help_settings() -> void:
 
 
 ## Writes board + session into board_in_progress (never for debug level files or after the win).
+## Day 18: a daily board goes to DailyPuzzle.save_board instead (board_in_progress is never touched).
 func _save_board() -> void:
-	if won or _played_level <= 0 or level == null or board_state == null:
+	if won or level == null or board_state == null:
+		return
+	if is_daily():
+		var dd: Dictionary = board_state.to_dict()
+		dd["level_id"] = level.id
+		if session != null:
+			dd["session"] = session.to_dict()
+		dd["events"] = _events_to_save()
+		DailyPuzzle.save_board(_daily_date, dd)
+		return
+	if _played_level <= 0:
 		return
 	var d: Dictionary = board_state.to_dict()
 	d["level_id"] = level.id
@@ -640,11 +722,14 @@ func _count_move() -> void:
 
 func _on_blanket_placed(b: Blanket, removed: Array) -> void:
 	undo_stack.record_place(b, removed)
+	_record_daily_event(-1, removed.size())   # blankets pushed aside by the new one count as removals
+	_record_daily_event(1)
 	_count_move()
 
 
 func _on_blanket_removed(b: Blanket) -> void:
 	undo_stack.record_remove(b)
+	_record_daily_event(-1)
 	_count_move()
 
 
@@ -739,6 +824,7 @@ func _on_undo_pressed() -> void:
 	_play_sfx(&"ui_tap")
 	if session != null:
 		session.undos += 1
+	_record_daily_event(-1)
 	undo_stack.undo()
 
 
@@ -784,6 +870,7 @@ func _on_restart_confirmed() -> void:
 		return
 	if session != null:
 		session.restarts += 1
+	_record_daily_event(-1, removed.size())
 	board_state.clear()
 	undo_stack.record_clear(removed)
 
@@ -806,7 +893,9 @@ func _on_level_solved() -> void:
 			session.moves += 1
 			_move_precounted = true
 		session.pause()
-	if _played_level > 0:
+	if is_daily():
+		_solve_daily()
+	elif _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
 		if level.tag == "finale":
@@ -840,6 +929,27 @@ func _on_level_solved() -> void:
 		get_tree().create_timer(wave_wait).timeout.connect(_start_level_end_scene)
 	else:
 		_start_level_end_scene()
+
+
+## Day 18: the daily puzzle pays once per date (DailyPuzzle.on_solved: 25 fish, weekly chest, streak,
+## freeze, history; it also clears the daily board). Journey progress, rewards and help stay as they are.
+func _solve_daily() -> void:
+	var ms: int = session.elapsed_ms if session != null else 0
+	var hints_used: int = session.hints_used if session != null else 0
+	if _gesture_pending:
+		_daily_events.append(Vector2i(ms, 1))   # the winning blanket's blanket_placed arrives after the win
+	var flow: String = DailyPuzzle.flow_squares(_daily_events, ms)
+	_daily_result = DailyPuzzle.on_solved(_daily_date, ms, hints_used, flow)
+	if not DailyPuzzle.load_board(_daily_date).is_empty():
+		DailyPuzzle.clear_board()   # a solved board is never resumed (on_solved keeps it for an older date)
+	_reward = {
+		"base": int(_daily_result.get("fish", 0)),
+		"bonus": int(_daily_result.get("chest", 0)),
+		"total": int(_daily_result.get("total", 0)),
+		"perfect": false,
+		"fish_before": int(_daily_result.get("fish_before", GameState.fish)),
+		"granted": bool(_daily_result.get("granted", false)),
+	}
 
 
 func _sorted_cats() -> Array[CatData]:
@@ -904,6 +1014,9 @@ func _show_complete_overlay() -> void:
 			and signature_card != null:
 		signature_card.open(Rooms.room_index(_played_level))
 		return
+	if is_daily():
+		_show_daily_overlay()
+		return
 	var tag: String = level.tag if level != null else ""
 	if tag == "big_bed":
 		complete_overlay.set_headline("BIG_BED_DONE")
@@ -922,6 +1035,25 @@ func _show_complete_overlay() -> void:
 	complete_overlay.open(_played_level, _level_title(), session.elapsed_ms if session != null else -1)
 
 
+## Day 18: result card for the daily puzzle: daily headline, fish (+ weekly chest chip), streak line,
+## chest / freeze lines, and a Done button that returns to the daily screen.
+func _show_daily_overlay() -> void:
+	complete_overlay.set_headline("DAILY_DONE")
+	complete_overlay.set_reward(_reward)
+	var extra: PackedStringArray = PackedStringArray(["DAILY_STREAK"])
+	var args: Dictionary = {"DAILY_STREAK": int(_daily_result.get("streak", 0))}
+	var chest: int = int(_daily_result.get("chest", 0))
+	if chest > 0:
+		extra.append("DAILY_CHEST")
+		args["DAILY_CHEST"] = chest
+	if bool(_daily_result.get("freeze_used", false)):
+		extra.append("DAILY_FREEZE_SAVED")
+	complete_overlay.set_extra(extra)
+	complete_overlay.set_extra_args(args)
+	complete_overlay.set_next_key("DAILY_OK")
+	complete_overlay.open(0, _level_title(), session.elapsed_ms if session != null else -1)
+
+
 func _on_owner_card_closed() -> void:
 	_owner_card_done = true
 	_show_complete_overlay()
@@ -933,10 +1065,27 @@ func _on_signature_card_closed() -> void:
 
 
 func _on_next_pressed() -> void:
-	Router.go_to("game")
+	_route_to("daily" if is_daily() else "game")
+
+
+func _route_to(key: String) -> void:
+	_last_route = key
+	Router.go_to(key)
+
+
+## Day 18: the top bar shows only "Daily Puzzle #N" in daily mode (the weekday does not fit next to Back on
+## phones); the result card keeps the full title with the weekday.
+func _top_title() -> String:
+	if is_daily():
+		return _format_tr("DAILY_TITLE_N", DailyPuzzle.puzzle_number(_daily_date))
+	return _level_title()
 
 
 func _level_title() -> String:
+	if is_daily():
+		# Day 18: "Daily Puzzle #N  ·  Monday".
+		return _format_tr("DAILY_TITLE_N", DailyPuzzle.puzzle_number(_daily_date)) + "  ·  " \
+				+ tr("WEEKDAY_%d" % clampi(DailyPuzzle.weekday(_daily_date), 1, 7))
 	var title: String = _format_tr("LEVEL_N", _played_level if _played_level > 0 else GameState.current_level)
 	if level != null:
 		# Day 13: special boards show their name instead of the tier (keeps the title one short line);
@@ -952,7 +1101,7 @@ func _level_title() -> String:
 
 func _refresh_texts() -> void:
 	back_button.text = tr("BACK")
-	level_label.text = _level_title()
+	level_label.text = _top_title()
 	_refresh_status()
 	undo_button.text = tr("UNDO")
 	restart_button.text = tr("RESTART")
@@ -1124,7 +1273,7 @@ func _format_tr(key: String, value: int) -> String:
 
 
 func _on_level_changed(_level: int) -> void:
-	level_label.text = _level_title()
+	level_label.text = _top_title()
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -1136,14 +1285,17 @@ func _on_back_pressed() -> void:
 	if hint_controller != null:
 		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
-	Router.go_to("main_menu")
+	# Day 18: Back from a daily board returns to the Daily Puzzle screen (the board is saved there).
+	_route_to("daily" if is_daily() else "main_menu")
 
 
 func _on_menu_pressed() -> void:
-	Router.go_to("main_menu")
+	_route_to("main_menu")
 
 
 func _on_debug_complete_pressed() -> void:
+	if is_daily():
+		return   # Day 18: the debug skip is for journey levels only (hidden in daily mode)
 	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
@@ -1153,7 +1305,7 @@ func _on_debug_complete_pressed() -> void:
 		session.pause()
 	SaveManager.set_value("board_in_progress", null)
 	GameState.complete_level()
-	Router.go_to("main_menu")
+	_route_to("main_menu")
 
 
 func _get_audio() -> Node:

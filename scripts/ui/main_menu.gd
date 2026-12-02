@@ -30,6 +30,10 @@ const FISH_ICON_SIZE: Vector2 = Vector2(30.0, 22.0)
 const TIER_CHIP_BLANKET_INDEX: int = 2
 const TIER_POLL_SEC: float = 1.0
 const PRESS_SCALE: float = 0.96
+const DAILY_CAPTION_FONT_SIZE: int = 22
+const DAILY_BADGE_FONT_SIZE: int = 20
+const DAILY_DOT_SIZE: float = 18.0
+const DAILY_BADGE_BLANKET_INDEX: int = 5
 
 var safe_area_container: SafeAreaContainerScript
 var fish_label: Label
@@ -45,6 +49,13 @@ var tier_chip: PanelContainer
 var tier_label: Label
 var bottom_row: HBoxContainer
 var daily_puzzle_button: Button
+var daily_column: VBoxContainer     # daily button + its locked caption (moves as one in left-handed mode)
+var daily_lock_label: Label         # tr(DAILY_LOCKED) under the button while the daily puzzle is locked
+var daily_new_badge: PanelContainer # tr(DAILY_NEW) badge until the unlocked daily button is pressed once
+var daily_new_label: Label
+var daily_dot: Control              # small dot while today's daily puzzle is not solved
+## True when the daily puzzle is open for the current level (Day 18).
+var daily_unlocked: bool = false
 var album_button: Button
 
 ## True when PLAY resumes an unfinished board of the current level.
@@ -71,6 +82,9 @@ func _ready() -> void:
 	_start_music(Rooms.room_index(GameState.current_level), Palette.is_night())
 	# Build the level behind PLAY while the player looks at the menu (worker thread).
 	LevelRepository.prebuild(GameState.current_level, current_help())
+	# Day 18: build today's daily puzzle in the background so it is ready when opened.
+	if daily_unlocked:
+		DailyPuzzle.prebuild(DailyPuzzle.today())
 
 
 func _exit_tree() -> void:
@@ -80,14 +94,46 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		_refresh_texts()
+	elif what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
+		_refresh_daily()   # the day may have changed while the app was away
 
 
 func refresh() -> void:
+	_refresh_daily()
 	_refresh_texts()
 	_refresh_room()
 	_refresh_tier_chip()
 	_apply_left_handed_layout()
 	_apply_palette()
+
+
+## Day 18: daily button state — locked caption, "New!" badge (until pressed once) and the
+## "not solved today" dot.
+func _refresh_daily() -> void:
+	if daily_puzzle_button == null:
+		return
+	daily_unlocked = DailyPuzzle.is_unlocked(GameState.current_level)
+	daily_puzzle_button.disabled = not daily_unlocked
+	daily_lock_label.visible = not daily_unlocked
+	var show_new: bool = daily_unlocked and not DailyPuzzle.seen_unlock()
+	daily_new_badge.visible = show_new
+	daily_dot.visible = daily_unlocked and not show_new and not DailyPuzzle.is_solved(DailyPuzzle.today())
+	_place_daily_marks()
+
+
+func _place_daily_marks() -> void:
+	if daily_puzzle_button == null:
+		return
+	var w: float = daily_puzzle_button.size.x
+	if daily_new_badge != null:
+		daily_new_badge.reset_size()
+		var badge_size: Vector2 = daily_new_badge.get_combined_minimum_size()
+		daily_new_badge.size = badge_size
+		# Inside the button's top-right corner: above it the tier pill can sit right there.
+		daily_new_badge.position = Vector2(maxf(0.0, w - badge_size.x - 8.0), 6.0)
+	if daily_dot != null:
+		daily_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
+		daily_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
 
 
 func _build_ui() -> void:
@@ -285,18 +331,58 @@ func _build_bottom(content: VBoxContainer) -> void:
 	bottom_row.add_theme_constant_override("separation", 16)
 	bottom_section.add_child(bottom_row)
 
+	# Day 18: the daily button sits in a column with the small "opens after level 20" caption under it.
+	daily_column = VBoxContainer.new()
+	daily_column.name = "DailyColumn"
+	daily_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	daily_column.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	daily_column.add_theme_constant_override("separation", 6)
+	bottom_row.add_child(daily_column)
+
 	daily_puzzle_button = Button.new()
 	daily_puzzle_button.name = "DailyPuzzleButton"
 	daily_puzzle_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	daily_puzzle_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	daily_puzzle_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	daily_puzzle_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	daily_puzzle_button.disabled = true
 	daily_puzzle_button.pressed.connect(_on_daily_puzzle_pressed)
-	bottom_row.add_child(daily_puzzle_button)
+	daily_column.add_child(daily_puzzle_button)
+
+	daily_lock_label = Label.new()
+	daily_lock_label.name = "DailyLockLabel"
+	daily_lock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	daily_lock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	daily_lock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	daily_lock_label.add_theme_font_size_override("font_size", DAILY_CAPTION_FONT_SIZE)
+	daily_column.add_child(daily_lock_label)
+
+	# "New!" badge and the "not solved today" dot ride on the button's top-right corner.
+	daily_new_badge = PanelContainer.new()
+	daily_new_badge.name = "DailyNewBadge"
+	daily_new_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	daily_new_badge.visible = false
+	daily_puzzle_button.add_child(daily_new_badge)
+	daily_new_label = Label.new()
+	daily_new_label.name = "DailyNewLabel"
+	daily_new_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	daily_new_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	daily_new_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	daily_new_label.add_theme_font_size_override("font_size", DAILY_BADGE_FONT_SIZE)
+	daily_new_badge.add_child(daily_new_label)
+
+	var dot: _DailyDot = _DailyDot.new()
+	dot.name = "DailyDot"
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dot.visible = false
+	daily_puzzle_button.add_child(dot)
+	daily_dot = dot
+	daily_puzzle_button.resized.connect(_place_daily_marks)
 
 	album_button = Button.new()
 	album_button.name = "AlbumButton"
 	album_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	album_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	album_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	album_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	album_button.disabled = true
@@ -334,6 +420,9 @@ func _refresh_texts() -> void:
 	is_continue = has_board_in_progress(level_number)
 	play_button.text = _format_tr("CONTINUE" if is_continue else "PLAY_LEVEL", level_number)
 	daily_puzzle_button.text = tr("DAILY_PUZZLE")
+	daily_lock_label.text = tr("DAILY_LOCKED")
+	daily_new_label.text = tr("DAILY_NEW")
+	_place_daily_marks()
 	album_button.text = tr("ALBUM")
 	room_name_label.text = tr(Rooms.room_name_key(Rooms.room_index(level_number)))
 	room_progress_label.text = _format_tr2("ROOM_PROGRESS", Rooms.level_in_room(level_number), Rooms.ROOM_LENGTH)
@@ -410,13 +499,13 @@ static func _known_tier(level_number: int) -> int:
 
 
 func _apply_left_handed_layout() -> void:
-	if bottom_row == null or daily_puzzle_button == null or album_button == null:
+	if bottom_row == null or daily_column == null or album_button == null:
 		return
 	if _is_left_handed():
 		bottom_row.move_child(album_button, 0)
-		bottom_row.move_child(daily_puzzle_button, 1)
+		bottom_row.move_child(daily_column, 1)
 	else:
-		bottom_row.move_child(daily_puzzle_button, 0)
+		bottom_row.move_child(daily_column, 0)
 		bottom_row.move_child(album_button, 1)
 
 
@@ -503,6 +592,28 @@ func _apply_palette() -> void:
 			_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, 24.0)
 		else:
 			_clear_button_overrides(btn)
+
+	_apply_daily_palette(is_night, bg_col, text_col)
+
+
+func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> void:
+	if daily_lock_label == null:
+		return
+	daily_lock_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.62))
+	var badge_col: Color = Palette.blanket_color(DAILY_BADGE_BLANKET_INDEX)
+	var badge_style: StyleBoxFlat = _make_rounded_box(
+		badge_col, 18, badge_col.darkened(0.15), 2, Color(0.0, 0.0, 0.0, 0.18), 4, Vector2(0.0, 2.0))
+	badge_style.content_margin_left = 14.0
+	badge_style.content_margin_right = 14.0
+	badge_style.content_margin_top = 4.0
+	badge_style.content_margin_bottom = 4.0
+	daily_new_badge.add_theme_stylebox_override("panel", badge_style)
+	daily_new_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
+	var dot: _DailyDot = daily_dot as _DailyDot
+	if dot != null:
+		dot.color = badge_col.darkened(0.05 if is_night else 0.2)
+		dot.rim = bg_col
+		dot.queue_redraw()
 
 
 func _apply_button_palette(
@@ -612,10 +723,13 @@ func _on_fish_changed(_amount: int) -> void:
 
 
 func _on_level_changed(_level: int) -> void:
+	_refresh_daily()
 	_refresh_texts()
 	_refresh_room()
 	_refresh_tier_chip()
 	LevelRepository.prebuild(GameState.current_level, current_help())
+	if daily_unlocked:
+		DailyPuzzle.prebuild(DailyPuzzle.today())
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -624,6 +738,7 @@ func _on_theme_changed(_is_night: bool) -> void:
 
 func _on_save_updated() -> void:
 	_apply_left_handed_layout()
+	_refresh_daily()
 	var was_continue: bool = is_continue
 	if has_board_in_progress(GameState.current_level) != was_continue:
 		_refresh_texts()
@@ -672,7 +787,13 @@ func _on_settings_pressed() -> void:
 
 
 func _on_daily_puzzle_pressed() -> void:
+	if not DailyPuzzle.is_unlocked(GameState.current_level):
+		return
 	_play_sfx(&"ui_tap")
+	if not DailyPuzzle.seen_unlock():
+		DailyPuzzle.mark_seen_unlock()
+	_refresh_daily()
+	Router.go_to("daily")
 
 
 func _on_album_pressed() -> void:
@@ -695,6 +816,17 @@ func _start_music(room_index: int, is_night: bool) -> void:
 	var audio: Node = _get_audio()
 	if audio != null and audio.has_method("start_music"):
 		audio.call("start_music", room_index, is_night)
+
+
+## Day 18: small round "today's daily puzzle is waiting" dot on the daily button (drawn, no text).
+class _DailyDot extends Control:
+	var color: Color = Color(0.9, 0.5, 0.6)
+	var rim: Color = Color(1.0, 1.0, 1.0)
+
+	func _draw() -> void:
+		var r: float = minf(size.x, size.y) * 0.5
+		draw_circle(size * 0.5, r, rim)
+		draw_circle(size * 0.5, r - 3.0, color)
 
 
 ## Rounded "12 / 50" room progress bar (Palette bg track, Palette positive fill).

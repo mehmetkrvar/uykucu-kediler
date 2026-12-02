@@ -188,3 +188,37 @@ RESULT_PERFECT,Perfect! Solved without hints.,Mükemmel! İpucusuz çözdün.
 RESULT_PERFECT_BONUS,+%d perfect,+%d mükemmel
 RESULT_ROOM_ASLEEP,%s is asleep!,%s uyudu!
 RESULT_FISH,+%d,+%d
+DAILY_TITLE_N,Daily Puzzle #%d,Günün Bulmacası #%d
+DAILY_LOCKED,Opens after level 20,Bölüm 20'den sonra açılır
+DAILY_NEW,New!,Yeni!
+DAILY_PLAY,Play,Oyna
+DAILY_CONTINUE,Continue,Devam et
+DAILY_SOLVED_TODAY,Solved! A new puzzle tomorrow.,Çözüldü! Yarın yeni bulmaca var.
+DAILY_STREAK,Streak: %d days,Seri: %d gün
+DAILY_BEST,Best: %d,En iyi: %d
+DAILY_SHARE,Share,Paylaş
+DAILY_COPIED,Copied!,Kopyalandı!
+DAILY_FREEZE_FREE,Streak freeze: this week's free one is ready,Seri dondurucu: bu haftanın ücretsizi hazır
+DAILY_FREEZE_USED,Streak freeze: used this week,Seri dondurucu: bu hafta kullanıldı
+DAILY_FREEZE_OWNED,Extra freezes: %d,Ek dondurucu: %d
+DAILY_FREEZE_BUY,Buy freeze,Dondurucu al
+DAILY_DONE,Daily puzzle solved!,Günün bulmacası çözüldü!
+DAILY_CHEST,Weekly chest: +%d fish!,Haftalık sandık: +%d balık!
+DAILY_FREEZE_SAVED,A streak freeze saved your streak,Seri dondurucu serini kurtardı
+DAILY_OK,Done,Tamam
+DAILY_SHARE_LINE,%d/%d cats asleep | %s | Hints %d | Streak %d,%d/%d kedi uyudu | %s | İpucu %d | Seri %d
+DAILY_TODAY_TIME,Today: %s · Hints %d,Bugün: %s · İpucu %d
+WEEKDAY_1,Monday,Pazartesi
+WEEKDAY_2,Tuesday,Salı
+WEEKDAY_3,Wednesday,Çarşamba
+WEEKDAY_4,Thursday,Perşembe
+WEEKDAY_5,Friday,Cuma
+WEEKDAY_6,Saturday,Cumartesi
+WEEKDAY_7,Sunday,Pazar
+WEEKDAY_SHORT_1,M,Pt
+WEEKDAY_SHORT_2,T,Sa
+WEEKDAY_SHORT_3,W,Ça
+WEEKDAY_SHORT_4,T,Pe
+WEEKDAY_SHORT_5,F,Cu
+WEEKDAY_SHORT_6,S,Ct
+WEEKDAY_SHORT_7,S,Pz
