@@ -1138,3 +1138,121 @@ New strings (en + tr): BIG_BED (Big Bed / Büyük Yatak), ROOM_FINALE (Room Fina
 it! / Başardın!), REWARD_X3 (Triple reward! / 3 kat ödül!), OWNER_1..OWNER_24 (one warm sentence each, signed by the
 room's owner, ending with "Sleep Keeper" / "Uyku Bekçisi", e.g. library: "Kitaplarım hiç bu kadar sessiz olmamıştı.
 Teşekkürler, Uyku Bekçisi."). Rooms list: section 8.5.
+
+---
+
+# Day 14 — Obstacles get a room, and the Kitchen opens
+
+Goal: obstacles (design 3.2, 4.1, 5.2) feel like part of the room, and the Kitchen (room 2, levels 51-100,
+EK A) gets its own look and sound. Obstacles themselves already exist (LevelPlan.obstacles from 56, generator,
+solver, DragLogic BLOCKED status). Day 16 extends the same data to rooms 3-9, so everything room-specific goes
+through `RoomTheme`.
+
+## `res://scripts/core/room_theme.gd` — `class_name RoomTheme` (static data, written by the chef — read it)
+```gdscript
+const FLOOR_PARQUET := &"parquet" ; const FLOOR_CHECKER := &"checker"
+const OBSTACLE_PLANT := &"plant" ; const OBSTACLE_TEAPOT := &"teapot" ; const OBSTACLE_CUP := &"cup"
+const EFFECT_NONE := &"" ; const EFFECT_STEAM := &"steam"
+const INSTRUMENT_PIANO := &"piano" ; const INSTRUMENT_GUITAR := &"guitar"
+const PERCUSSION_NONE := &"" ; const PERCUSSION_SPOON := &"spoon"
+const SFX_OBSTACLE_LEAF := &"obstacle_leaf" ; const SFX_OBSTACLE_CLINK := &"obstacle_clink"
+static func has_theme(room_index: int) -> bool
+static func floor_style(room_index: int) -> StringName
+static func floor_colors(room_index: int, is_night: bool) -> PackedColorArray   # [base, alternate]
+static func obstacle_styles(room_index: int) -> Array[StringName]
+static func obstacle_style_at(room_index: int, cell: Vector2i) -> StringName    # deterministic per cell
+static func effect(room_index: int) -> StringName
+static func instrument(room_index: int) -> StringName
+static func percussion(room_index: int) -> StringName
+static func obstacle_tap_sfx(style: StringName) -> StringName
+```
+Room 0 Living Room: parquet, plant, piano. Room 1 Kitchen: checker tiles (cream + warm taupe), teapot + cup,
+steam, guitar + spoon clinks. Other rooms borrow room 0 until Day 16.
+
+`LevelPlan.intro_key(n: int) -> String` (chef): "obstacle" for 56, the kind name for a kind intro level
+(106 "mystery", 206 "box", ...), "" otherwise.
+
+## BoardView (agent: board) — `res://scripts/board/board_view.gd`
+```gdscript
+var room_index: int = 0            # setter: redraw + start/stop the room effect
+func wiggle_obstacle(cell: Vector2i) -> void     # short hop + tilt (~0.35 s) of that obstacle; no-op if not an obstacle
+func bump_obstacles(rect: Rect2i) -> void        # wiggle every obstacle inside rect (blocked drop)
+func obstacle_cells() -> Array[Vector2i]
+func is_obstacle_animating() -> bool
+func is_effect_running() -> bool                 # steam wisps currently animating
+```
+- Floor drawn per `RoomTheme.floor_style`: parquet = the current floor with faint plank seams in the alternate
+  colour; checker = alternating base/alternate tiles per cell (playable and obstacle cells only, never void),
+  low contrast so blankets, cats and badges read exactly as before. Grid lines, shaped boards, night mode keep working.
+- Obstacle art per `RoomTheme.obstacle_style_at(room_index, cell)`: plant (existing), teapot (round porcelain
+  kettle, lid knob, spout, handle, a soft pattern) and cup (tea/coffee cup on a saucer). Same recessed tile base as
+  the plant, same outline weight, night tint like the plant. Clearly "not a place for a blanket".
+- Effect `steam`: 2-3 soft white wisps rising and fading above each teapot (cups: 1 smaller wisp), looping with
+  random phase; drawn above obstacles and under blankets/cats; off under reduce_motion (draw one faint static
+  wisp instead); processing only while the board has steam sources (no idle _process otherwise).
+- Wiggle: obstacle hops ~6% of the cell and tilts ±8° with a damped spring, ~0.35 s; reduce_motion: a brief
+  brightness flash instead.
+
+## Board input (agent: intro) — `res://scripts/board/board_input.gd`
+- Releasing a BLOCKED preview whose rect contains an obstacle cell: no blanket (as today), red flash (as today),
+  `view.bump_obstacles(rect)`, Haptics.invalid() and SFX `&"mrr"` (the puzzled cat "mrr?", design 4.1) instead of
+  `&"invalid"`. A BLOCKED rect with no obstacle (e.g. void) keeps `&"invalid"`.
+- Tapping an obstacle cell (press and release without leaving it): `view.wiggle_obstacle(cell)` and SFX
+  `RoomTheme.obstacle_tap_sfx(RoomTheme.obstacle_style_at(view.room_index, cell))`. Never starts a drag preview.
+
+## Sound (agent: sound) — `res://scripts/audio/synth.gd`, `res://scripts/autoload/audio.gd`
+- New SFX ids in `Audio.SFX_IDS`: `&"mrr"` (short questioning cat trill, rising pitch, ~0.3 s, soft, 2-3 variants),
+  `&"obstacle_clink"` (porcelain "tink", very short, high, soft), `&"obstacle_leaf"` (soft leaf rustle).
+  New synth helpers: `static func mrr(variant: int) -> AudioStreamWAV`, `static func clink(hz: float) -> AudioStreamWAV`.
+- Music per room via `RoomTheme.instrument(room)` / `RoomTheme.percussion(room)`: piano = today's sound (unchanged).
+  guitar = melody notes from a nylon-guitar pluck (warmer, less bright, slightly longer tail:
+  `static func guitar(hz: float, dur: float) -> AudioStreamWAV`, Karplus-Strong style) and the bar chord strummed
+  (chord tones plucked 30-45 ms apart) instead of the pad. spoon = on beats 1 and 3 a quiet spoon-on-cup clink with
+  probability ~0.3 (never louder than the melody, deterministic from the music RNG).
+- `step_music_beat()` event gains `"instrument": StringName` and `"perc": bool`; all existing keys stay.
+  `Audio.current_instrument() -> StringName`.
+
+## Intro card (agent: intro) — `res://scripts/ui/intro_card.gd`, `class_name IntroCard extends Control`
+```gdscript
+signal closed
+const SAVE_KEY := "seen_intros"                     # Array of keys in SaveManager
+static func has_seen(key: String) -> bool
+static func mark_seen(key: String) -> void
+func open(key: String, room_index: int) -> void     # marks seen
+func close() -> void
+func is_open() -> bool
+```
+Design 5: every new thing opens with an animated card + one sentence. Full-screen dim + rounded card: an animated
+illustration drawn in code, a title tr("INTRO_<KEY>_TITLE"), one sentence tr("INTRO_<KEY>_TEXT"), button
+tr("GOT_IT"). "obstacle" illustration: a mini 3x2 board with the room's obstacle (teapot in the kitchen, via
+RoomTheme): a blanket tries to cover it, turns red and bounces back with a puzzled cat, then a blanket fits next to
+it and the cat sleeps; loops. Unknown keys (Day 15 adds mystery/box/long/...) draw a sitting cat. Reduce motion:
+static final frame. Android back / button closes; tapping outside does nothing for the first 0.6 s.
+GameScreen: after loading level n, if `LevelPlan.intro_key(n) != ""`, not tutorial, and not `IntroCard.has_seen`,
+open the card (the session clock does not run while it is open, like other overlays); also set
+`board_view.room_index = Rooms.room_index(n)` on every load.
+Strings (en/tr): INTRO_OBSTACLE_TITLE (Obstacles / Engeller), INTRO_OBSTACLE_TEXT (Blankets can't cover
+obstacles. / Engelli kareye battaniye serilemez.), GOT_IT (Got it / Anladım) if missing.
+
+## Main menu vignette (agent: menu) — `res://scripts/ui/main_menu.gd` `_RoomArt`
+`_RoomArt` gains `var room_index: int` (set in _refresh_room) and draws the Kitchen for room 1 with the same 50-level
+fill stages as the Living Room (8.2): 1 empty kitchen + lamp + window; 10 rug; 20 table and chairs / counter with
+stove; 30 herbs on the windowsill and hanging pans; 40 cat bed and a toy, a cat napping; 50 bread-basket bed (final
+bed) and warm string lights. Checker floor, kettle on the stove with a small steam wisp. Living Room unchanged;
+other rooms keep the Living Room until Day 16.
+
+## Tests
+- tests/test_obstacles.gd (board): RoomTheme data, obstacle_style_at determinism, BoardView floor/obstacle draw
+  for rooms 0/1 day/night, wiggle_obstacle/bump_obstacles start and finish, steam runs only with teapots.
+- tests/test_kitchen_audio.gd (sound): new SFX ids build non-empty streams; guitar/clink/mrr streams valid; music in
+  room 1 reports instrument guitar and some perc events over 64 beats; room 0 stays piano with no perc.
+- tests/test_intro.gd (intro): intro_key values; IntroCard open/close/closed, has_seen/mark_seen with a temp save
+  path (never the player's save); strings translate; blocked drop on an obstacle plays bump (BoardView state).
+- tests/test_menu_rooms.gd (menu): `_RoomArt` draws rooms 0 and 1 at stages 1, 10, 20, 30, 40, 50 without errors.
+
+### Day 14 implementation notes (chef)
+- Parquet: planks follow the cell rows (every other row a touch darker, one faint short grain mark per large cell).
+  Lines inside a cell read as extra grid lines, so no seams are drawn inside cells.
+- Kitchen day tiles softened to #F7EDE0 / #E4D8CB so the checker never competes with the grid.
+- Blocked drop on an obstacle plays "mrr" instead of "invalid" (test_sound_wiring updated).
+- screenshot.gd takes `night` / `day` to force the theme (the night setting is not wired to the save until Day 23).

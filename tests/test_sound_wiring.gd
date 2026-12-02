@@ -290,17 +290,17 @@ func _test_board_input_one_cat_and_invalid() -> void:
 		"Second tap on covered 1-cat emits blanket_remove"
 	)
 
-	# Drag across obstacle (1,0) and release -> status BLOCKED -> emits invalid, no blanket_place.
+	# Drag across obstacle (1,0) and release -> BLOCKED -> Day 14: puzzled "mrr", no blanket_place.
 	_fake_audio.clear()
 	_send_touch_down(board_input, p_0_0)
 	_send_drag(board_input, p_2_0)
 	_check(view.preview_status == DragLogicScript.Status.BLOCKED, "Drag over obstacle sets BLOCKED status")
 	_send_touch_up(board_input, p_2_0)
 	_check(
-		_fake_audio.count_sfx(&"invalid") == 1
+		_fake_audio.count_sfx(&"mrr") == 1 and _fake_audio.count_sfx(&"invalid") == 0
 		and _fake_audio.count_sfx(&"blanket_place") == 0
 		and state.blankets.is_empty(),
-		"Blocked drag release emits invalid SFX and does not place"
+		"Blocked drop on an obstacle emits mrr SFX and does not place"
 	)
 
 	await _cleanup_rig(rig)

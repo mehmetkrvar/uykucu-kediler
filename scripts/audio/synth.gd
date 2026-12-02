@@ -416,6 +416,282 @@ static func pad(hz: float, dur: float) -> AudioStreamWAV:
 	return _encode_wav(buf, peak, false)
 
 
+## Short questioning cat trill ("mrr?", ~0.3 s): warm voiced tone ~300-420 Hz with soft harmonics,
+## gentle rolled-r amplitude flutter (~25-30 Hz), rising pitch bend at the end, soft attack/release.
+static func mrr(variant: int = 0) -> AudioStreamWAV:
+	var idx: int = posmod(variant, 3)
+	var dur: float = 0.30
+	var f0: float = 310.0
+	var f1: float = 420.0
+	var trill_hz: float = 27.0
+	if idx == 1:
+		dur = 0.28
+		f0 = 335.0
+		f1 = 445.0
+		trill_hz = 29.0
+	elif idx == 2:
+		dur = 0.33
+		f0 = 295.0
+		f1 = 405.0
+		trill_hz = 25.5
+
+	var n: int = maxi(4, roundi(dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var att_n: int = clampi(roundi(0.035 * float(MIX_RATE)), 1, n >> 1)
+	var rel_n: int = clampi(roundi(0.065 * float(MIX_RATE)), 1, n - att_n)
+	var rel_start: int = n - rel_n
+	var inv_att: float = 1.0 / float(att_n)
+	var inv_rel: float = 1.0 / float(rel_n)
+	var inv_span: float = 1.0 / float(n - 1)
+	var df: float = f1 - f0
+
+	# Gentle ~25-29 Hz rolled-r trill oscillator.
+	var w_tr: float = TAU * trill_hz * INV_RATE
+	var a_tr: float = 2.0 * cos(w_tr)
+	var tr_0: float = 0.0
+	var tr_1: float = sin(w_tr)
+
+	var phase: float = 0.0
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		var t_norm: float = float(i) * inv_span
+		# Hold warm purr-pitch early, then bend upward smoothly at the end ("mrr?").
+		var t2: float = t_norm * t_norm
+		var glide: float = 0.15 * t_norm + 0.85 * t2 * t_norm
+		var cur_hz: float = (f0 + df * glide) * (1.0 + 0.018 * tr_0)
+
+		var s1: float = sin(phase)
+		var c1: float = cos(phase)
+		var s2: float = 2.0 * s1 * c1
+		var s3: float = s1 * (3.0 - 4.0 * s1 * s1)
+		var s4: float = 2.0 * s2 * (1.0 - 2.0 * s1 * s1)
+		var voiced: float = s1 + 0.42 * s2 + 0.18 * s3 + 0.06 * s4
+
+		var trill_depth: float = 0.30 * (1.0 - 0.35 * t2)
+		var flutter: float = 1.0 - trill_depth * (0.5 - 0.5 * tr_0)
+
+		var env: float = 1.0
+		if i < att_n:
+			var u: float = float(i) * inv_att
+			env = u * u
+		elif i >= rel_start:
+			var u: float = float(n - 1 - i) * inv_rel
+			env = u * u
+
+		var v: float = voiced * flutter * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		phase += TAU * cur_hz * INV_RATE
+		var n_tr: float = a_tr * tr_1 - tr_0
+		tr_0 = tr_1
+		tr_1 = n_tr
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Soft porcelain / spoon "tink" (~0.18 s): inharmonic partials (1, 2.76, 5.4) with fast decay.
+static func clink(hz: float) -> AudioStreamWAV:
+	var safe_dur: float = 0.18
+	var safe_hz: float = clampf(hz, 200.0, MAX_PARTIAL_HZ * 0.9)
+	var n: int = maxi(4, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var d1: float = 26.0
+	var w1: float = TAU * safe_hz * INV_RATE
+	var r1: float = exp(-d1 * INV_RATE)
+	var a1: float = 2.0 * r1 * cos(w1)
+	var b1: float = r1 * r1
+	var y1_0: float = 0.0
+	var y1_1: float = r1 * sin(w1)
+
+	# Subtle porcelain wall asymmetry shimmer.
+	var hz_sh: float = safe_hz * 1.006
+	var amp_sh: float = 0.18 if hz_sh < MAX_PARTIAL_HZ else 0.0
+	var w_sh: float = TAU * minf(hz_sh, MAX_PARTIAL_HZ) * INV_RATE
+	var r_sh: float = exp(-(d1 * 1.15) * INV_RATE)
+	var a_sh: float = 2.0 * r_sh * cos(w_sh)
+	var b_sh: float = r_sh * r_sh
+	var ysh_0: float = 0.0
+	var ysh_1: float = amp_sh * r_sh * sin(w_sh)
+
+	# Inharmonic partial 2.76x (fast decay; kept gentle above 3.5 kHz for phone speakers).
+	var hz2: float = safe_hz * 2.76
+	var amp2: float = 0.0
+	if hz2 < MAX_PARTIAL_HZ:
+		amp2 = 0.14 if hz2 > 3500.0 else 0.22
+	var w2: float = TAU * minf(hz2, MAX_PARTIAL_HZ) * INV_RATE
+	var r2: float = exp(-(d1 * 2.8) * INV_RATE)
+	var a2: float = 2.0 * r2 * cos(w2)
+	var b2: float = r2 * r2
+	var y2_0: float = 0.0
+	var y2_1: float = amp2 * r2 * sin(w2)
+
+	# Inharmonic partial 5.4x (only when below anti-aliasing limit; ultra-fast strike transient).
+	var hz3: float = safe_hz * 5.4
+	var amp3: float = 0.06 if hz3 < MAX_PARTIAL_HZ else 0.0
+	var w3: float = TAU * minf(hz3, MAX_PARTIAL_HZ) * INV_RATE
+	var r3: float = exp(-(d1 * 4.5) * INV_RATE)
+	var a3: float = 2.0 * r3 * cos(w3)
+	var b3: float = r3 * r3
+	var y3_0: float = 0.0
+	var y3_1: float = amp3 * r3 * sin(w3)
+
+	var fi: int = mini(n >> 2, roundi(0.004 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.018 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = (y1_0 + ysh_0 + y2_0 + y3_0) * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+		var n1: float = a1 * y1_1 - b1 * y1_0
+		y1_0 = y1_1
+		y1_1 = n1
+		var n_sh: float = a_sh * ysh_1 - b_sh * ysh_0
+		ysh_0 = ysh_1
+		ysh_1 = n_sh
+		var n2: float = a2 * y2_1 - b2 * y2_0
+		y2_0 = y2_1
+		y2_1 = n2
+		var n3: float = a3 * y3_1 - b3 * y3_0
+		y3_0 = y3_1
+		y3_1 = n3
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
+## Warm Karplus-Strong nylon guitar pluck: deterministic seeded excitation, low-pass loop filter,
+## fractional delay for accurate tuning, and smooth click-free edges.
+static func guitar(hz: float, dur: float = 1.0) -> AudioStreamWAV:
+	var safe_dur: float = maxf(dur, 0.05)
+	var safe_hz: float = clampf(hz, 65.0, MAX_PARTIAL_HZ * 0.4)
+	var n: int = maxi(4, roundi(safe_dur * float(MIX_RATE)))
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	# 2-tap averaging filter in the feedback loop adds 0.5 samples of group delay.
+	var period: float = float(MIX_RATE) / safe_hz
+	var delay_f: float = maxf(2.0, period - 0.5)
+	var d_int: int = floori(delay_f)
+	var frac: float = delay_f - float(d_int)
+	var one_minus_frac: float = 1.0 - frac
+	var ring_len: int = d_int + 2
+
+	# Frequency-aware loop damping so low and high notes share a warm, natural nylon decay.
+	var cycles: float = maxf(safe_hz * safe_dur, 1.0)
+	var lp_gain: float = maxf(cos(PI * safe_hz * INV_RATE), 0.5)
+	var desired_per_cycle: float = pow(0.08, 1.0 / cycles)
+	var rho: float = clampf(desired_per_cycle / lp_gain, 0.96, 0.9985)
+
+	# Deterministic seeded excitation, pre-filtered through a 2-pole low-pass (~1.8 kHz)
+	# so the pluck sounds like a soft thumb on nylon rather than a bright pick hiss.
+	var seed_val: int = 0x47545200 ^ roundi(safe_hz * 100.0)
+	var rng: int = _init_rng(seed_val)
+	var exc_alpha: float = 1.0 - exp(-TAU * 1800.0 * INV_RATE)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for _w: int in range(64):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var w0: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += exc_alpha * (w0 - lp1)
+		lp2 += exc_alpha * (lp1 - lp2)
+
+	var ring: PackedFloat32Array = PackedFloat32Array()
+	ring.resize(ring_len)
+	var mean_sum: float = 0.0
+	var inv_delay: float = TAU / delay_f
+	for k: int in range(ring_len):
+		rng = (rng * LCG_MUL + LCG_INC) & MASK_32
+		var white: float = float(rng >> 8) * INV_HALF_24 - 1.0
+		lp1 += exc_alpha * (white - lp1)
+		lp2 += exc_alpha * (lp1 - lp2)
+		var sample_init: float = lp2 + 0.14 * sin(float(k) * inv_delay)
+		ring[k] = sample_init
+		mean_sum += sample_init
+
+	var mean_val: float = mean_sum / float(ring_len)
+	for k: int in range(ring_len):
+		ring[k] -= mean_val
+
+	var fi: int = mini(n >> 2, roundi(0.008 * float(MIX_RATE)))
+	var fo: int = mini(n >> 2, roundi(0.025 * float(MIX_RATE)))
+	var fstart: int = n - fo
+	var inv_fi: float = 1.0 / float(maxi(1, fi))
+	var inv_fo: float = 1.0 / float(maxi(1, fo))
+
+	var write_idx: int = 0
+	var r0: int = posmod(write_idx - d_int, ring_len)
+	var r1: int = posmod(write_idx - d_int - 1, ring_len)
+	var prev_delayed: float = ring[r1]
+	# Gentle post-loop warmth filter (~2.6 kHz) keeps phone-speaker tone cozy without muting attack.
+	var body_alpha: float = 1.0 - exp(-TAU * 2600.0 * INV_RATE)
+	var body_lp: float = 0.0
+
+	var max_pos: float = 0.0
+	var max_neg: float = 0.0
+	for i: int in range(n):
+		var delayed: float = ring[r0] * one_minus_frac + ring[r1] * frac
+		var next_val: float = 0.5 * (delayed + prev_delayed) * rho
+		prev_delayed = delayed
+		ring[write_idx] = next_val
+
+		write_idx += 1
+		if write_idx >= ring_len:
+			write_idx = 0
+		r0 += 1
+		if r0 >= ring_len:
+			r0 = 0
+		r1 += 1
+		if r1 >= ring_len:
+			r1 = 0
+
+		body_lp += body_alpha * (next_val - body_lp)
+
+		var env: float = 1.0
+		if i < fi:
+			var u: float = float(i) * inv_fi
+			env = u * u
+		elif i >= fstart:
+			var u: float = float(n - 1 - i) * inv_fo
+			env = u * u
+
+		var v: float = body_lp * env
+		buf[i] = v
+		if v > max_pos:
+			max_pos = v
+		elif v < max_neg:
+			max_neg = v
+
+	var peak: float = max_pos if max_pos >= -max_neg else -max_neg
+	return _encode_wav(buf, peak, false)
+
+
 ## Seamless ambience loop (LOOP_FORWARD, loop_begin 0, loop_end = sample count):
 ## &"rain" (filtered noise + random drops), &"fire" (brown noise + crackles), &"wind" (slow filtered noise).
 static func ambience(kind: StringName, dur: float = 4.0) -> AudioStreamWAV:

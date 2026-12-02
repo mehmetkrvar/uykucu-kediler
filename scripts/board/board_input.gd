@@ -29,6 +29,8 @@ var _badge: AreaBadgeScript = null
 var _last_status: int = DragLogicScript.Status.NONE
 var _last_area: int = 0
 var _yawned_cats: Dictionary[Vector2i, bool] = {}
+var _obstacle_tap_active: bool = false
+var _obstacle_tap_cell: Vector2i = Vector2i(-1, -1)
 
 
 func _init() -> void:
@@ -84,7 +86,7 @@ func _gui_input(event: InputEvent) -> void:
 
 func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 	if event.index != 0:
-		if _drag != null and _drag.active:
+		if (_drag != null and _drag.active) or _obstacle_tap_active:
 			cancel_drag()
 			_accept_handled()
 		return
@@ -92,11 +94,16 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 	if event.pressed:
 		if _drag == null or _drag.state != view.state:
 			_drag = DragLogicScript.new(view.state)
-		if _drag.active:
+		if _drag.active or _obstacle_tap_active:
 			cancel_drag()
 
 		var view_local: Vector2 = _to_view_local(event.position)
 		var cell: Vector2i = view.layout.local_to_cell(view_local)
+		if view.state.level != null and view.state.level.cell(cell) == LevelData.CELL_OBSTACLE:
+			_obstacle_tap_active = true
+			_obstacle_tap_cell = cell
+			_accept_handled()
+			return
 		if not _drag.begin(cell):
 			return
 
@@ -115,6 +122,18 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 		drag_started.emit(cell)
 		_accept_handled()
 	else:
+		if _obstacle_tap_active:
+			var tap_cell: Vector2i = _obstacle_tap_cell
+			_obstacle_tap_active = false
+			_obstacle_tap_cell = Vector2i(-1, -1)
+			var rel_local: Vector2 = _to_view_local(event.position)
+			var rel_cell: Vector2i = view.layout.local_to_cell(rel_local)
+			if rel_cell == tap_cell and view.state.level != null \
+					and view.state.level.cell(tap_cell) == LevelData.CELL_OBSTACLE:
+				_handle_obstacle_tap(tap_cell)
+			_accept_handled()
+			return
+
 		if _drag == null or not _drag.active:
 			return
 
@@ -135,9 +154,18 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 
 func _handle_screen_drag(event: InputEventScreenDrag) -> void:
 	if event.index != 0:
-		if _drag != null and _drag.active:
+		if (_drag != null and _drag.active) or _obstacle_tap_active:
 			cancel_drag()
 			_accept_handled()
+		return
+
+	if _obstacle_tap_active:
+		var obs_local: Vector2 = _to_view_local(event.position)
+		var obs_cell: Vector2i = view.layout.local_to_cell(obs_local)
+		if obs_cell != _obstacle_tap_cell:
+			_obstacle_tap_active = false
+			_obstacle_tap_cell = Vector2i(-1, -1)
+		_accept_handled()
 		return
 
 	if _drag == null or not _drag.active:
@@ -205,13 +233,28 @@ func _handle_tap(cell: Vector2i) -> void:
 			HapticsScript.thud()
 
 
+func _handle_obstacle_tap(cell: Vector2i) -> void:
+	if view == null or view.state == null or view.state.level == null:
+		return
+	if view.state.level.cell(cell) != LevelData.CELL_OBSTACLE:
+		return
+	view.wiggle_obstacle(cell)
+	var style: StringName = RoomTheme.obstacle_style_at(view.room_index, cell)
+	_play_sfx(RoomTheme.obstacle_tap_sfx(style))
+
+
 func _handle_drag_release(rect: Rect2i, st: int) -> void:
 	if view == null or view.state == null:
 		return
 	if st == DragLogicScript.Status.BLOCKED:
 		view.flash_invalid(rect)
-		HapticsScript.invalid()
-		_play_sfx(&"invalid")
+		if _rect_has_obstacle(rect):
+			view.bump_obstacles(rect)
+			HapticsScript.invalid()
+			_play_sfx(&"mrr")
+		else:
+			HapticsScript.invalid()
+			_play_sfx(&"invalid")
 		return
 	if st == DragLogicScript.Status.NONE:
 		return
@@ -224,6 +267,19 @@ func _handle_drag_release(rect: Rect2i, st: int) -> void:
 	if placed != null:
 		blanket_placed.emit(placed, removed)
 	HapticsScript.thud()
+
+
+func _rect_has_obstacle(rect: Rect2i) -> bool:
+	if view == null or view.state == null or view.state.level == null:
+		return false
+	if rect.size.x <= 0 or rect.size.y <= 0:
+		return false
+	var lvl: LevelData = view.state.level
+	for y: int in range(rect.position.y, rect.position.y + rect.size.y):
+		for x: int in range(rect.position.x, rect.position.x + rect.size.x):
+			if lvl.cell(Vector2i(x, y)) == LevelData.CELL_OBSTACLE:
+				return true
+	return false
 
 
 func _yawn_newly_covered_cats(r: Rect2i) -> void:
@@ -241,6 +297,8 @@ func _yawn_newly_covered_cats(r: Rect2i) -> void:
 func _reset_drag_state() -> void:
 	if _drag != null:
 		_drag.cancel()
+	_obstacle_tap_active = false
+	_obstacle_tap_cell = Vector2i(-1, -1)
 	_yawned_cats.clear()
 	_last_status = DragLogicScript.Status.NONE
 	_last_area = 0

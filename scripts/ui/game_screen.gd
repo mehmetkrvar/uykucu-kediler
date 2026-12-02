@@ -43,6 +43,7 @@ var _played_level: int = 0
 var _help: int = 0   # Day 13 invisible help level this board was built with
 var owner_card: RoomOwnerCard = null
 var _owner_card_done: bool = false
+var intro_card: IntroCard = null
 const BIG_BED_WAVE_STEP := 0.06
 const PEAK_END_SPEED := 0.7   # the peak level's end scene plays ~40% longer (design 7.5)
 var _app_paused: bool = false      # app in background / window lost focus
@@ -243,6 +244,13 @@ func _build_ui() -> void:
 	level_end_scene.finished.connect(_show_complete_overlay)
 	add_child(level_end_scene)
 
+	# Day 14: intro card for newly introduced mechanics (above the board, below modal popups).
+	intro_card = IntroCard.new()
+	intro_card.name = "IntroCard"
+	intro_card.closed.connect(_on_intro_card_closed)
+	intro_card.visibility_changed.connect(_on_overlay_visibility_changed)
+	add_child(intro_card)
+
 	# Overlays live on the full-screen root, above everything else.
 	confirm_popup = ConfirmPopup.new()
 	confirm_popup.name = "ConfirmPopup"
@@ -344,6 +352,8 @@ func _load_level() -> void:
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
+	var room_level: int = _played_level if _played_level > 0 else GameState.current_level
+	board_view.room_index = Rooms.room_index(room_level)
 	_apply_help_settings()
 	board_input.setup(board_view)
 	board_input.blanket_placed.connect(_on_blanket_placed)
@@ -360,6 +370,23 @@ func _load_level() -> void:
 	# A resumed board may already be solved (e.g. saved before the win check existed).
 	if RuleChecker.is_solved(board_state):
 		_on_level_solved.call_deferred()
+	else:
+		_maybe_open_intro()
+
+
+func _maybe_open_intro() -> void:
+	if intro_card == null or _played_level <= 0:
+		return
+	if tutorial != null or TutorialDirector.has_tutorial(_played_level):
+		return
+	var key: String = LevelPlan.intro_key(_played_level)
+	if key.is_empty() or IntroCard.has_seen(key):
+		return
+	intro_card.open(key, Rooms.room_index(_played_level))
+
+
+func _on_intro_card_closed() -> void:
+	_update_session_running()
 
 
 ## Tutorial levels 1-5 (design 22.1): caption strip at the top of the board area, ghost hand above the
@@ -426,6 +453,8 @@ func _session_should_run() -> bool:
 		return false
 	if complete_overlay != null and complete_overlay.visible:
 		return false
+	if intro_card != null and intro_card.is_open():
+		return false
 	if hint_controller != null and hint_controller.is_popup_open():
 		return false
 	return true
@@ -446,7 +475,8 @@ func _update_session_running() -> void:
 
 func _on_overlay_visibility_changed() -> void:
 	if (confirm_popup != null and confirm_popup.visible) \
-			or (complete_overlay != null and complete_overlay.visible):
+			or (complete_overlay != null and complete_overlay.visible) \
+			or (intro_card != null and intro_card.is_open()):
 		if hint_controller != null:
 			hint_controller.cancel()
 	_update_session_running()
@@ -598,7 +628,8 @@ func _on_hint_pressed() -> void:
 	if won:
 		return
 	if (confirm_popup != null and confirm_popup.visible) \
-			or (complete_overlay != null and complete_overlay.visible):
+			or (complete_overlay != null and complete_overlay.visible) \
+			or (intro_card != null and intro_card.is_open()):
 		return
 	board_input.cancel_drag()
 	_gesture_pending = false

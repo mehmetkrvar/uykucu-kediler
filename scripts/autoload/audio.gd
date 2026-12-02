@@ -7,6 +7,7 @@ extends Node
 const SynthScript = preload("res://scripts/audio/synth.gd")
 const SaveManagerScript = preload("res://scripts/autoload/save_manager.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const RoomThemeScript = preload("res://scripts/core/room_theme.gd")
 
 signal music_changed
 
@@ -19,6 +20,8 @@ const MAX_SFX_VOICES: int = 8
 const PAD_VOICES_PER_CHORD: int = 2
 const PAD_PLAYER_COUNT: int = 4
 const MELODY_PLAYER_COUNT: int = 3
+const STRUM_VOICES_PER_CHORD: int = 3
+const STRUM_PLAYER_COUNT: int = 6
 
 const DEFAULT_MUSIC_VOLUME: float = 0.8
 const DEFAULT_SFX_VOLUME: float = 1.0
@@ -44,6 +47,18 @@ const MELODY_MAX_STEP: int = 7
 const MAX_SILENT_BEATS: int = 4
 const MUSIC_HISTORY_LIMIT: int = 128
 
+const GUITAR_MELODY_DURATION_SEC: float = 0.90
+const GUITAR_CHORD_DURATION_SEC: float = 1.80
+const GUITAR_CHORD_DAY_VOLUME_DB: float = -12.0
+const GUITAR_CHORD_NIGHT_VOLUME_DB: float = -13.5
+const STRUM_DAY_DELAY_SEC: float = 0.036
+const STRUM_NIGHT_DELAY_SEC: float = 0.042
+const PERC_SPOON_PROB: float = 0.3
+const PERC_SPOON_DAY_VOLUME_DB: float = -18.0
+const PERC_SPOON_NIGHT_VOLUME_DB: float = -20.0
+const PERC_SPOON_BEAT0_HZ: float = 2380.0
+const PERC_SPOON_BEAT2_HZ: float = 2620.0
+
 const AMBIENCE_DURATION_SEC: float = 4.0
 const AMBIENCE_VOLUME_DB: float = -6.0
 
@@ -57,6 +72,9 @@ const SFX_IDS: Array[StringName] = [
 	&"cat_sleep",
 	&"level_complete",
 	&"hint_glow",
+	&"mrr",
+	&"obstacle_clink",
+	&"obstacle_leaf",
 ]
 
 const AMBIENCE_KINDS: Array[StringName] = [
@@ -95,7 +113,14 @@ var _pad_pair_toggle: int = 0
 var _pad_cache: Dictionary = {}                 # int (centi-Hz) -> AudioStreamWAV
 var _melody_players: Array[AudioStreamPlayer] = []
 var _melody_voice_cursor: int = 0
-var _melody_cache: Dictionary = {}              # int (pentatonic step) -> AudioStreamWAV
+var _melody_cache: Dictionary = {}              # String ("<instrument>:<step>") -> AudioStreamWAV
+var _strum_players: Array[AudioStreamPlayer] = []
+var _strum_group_toggle: int = 0
+var _guitar_chord_cache: Dictionary = {}        # int (centi-Hz) -> AudioStreamWAV
+var _strum_timer: Timer = null
+var _pending_strum: Array[AudioStreamPlayer] = []
+var _perc_player: AudioStreamPlayer = null
+var _perc_cache: Dictionary = {}                # int (centi-Hz) -> AudioStreamWAV
 var _music_timer: Timer = null
 var _music_fade_tween: Tween = null
 var _music_enabled: bool = true
@@ -229,6 +254,7 @@ func stop_music(fade: float = 1.0) -> void:
 	if _music_timer != null and is_instance_valid(_music_timer):
 		_music_timer.stop()
 
+	_cancel_pending_strum()
 	_kill_music_fade_tween()
 
 	var playing_nodes: Array[AudioStreamPlayer] = _active_music_players()
@@ -306,6 +332,10 @@ func current_music_room() -> int:
 	return _music_room
 
 
+func current_instrument() -> StringName:
+	return RoomThemeScript.instrument(_music_room)
+
+
 func is_music_night() -> bool:
 	return _music_night
 
@@ -346,6 +376,9 @@ func step_music_beat() -> Dictionary:
 	if not _music_playing or _music_rng == null:
 		return {}
 
+	var instrument: StringName = RoomThemeScript.instrument(_music_room)
+	var perc_kind: StringName = RoomThemeScript.percussion(_music_room)
+
 	var prog_idx: int = posmod(_music_room, PROGRESSIONS.size())
 	var progression: Array = PROGRESSIONS[prog_idx] as Array
 	var chord_slot: int = posmod(_music_bar, progression.size())
@@ -354,7 +387,10 @@ func step_music_beat() -> Dictionary:
 	var played_chord: int = -1
 	if _music_beat_in_bar == 0:
 		played_chord = chord_id
-		_play_pad_chord(chord_id)
+		if instrument == RoomThemeScript.INSTRUMENT_GUITAR:
+			_play_guitar_strum(chord_id)
+		else:
+			_play_pad_chord(chord_id)
 
 	var prob: float = BEAT_MELODY_PROBS[_music_beat_in_bar]
 	var roll: float = _music_rng.randf()
@@ -365,9 +401,18 @@ func step_music_beat() -> Dictionary:
 		_music_melody_step = clampi(_music_melody_step + delta, 0, MELODY_MAX_STEP)
 		played_melody = _music_melody_step
 		_music_beats_since_melody = 0
-		_play_melody_note(played_melody, _music_beat_in_bar)
+		_play_melody_note(played_melody, _music_beat_in_bar, instrument)
 	else:
 		_music_beats_since_melody += 1
+
+	# Draw percussion RNG only when percussion is enabled so piano rooms keep identical sequences.
+	var played_perc: bool = false
+	if perc_kind != RoomThemeScript.PERCUSSION_NONE \
+			and (_music_beat_in_bar == 0 or _music_beat_in_bar == 2):
+		var perc_roll: float = _music_rng.randf()
+		if perc_roll < PERC_SPOON_PROB:
+			played_perc = true
+			_play_percussion(perc_kind, _music_beat_in_bar)
 
 	var event: Dictionary = {
 		"beat": _music_beat,
@@ -376,6 +421,8 @@ func step_music_beat() -> Dictionary:
 		"chord": played_chord,
 		"harmony": chord_id,
 		"melody": played_melody,
+		"instrument": instrument,
+		"perc": played_perc,
 	}
 	_music_history.append(event)
 	if _music_history.size() > MUSIC_HISTORY_LIMIT:
@@ -502,6 +549,20 @@ func _build_players() -> void:
 		add_child(mel_player)
 		_melody_players.append(mel_player)
 
+	for i: int in range(STRUM_PLAYER_COUNT):
+		var strum_player: AudioStreamPlayer = AudioStreamPlayer.new()
+		strum_player.name = "MusicStrum%d" % i
+		strum_player.bus = BUS_MUSIC
+		strum_player.volume_db = GUITAR_CHORD_DAY_VOLUME_DB
+		add_child(strum_player)
+		_strum_players.append(strum_player)
+
+	_perc_player = AudioStreamPlayer.new()
+	_perc_player.name = "MusicPerc"
+	_perc_player.bus = BUS_MUSIC
+	_perc_player.volume_db = PERC_SPOON_DAY_VOLUME_DB
+	add_child(_perc_player)
+
 	_ambience_player = AudioStreamPlayer.new()
 	_ambience_player.name = "AmbiencePlayer"
 	_ambience_player.bus = BUS_AMBIENT
@@ -515,6 +576,14 @@ func _build_players() -> void:
 	_music_timer.wait_time = 60.0 / DAY_BPM
 	_music_timer.timeout.connect(_on_music_timer_timeout)
 	add_child(_music_timer)
+
+	_strum_timer = Timer.new()
+	_strum_timer.name = "MusicStrumTimer"
+	_strum_timer.one_shot = true
+	_strum_timer.autostart = false
+	_strum_timer.wait_time = STRUM_DAY_DELAY_SEC
+	_strum_timer.timeout.connect(_on_strum_timer_timeout)
+	add_child(_strum_timer)
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +668,17 @@ func _build_sfx_variants(id: StringName) -> Array:
 			list.append(SynthScript.bell(SynthScript.pentatonic_hz(3), 0.85))
 			list.append(SynthScript.bell(SynthScript.pentatonic_hz(4), 0.80))
 			list.append(SynthScript.bell(SynthScript.pentatonic_hz(5), 0.90))
+		&"mrr":
+			list.append(SynthScript.mrr(0))
+			list.append(SynthScript.mrr(1))
+			list.append(SynthScript.mrr(2))
+		&"obstacle_clink":
+			list.append(SynthScript.clink(2280.0))
+			list.append(SynthScript.clink(2520.0))
+			list.append(SynthScript.clink(2760.0))
+		&"obstacle_leaf":
+			list.append(SynthScript.noise_burst(0.14, 1180.0, 0.015, 0.10, 909))
+			list.append(SynthScript.noise_burst(0.16, 1260.0, 0.018, 0.115, 1010))
 	return list
 
 
@@ -628,6 +708,12 @@ func _sfx_base_db(id: StringName) -> float:
 			return -3.0
 		&"hint_glow":
 			return -6.0
+		&"mrr":
+			return -5.0
+		&"obstacle_clink":
+			return -9.0
+		&"obstacle_leaf":
+			return -7.0
 	return -6.0
 
 
@@ -648,6 +734,7 @@ func _begin_music_playback() -> void:
 	_music_melody_step = _music_rng.randi_range(1, 5)
 	_music_history.clear()
 	_pad_pair_toggle = 0
+	_strum_group_toggle = 0
 	_melody_voice_cursor = 0
 	_music_playing = true
 
@@ -688,8 +775,8 @@ func _play_pad_chord(chord_id: int) -> void:
 			player.play()
 
 
-func _play_melody_note(step: int, beat_in_bar: int) -> void:
-	var stream: AudioStreamWAV = _get_melody_stream(step)
+func _play_melody_note(step: int, beat_in_bar: int, instrument: StringName) -> void:
+	var stream: AudioStreamWAV = _get_melody_stream(step, instrument)
 	if stream == null or _melody_players.is_empty():
 		return
 	var player: AudioStreamPlayer = _melody_players[_melody_voice_cursor]
@@ -704,6 +791,89 @@ func _play_melody_note(step: int, beat_in_bar: int) -> void:
 		player.play()
 
 
+func _play_guitar_strum(chord_id: int) -> void:
+	_cancel_pending_strum()
+	if _strum_players.size() < STRUM_VOICES_PER_CHORD:
+		return
+	var safe_idx: int = posmod(chord_id, CHORD_FREQS.size())
+	var freqs: Array = CHORD_FREQS[safe_idx] as Array
+	if freqs.is_empty():
+		return
+
+	var root_hz: float = float(freqs[0])
+	var tones: Array[float] = [root_hz]
+	for i: int in range(1, freqs.size()):
+		tones.append(float(freqs[i]))
+	tones.append(root_hz * 2.0)
+
+	var base_slot: int = _strum_group_toggle * STRUM_VOICES_PER_CHORD
+	_strum_group_toggle = 1 - _strum_group_toggle
+	var chord_db: float = GUITAR_CHORD_NIGHT_VOLUME_DB if _music_night else GUITAR_CHORD_DAY_VOLUME_DB
+	var note_count: int = mini(tones.size(), STRUM_VOICES_PER_CHORD)
+	var headless: bool = _is_headless()
+
+	for i: int in range(note_count):
+		var stream: AudioStreamWAV = _get_guitar_chord_stream(tones[i])
+		if stream == null:
+			continue
+		var player: AudioStreamPlayer = _strum_players[base_slot + i]
+		player.stream = stream
+		player.bus = BUS_MUSIC
+		player.pitch_scale = 1.0
+		player.volume_db = chord_db - 0.5 * float(i)
+		if headless:
+			continue
+		if i == 0:
+			player.play()
+		else:
+			_pending_strum.append(player)
+
+	if not headless and not _pending_strum.is_empty() \
+			and _strum_timer != null and is_instance_valid(_strum_timer) \
+			and _strum_timer.is_inside_tree():
+		_strum_timer.start(_strum_delay_seconds())
+
+
+func _strum_delay_seconds() -> float:
+	return STRUM_NIGHT_DELAY_SEC if _music_night else STRUM_DAY_DELAY_SEC
+
+
+func _on_strum_timer_timeout() -> void:
+	if not _music_playing or _pending_strum.is_empty():
+		_pending_strum.clear()
+		return
+	var player: AudioStreamPlayer = _pending_strum.pop_front() as AudioStreamPlayer
+	if player != null and is_instance_valid(player) and not _is_headless():
+		player.play()
+	if not _pending_strum.is_empty() \
+			and _strum_timer != null and is_instance_valid(_strum_timer) \
+			and _strum_timer.is_inside_tree():
+		_strum_timer.start(_strum_delay_seconds())
+
+
+func _cancel_pending_strum() -> void:
+	_pending_strum.clear()
+	if _strum_timer != null and is_instance_valid(_strum_timer):
+		_strum_timer.stop()
+
+
+func _play_percussion(perc_kind: StringName, beat_in_bar: int) -> void:
+	if perc_kind != RoomThemeScript.PERCUSSION_SPOON:
+		return
+	if _perc_player == null or not is_instance_valid(_perc_player):
+		return
+	var hz: float = PERC_SPOON_BEAT0_HZ if beat_in_bar == 0 else PERC_SPOON_BEAT2_HZ
+	var stream: AudioStreamWAV = _get_perc_clink_stream(hz)
+	if stream == null:
+		return
+	_perc_player.stream = stream
+	_perc_player.bus = BUS_MUSIC
+	_perc_player.pitch_scale = 1.0
+	_perc_player.volume_db = PERC_SPOON_NIGHT_VOLUME_DB if _music_night else PERC_SPOON_DAY_VOLUME_DB
+	if not _is_headless():
+		_perc_player.play()
+
+
 func _get_pad_stream(hz: float) -> AudioStreamWAV:
 	var key: int = roundi(hz * 100.0)
 	if _pad_cache.has(key):
@@ -713,13 +883,36 @@ func _get_pad_stream(hz: float) -> AudioStreamWAV:
 	return stream
 
 
-func _get_melody_stream(step: int) -> AudioStreamWAV:
-	if _melody_cache.has(step):
-		return _melody_cache[step] as AudioStreamWAV
-	# One octave below C5 pentatonic (C4..E5) gives a warm lo-fi felt-piano / kalimba range.
+func _get_melody_stream(step: int, instrument: StringName) -> AudioStreamWAV:
+	var key: String = "%s:%d" % [String(instrument), step]
+	if _melody_cache.has(key):
+		return _melody_cache[key] as AudioStreamWAV
+	# One octave below C5 pentatonic (C4..E5) gives a warm lo-fi felt-piano / nylon-guitar range.
 	var hz: float = SynthScript.pentatonic_hz(step) * 0.5
-	var stream: AudioStreamWAV = SynthScript.pluck(hz, MELODY_DURATION_SEC, MELODY_BRIGHTNESS)
-	_melody_cache[step] = stream
+	var stream: AudioStreamWAV = null
+	if instrument == RoomThemeScript.INSTRUMENT_GUITAR:
+		stream = SynthScript.guitar(hz, GUITAR_MELODY_DURATION_SEC)
+	else:
+		stream = SynthScript.pluck(hz, MELODY_DURATION_SEC, MELODY_BRIGHTNESS)
+	_melody_cache[key] = stream
+	return stream
+
+
+func _get_guitar_chord_stream(hz: float) -> AudioStreamWAV:
+	var key: int = roundi(hz * 100.0)
+	if _guitar_chord_cache.has(key):
+		return _guitar_chord_cache[key] as AudioStreamWAV
+	var stream: AudioStreamWAV = SynthScript.guitar(hz, GUITAR_CHORD_DURATION_SEC)
+	_guitar_chord_cache[key] = stream
+	return stream
+
+
+func _get_perc_clink_stream(hz: float) -> AudioStreamWAV:
+	var key: int = roundi(hz * 100.0)
+	if _perc_cache.has(key):
+		return _perc_cache[key] as AudioStreamWAV
+	var stream: AudioStreamWAV = SynthScript.clink(hz)
+	_perc_cache[key] = stream
 	return stream
 
 
@@ -742,10 +935,16 @@ func _active_music_players() -> Array[AudioStreamPlayer]:
 	for p: AudioStreamPlayer in _melody_players:
 		if is_instance_valid(p) and p.playing:
 			active.append(p)
+	for p: AudioStreamPlayer in _strum_players:
+		if is_instance_valid(p) and p.playing:
+			active.append(p)
+	if _perc_player != null and is_instance_valid(_perc_player) and _perc_player.playing:
+		active.append(_perc_player)
 	return active
 
 
 func _stop_music_players_immediate() -> void:
+	_cancel_pending_strum()
 	for p: AudioStreamPlayer in _pad_players:
 		if is_instance_valid(p):
 			if p.playing:
@@ -756,6 +955,15 @@ func _stop_music_players_immediate() -> void:
 			if p.playing:
 				p.stop()
 			p.volume_db = MELODY_DAY_VOLUME_DB
+	for p: AudioStreamPlayer in _strum_players:
+		if is_instance_valid(p):
+			if p.playing:
+				p.stop()
+			p.volume_db = GUITAR_CHORD_DAY_VOLUME_DB
+	if _perc_player != null and is_instance_valid(_perc_player):
+		if _perc_player.playing:
+			_perc_player.stop()
+		_perc_player.volume_db = PERC_SPOON_DAY_VOLUME_DB
 
 
 func _kill_music_fade_tween() -> void:

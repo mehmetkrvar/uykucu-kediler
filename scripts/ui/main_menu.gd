@@ -377,6 +377,7 @@ func _refresh_room() -> void:
 	if bar != null:
 		bar.ratio = float(in_room) / float(Rooms.ROOM_LENGTH)
 	if _room_art != null:
+		_room_art.room_index = Rooms.room_index(level_number)
 		_room_art.level_in_room = in_room
 		_room_art.queue_redraw()
 
@@ -737,11 +738,13 @@ class _RoomBar extends Control:
 				shine, shine_h, true)
 
 
-## Cozy room vignette inside the room card (design 8.2): the room fills up while the player moves
-## through its 50 levels - lamp from the start, rug at 10, shelf at 20, plant at 30, yarn ball and cat
-## bed at 40, string lights at 50. Window shows the sun by day and the moon with stars at night.
-## Drawn with Palette colours only and never contains text.
+## Cozy room vignette inside the room card (design 8.2 / Day 14): the room fills up while the player
+## moves through its 50 levels. Room 1 (posmod 24) draws the Kitchen; every other room draws the
+## Living Room (lamp from the start, rug at 10, shelf at 20, plant at 30, yarn ball and cat bed at
+## 40, string lights at 50). Window shows the sun by day and the moon with stars at night.
+## Drawn with Palette / RoomTheme colours only and never contains text.
 class _RoomArt extends Control:
+	var room_index: int = 0
 	var level_in_room: int = 1
 	var _glow_gradient: Gradient
 	var _glow_texture: GradientTexture2D
@@ -772,6 +775,13 @@ class _RoomArt extends Control:
 		var ink: Color = Color(text_col.r, text_col.g, text_col.b, 0.55 if night else 0.45)
 		var u: float = minf(w, h * 1.6) / 100.0   # scale unit
 
+		if posmod(room_index, Rooms.ROOM_COUNT) == 1:
+			_draw_kitchen(w, h, u, night, bg_col, grid_col, lamp_col, ink)
+		else:
+			_draw_living_room(w, h, u, night, bg_col, grid_col, lamp_col, ink)
+
+	func _draw_living_room(w: float, h: float, u: float, night: bool, bg_col: Color, grid_col: Color,
+			lamp_col: Color, ink: Color) -> void:
 		var lamp_x: float = w * 0.84
 		var shade_y: float = h * 0.34
 
@@ -807,6 +817,722 @@ class _RoomArt extends Control:
 			_draw_cat_bed_and_yarn(Vector2(w * 0.70, h * 0.88), u)
 		_draw_lamp(lamp_x, shade_y, floor_y + u * 3.0, u, night, lamp_col, ink)
 		_draw_cat(Vector2(w * 0.48, h * 0.80), u, ink, night)
+
+	func _draw_kitchen(w: float, h: float, u: float, night: bool, bg_col: Color, grid_col: Color,
+			lamp_col: Color, ink: Color) -> void:
+		var floor_y: float = h * 0.70
+		var counter_x: float = w * 0.05
+		var counter_w: float = minf(w * 0.34, u * 39.0)
+		var counter_end: float = counter_x + counter_w
+		var table_x: float = w * 0.815
+		var table_left: float = table_x - u * 14.5
+		var mid_x: float = (counter_end + table_left) * 0.5
+		var lamp_x: float = table_x
+		var shade_y: float = maxf(h * 0.24, floor_y - u * 28.0)
+
+		_draw_kitchen_floor(w, h, floor_y, u, night, grid_col, ink)
+
+		# Warm pendant lamp glow at night over wall and floor.
+		_glow_gradient.set_color(0, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.30))
+		_glow_gradient.set_color(1, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.0))
+		if night:
+			var glow_r: float = minf(u * 28.0, minf(w - lamp_x + u * 12.0, h * 0.55) * 1.5)
+			var glow_c: Vector2 = Vector2(lamp_x, shade_y + u * 3.0)
+			draw_texture_rect(_glow_texture, Rect2(glow_c - Vector2(glow_r, glow_r), Vector2(glow_r, glow_r) * 2.0), false)
+
+		var win_w: float = maxf(u * 12.0, minf((table_left - counter_end) * 0.78, u * 26.0))
+		var win_r: Rect2 = Rect2(Vector2(mid_x - win_w * 0.5, h * 0.16), Vector2(win_w, h * 0.34))
+		_draw_kitchen_window(win_r, night, bg_col, grid_col, lamp_col, u)
+
+		if level_in_room >= 50:
+			_draw_string_lights(w, h, u, night, lamp_col)
+		if level_in_room >= 30:
+			_draw_herb_pots(win_r, u, night, ink)
+			_draw_utensil_rail(counter_x, counter_w, h * 0.23, u, night, grid_col, ink)
+		if level_in_room >= 10:
+			var rug_half: Vector2 = Vector2(minf(counter_w * 0.42, u * 13.0), u * 3.6)
+			_draw_kitchen_rug(Vector2(counter_x + counter_w * 0.5, floor_y + u * 10.5), rug_half, u, night, bg_col, ink)
+		if level_in_room >= 20:
+			_draw_counter_and_stove(counter_x, counter_w, floor_y, u, night, bg_col, grid_col, lamp_col, ink)
+			var table_top_y: float = floor_y - u * 4.5
+			_draw_table_and_chairs(table_x, table_top_y, floor_y, u, night, bg_col, ink)
+			if level_in_room >= 50:
+				_draw_bread_basket_bed(table_x, table_top_y, u, night, bg_col, ink)
+		if level_in_room >= 40:
+			_draw_tarcin_bed_and_yarn(Vector2(mid_x, floor_y + u * 9.5), u, night, ink)
+		_draw_hanging_lamp(lamp_x, shade_y, floor_y + u * 6.8, u, night, lamp_col, ink)
+
+	func _draw_kitchen_floor(w: float, h: float, floor_y: float, u: float, night: bool,
+			grid_col: Color, ink: Color) -> void:
+		var floor_cols: PackedColorArray = RoomTheme.floor_colors(1, night)
+		var tile_light: Color = floor_cols[0].lightened(0.06) if night else floor_cols[0]
+		var tile_dark: Color = floor_cols[1]
+		var floor_w: float = maxf(w - 4.0, 2.0)
+		var floor_h: float = maxf(h - floor_y - 2.0, 2.0)
+		var corner_r: int = int(minf(22.0, minf(floor_w * 0.5, floor_h)))
+
+		# Subtle wall baseboard strip just above the floor line.
+		var trim_h: float = maxf(2.0, u * 1.4)
+		var trim_col: Color = grid_col.lightened(0.10) if night else grid_col.darkened(0.05)
+		draw_rect(Rect2(Vector2(2.0, floor_y - trim_h), Vector2(floor_w, trim_h)),
+			Color(trim_col.r, trim_col.g, trim_col.b, 0.55), true)
+
+		# Base rounded floor panel in light tile tone.
+		var floor_box: StyleBoxFlat = StyleBoxFlat.new()
+		floor_box.bg_color = tile_light
+		floor_box.corner_radius_bottom_left = corner_r
+		floor_box.corner_radius_bottom_right = corner_r
+		floor_box.corner_detail = 10
+		draw_style_box(floor_box, Rect2(Vector2(2.0, floor_y), Vector2(floor_w, floor_h)))
+
+		# Flat, perspective-free soft checker tiles.
+		var rows: int = 2 if floor_h < 68.0 else 3
+		var tile_h: float = floor_h / float(rows)
+		var cols: int = maxi(6, int(round(floor_w / maxf(tile_h * 1.08, 1.0))))
+		var tile_w: float = floor_w / float(cols)
+		for row: int in rows:
+			for col: int in cols:
+				if (row + col) % 2 == 1:
+					var tile_rect: Rect2 = Rect2(
+						Vector2(2.0 + float(col) * tile_w, floor_y + float(row) * tile_h),
+						Vector2(tile_w, tile_h)
+					)
+					if row == rows - 1 and (col == 0 or col == cols - 1):
+						var corner_box: StyleBoxFlat = StyleBoxFlat.new()
+						corner_box.bg_color = tile_dark
+						corner_box.corner_detail = 10
+						var tile_r: int = int(minf(float(corner_r), minf(tile_w, tile_h)))
+						if col == 0:
+							corner_box.corner_radius_bottom_left = tile_r
+						else:
+							corner_box.corner_radius_bottom_right = tile_r
+						draw_style_box(corner_box, tile_rect)
+					else:
+						draw_rect(tile_rect, tile_dark, true)
+
+		draw_line(Vector2(2.0, floor_y), Vector2(w - 2.0, floor_y), Color(ink.r, ink.g, ink.b, 0.22), 2.0, true)
+
+	func _draw_kitchen_window(r: Rect2, night: bool, bg_col: Color, grid_col: Color, lamp_col: Color,
+			u: float) -> void:
+		var frame_col: Color = grid_col.lightened(0.18) if night else grid_col.darkened(0.10)
+		var sky: Color = bg_col.darkened(0.35) if night else Palette.blanket_color(3).lightened(0.35)
+		var box: StyleBoxFlat = StyleBoxFlat.new()
+		box.bg_color = sky
+		var top_rad: int = maxi(4, int(u * 2.2))
+		box.corner_radius_top_left = top_rad
+		box.corner_radius_top_right = top_rad
+		box.corner_radius_bottom_left = 4
+		box.corner_radius_bottom_right = 4
+		box.corner_detail = 10
+		box.set_border_width_all(maxi(2, int(u * 1.5)))
+		box.border_color = frame_col
+		draw_style_box(box, r)
+
+		var c: Vector2 = r.position + Vector2(r.size.x * 0.66, r.size.y * 0.34)
+		if night:
+			draw_circle(c, u * 3.8, lamp_col)
+			draw_circle(c + Vector2(u * 1.6, -u * 1.1), u * 3.2, sky)
+			var stars: Array[Vector2] = [
+				Vector2(0.24, 0.28), Vector2(0.42, 0.44), Vector2(0.28, 0.64),
+				Vector2(0.76, 0.62), Vector2(0.55, 0.24),
+			]
+			for i: int in stars.size():
+				var sr: float = u * (0.75 if i % 2 == 0 else 0.55)
+				draw_circle(r.position + r.size * stars[i], sr, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.9))
+		else:
+			var sun: Color = Palette.blanket_color(4)
+			draw_circle(c, u * 4.8, Color(sun.r, sun.g, sun.b, 0.35))
+			draw_circle(c, u * 3.4, sun)
+			var cloud: Color = Color(1.0, 1.0, 1.0, 0.85)
+			var cc: Vector2 = r.position + Vector2(r.size.x * 0.32, r.size.y * 0.56)
+			draw_circle(cc, u * 2.2, cloud)
+			draw_circle(cc + Vector2(u * 2.3, u * 0.5), u * 1.7, cloud)
+			draw_circle(cc + Vector2(-u * 2.1, u * 0.6), u * 1.6, cloud)
+
+		# Subtle cafe curtain valance along the top inner edge.
+		var valance_col: Color = Palette.blanket_color(4).lerp(bg_col, 0.55) if not night else grid_col.lightened(0.22)
+		var inset: float = maxf(2.0, u * 1.5)
+		var val_w: float = r.size.x - inset * 2.0
+		var scallops: int = 5
+		if val_w > 6.0:
+			var step_w: float = val_w / float(scallops)
+			var sc_r: float = minf(step_w * 0.5, u * 1.8)
+			var val_y: float = r.position.y + inset
+			var val_fill: Color = Color(valance_col.r, valance_col.g, valance_col.b, 0.72)
+			for i: int in scallops:
+				var sc_x: float = r.position.x + inset + (float(i) + 0.5) * step_w
+				var arc_pts: PackedVector2Array = PackedVector2Array()
+				for k: int in 9:
+					var a: float = PI * float(k) / 8.0
+					arc_pts.append(Vector2(sc_x + cos(a) * sc_r, val_y + sin(a) * sc_r))
+				draw_colored_polygon(arc_pts, val_fill)
+
+		# Mullions and sill.
+		var mid_x: float = r.position.x + r.size.x * 0.5
+		var mull_w: float = maxf(1.5, u * 1.1)
+		draw_line(Vector2(mid_x, r.position.y + inset), Vector2(mid_x, r.end.y), frame_col, mull_w, true)
+		var mid_y: float = r.position.y + r.size.y * 0.56
+		draw_line(Vector2(r.position.x, mid_y), Vector2(r.end.x, mid_y), frame_col, mull_w, true)
+		var sill: StyleBoxFlat = StyleBoxFlat.new()
+		sill.bg_color = frame_col
+		sill.set_corner_radius_all(maxi(2, int(u)))
+		draw_style_box(sill, Rect2(Vector2(r.position.x - u * 2.2, r.end.y - u * 0.4), Vector2(r.size.x + u * 4.4, u * 2.2)))
+
+	func _draw_hanging_lamp(x: float, shade_y: float, floor_target_y: float, u: float, night: bool,
+			lamp_col: Color, ink: Color) -> void:
+		var cord_col: Color = Color(ink.r, ink.g, ink.b, 0.78)
+		var line_w: float = maxf(1.5, u * 0.55)
+		var dome_rx: float = u * 7.2
+		var dome_ry: float = u * 4.6
+		var rim_y: float = shade_y + u * 1.8
+
+		# Soft warm light cone at night onto the dining nook.
+		if night:
+			var cone: PackedVector2Array = PackedVector2Array([
+				Vector2(x - dome_rx * 0.85, rim_y),
+				Vector2(x + dome_rx * 0.85, rim_y),
+				Vector2(x + dome_rx * 2.4, floor_target_y),
+				Vector2(x - dome_rx * 2.4, floor_target_y),
+			])
+			draw_colored_polygon(cone, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.10))
+
+		# Cord from ceiling to lamp socket.
+		draw_line(Vector2(x, 2.0), Vector2(x, rim_y - dome_ry - u * 0.8), cord_col, line_w, true)
+		var cap: StyleBoxFlat = StyleBoxFlat.new()
+		cap.bg_color = cord_col
+		cap.corner_radius_bottom_left = maxi(2, int(u * 1.0))
+		cap.corner_radius_bottom_right = maxi(2, int(u * 1.0))
+		draw_style_box(cap, Rect2(Vector2(x - u * 2.2, 2.0), Vector2(u * 4.4, u * 1.4)))
+
+		# Warm bulb peeking underneath the dome rim.
+		var bulb_col: Color = lamp_col if night else lamp_col.lightened(0.25)
+		draw_circle(Vector2(x, rim_y + u * 0.3), u * 1.7, bulb_col)
+
+		# Pendant enamel dome shade.
+		var dome: PackedVector2Array = PackedVector2Array()
+		var segs: int = 18
+		for i: int in segs + 1:
+			var a: float = PI + PI * float(i) / float(segs)
+			dome.append(Vector2(x + cos(a) * dome_rx, rim_y + sin(a) * dome_ry))
+		var shade_col: Color = lamp_col.lerp(Palette.blanket_color(0), 0.35) if night else Palette.blanket_color(0)
+		draw_colored_polygon(dome, shade_col)
+		draw_polyline(_closed(dome), shade_col.darkened(0.20), maxf(1.5, u * 0.45), true)
+
+		# Small socket neck on top of the dome.
+		var neck: StyleBoxFlat = StyleBoxFlat.new()
+		neck.bg_color = cord_col
+		neck.set_corner_radius_all(maxi(1, int(u * 0.6)))
+		draw_style_box(neck, Rect2(Vector2(x - u * 1.3, rim_y - dome_ry - u * 1.2), Vector2(u * 2.6, u * 1.6)))
+
+	func _draw_kitchen_rug(center: Vector2, half: Vector2, u: float, night: bool, bg_col: Color,
+			ink: Color) -> void:
+		var rug_col: Color = Palette.blanket_color(5)
+		var stripe_col: Color = Palette.blanket_color(4).lerp(bg_col, 0.25) if not night else rug_col.lightened(0.18)
+		var r: Rect2 = Rect2(center - half, half * 2.0)
+
+		# Woven fringes on left and right ends.
+		var fringe_col: Color = Color(ink.r, ink.g, ink.b, 0.42)
+		var fringe_len: float = u * 1.3
+		for i: int in 4:
+			var fy: float = r.position.y + r.size.y * (0.20 + float(i) * 0.20)
+			draw_line(Vector2(r.position.x - fringe_len, fy), Vector2(r.position.x + 1.0, fy), fringe_col, maxf(1.2, u * 0.35), true)
+			draw_line(Vector2(r.end.x - 1.0, fy), Vector2(r.end.x + fringe_len, fy), fringe_col, maxf(1.2, u * 0.35), true)
+
+		var mat: StyleBoxFlat = StyleBoxFlat.new()
+		mat.bg_color = rug_col
+		mat.set_corner_radius_all(maxi(4, int(u * 1.6)))
+		mat.corner_detail = 8
+		mat.set_border_width_all(maxi(1, int(u * 0.35)))
+		mat.border_color = rug_col.darkened(0.18)
+		draw_style_box(mat, r)
+
+		# Woven end stripes and inner stitch hint.
+		var stripe_w: float = maxf(2.0, u * 1.2)
+		var inset_y: float = maxf(2.0, u * 0.6)
+		var sh: float = maxf(2.0, r.size.y - inset_y * 2.0)
+		draw_rect(Rect2(Vector2(r.position.x + u * 2.4, r.position.y + inset_y), Vector2(stripe_w, sh)), stripe_col, true)
+		draw_rect(Rect2(Vector2(r.end.x - u * 2.4 - stripe_w, r.position.y + inset_y), Vector2(stripe_w, sh)), stripe_col, true)
+		var inner_r: Rect2 = r.grow(-u * 1.0)
+		if inner_r.size.x > 4.0 and inner_r.size.y > 2.0:
+			draw_rect(inner_r, Color(stripe_col.r, stripe_col.g, stripe_col.b, 0.35), false, maxf(1.2, u * 0.35))
+
+	func _draw_counter_and_stove(x: float, cw: float, floor_y: float, u: float, night: bool,
+			bg_col: Color, grid_col: Color, lamp_col: Color, ink: Color) -> void:
+		var base_y: float = floor_y + u * 3.0
+		var ch: float = u * 14.5
+		var top_y: float = base_y - ch
+		var cab_w: float = cw * 0.54
+		var stove_x: float = x + cab_w
+		var stove_w: float = cw - cab_w
+		var line_w: float = maxf(1.4, u * 0.42)
+		var wood_col: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.45).darkened(0.24 if night else 0.14)
+		var cab_col: Color = grid_col.lightened(0.14) if night else bg_col.lerp(grid_col, 0.55)
+		var stove_col: Color = grid_col.lightened(0.22) if night else bg_col.darkened(0.03)
+		var border_col: Color = Color(ink.r, ink.g, ink.b, 0.65)
+
+		# Left cabinet body.
+		var cab_box: StyleBoxFlat = StyleBoxFlat.new()
+		cab_box.bg_color = cab_col
+		cab_box.corner_radius_bottom_left = maxi(2, int(u * 0.8))
+		cab_box.set_border_width_all(maxi(1, int(line_w)))
+		cab_box.border_color = border_col
+		draw_style_box(cab_box, Rect2(Vector2(x, top_y + u * 1.4), Vector2(cab_w, ch - u * 1.4)))
+
+		# Two cabinet door panels with round knobs.
+		var door_pad: float = u * 1.4
+		var door_gap: float = u * 1.0
+		var door_w: float = maxf(2.0, (cab_w - door_pad * 2.0 - door_gap) * 0.5)
+		var door_y: float = top_y + u * 3.4
+		var door_h: float = maxf(3.0, ch - u * 5.0)
+		var door_outline: Color = Color(ink.r, ink.g, ink.b, 0.30)
+		for i: int in 2:
+			var dx: float = x + door_pad + float(i) * (door_w + door_gap)
+			var dr: Rect2 = Rect2(Vector2(dx, door_y), Vector2(door_w, door_h))
+			draw_rect(dr, Color(wood_col.r, wood_col.g, wood_col.b, 0.12), true)
+			draw_rect(dr, door_outline, false, maxf(1.2, u * 0.35))
+			var knob_x: float = dr.end.x - u * 1.2 if i == 0 else dr.position.x + u * 1.2
+			draw_circle(Vector2(knob_x, door_y + door_h * 0.45), maxf(1.3, u * 0.55), border_col)
+
+		# Wooden countertop slab overhanging the cabinet.
+		var slab: StyleBoxFlat = StyleBoxFlat.new()
+		slab.bg_color = wood_col
+		slab.set_corner_radius_all(maxi(2, int(u * 0.7)))
+		slab.set_border_width_all(maxi(1, int(line_w)))
+		slab.border_color = border_col
+		draw_style_box(slab, Rect2(Vector2(x - u * 0.8, top_y), Vector2(cab_w + u * 1.2, u * 2.0)))
+
+		# Right built-in stove / oven unit.
+		var stove_box: StyleBoxFlat = StyleBoxFlat.new()
+		stove_box.bg_color = stove_col
+		stove_box.corner_radius_top_right = maxi(2, int(u * 0.7))
+		stove_box.corner_radius_bottom_right = maxi(2, int(u * 0.8))
+		stove_box.set_border_width_all(maxi(1, int(line_w)))
+		stove_box.border_color = border_col
+		draw_style_box(stove_box, Rect2(Vector2(stove_x, top_y), Vector2(stove_w, ch)))
+
+		# Stove burner knobs.
+		var knob_y: float = top_y + u * 1.6
+		for i: int in 3:
+			var kx: float = stove_x + stove_w * (0.24 + float(i) * 0.26)
+			draw_circle(Vector2(kx, knob_y), maxf(1.4, u * 0.65), border_col)
+
+		# Oven door, handle, and warm glass window.
+		var ov_pad: float = u * 1.6
+		var ov_r: Rect2 = Rect2(
+			Vector2(stove_x + ov_pad, top_y + u * 3.4),
+			Vector2(maxf(4.0, stove_w - ov_pad * 2.0), maxf(4.0, ch - u * 5.0))
+		)
+		draw_line(Vector2(ov_r.position.x + u * 0.8, ov_r.position.y + u * 0.8),
+			Vector2(ov_r.end.x - u * 0.8, ov_r.position.y + u * 0.8), border_col, maxf(1.8, u * 0.6), true)
+		var win_box: StyleBoxFlat = StyleBoxFlat.new()
+		win_box.bg_color = bg_col.darkened(0.45) if night else Palette.color("text").lerp(grid_col, 0.30)
+		win_box.set_corner_radius_all(maxi(2, int(u * 0.9)))
+		win_box.set_border_width_all(maxi(1, int(u * 0.35)))
+		win_box.border_color = border_col
+		var glass_r: Rect2 = Rect2(
+			Vector2(ov_r.position.x + u * 0.6, ov_r.position.y + u * 2.2),
+			Vector2(maxf(3.0, ov_r.size.x - u * 1.2), maxf(3.0, ov_r.size.y - u * 2.8))
+		)
+		draw_style_box(win_box, glass_r)
+		var glow_r: Rect2 = glass_r.grow(-u * 0.7)
+		if glow_r.size.x > 2.0 and glow_r.size.y > 2.0:
+			draw_rect(glow_r, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.34 if night else 0.22), true)
+
+		# Burner grate bar on top of the stove.
+		var grate_col: Color = Color(ink.r, ink.g, ink.b, 0.80)
+		draw_line(Vector2(stove_x + u * 1.8, top_y - u * 0.5), Vector2(stove_x + stove_w - u * 1.8, top_y - u * 0.5),
+			grate_col, maxf(1.8, u * 0.65), true)
+
+		# Cozy kettle sitting on the stove + small static steam wisp.
+		_draw_kettle(Vector2(stove_x + stove_w * 0.50, top_y - u * 0.8), u, night, bg_col, lamp_col, ink)
+
+	func _draw_kettle(base_c: Vector2, u: float, night: bool, bg_col: Color, lamp_col: Color,
+			ink: Color) -> void:
+		var kettle_col: Color = Palette.blanket_color(1)
+		if night:
+			kettle_col = kettle_col.darkened(0.08)
+		var line_w: float = maxf(1.4, u * 0.42)
+		var body_rx: float = u * 3.8
+		var body_ry: float = u * 4.4
+
+		# Spout pointing right toward open wall space.
+		var spout: PackedVector2Array = PackedVector2Array([
+			base_c + Vector2(body_rx * 0.72, -u * 2.4),
+			base_c + Vector2(body_rx + u * 2.1, -u * 4.2),
+			base_c + Vector2(body_rx + u * 1.7, -u * 5.0),
+			base_c + Vector2(body_rx * 0.60, -u * 3.5),
+		])
+		draw_colored_polygon(spout, kettle_col.darkened(0.06))
+		draw_polyline(_closed(spout), ink, line_w, true)
+
+		# Arched handle over the top.
+		draw_arc(base_c + Vector2(0.0, -u * 3.4), u * 3.0, PI * 1.12, PI * 1.88, 14, ink, maxf(1.6, u * 0.55), true)
+
+		# Rounded flat-bottom kettle body.
+		var body: PackedVector2Array = PackedVector2Array()
+		var segs: int = 16
+		for i: int in segs + 1:
+			var a: float = PI + PI * float(i) / float(segs)
+			body.append(base_c + Vector2(cos(a) * body_rx, sin(a) * body_ry))
+		draw_colored_polygon(body, kettle_col)
+		draw_polyline(_closed(body), ink, line_w, true)
+
+		# Lid rim and knob.
+		draw_line(base_c + Vector2(-u * 1.8, -body_ry + u * 0.5), base_c + Vector2(u * 1.8, -body_ry + u * 0.5),
+			ink, line_w, true)
+		var knob_c: Vector2 = base_c + Vector2(0.0, -body_ry - u * 0.45)
+		draw_circle(knob_c, u * 0.75, kettle_col.darkened(0.18))
+		draw_arc(knob_c, u * 0.75, 0.0, TAU, 10, ink, maxf(1.0, u * 0.3), true)
+
+		# Ceramic highlight dot.
+		draw_circle(base_c + Vector2(-u * 1.4, -u * 2.0), u * 0.75, Color(1.0, 1.0, 1.0, 0.45 if not night else 0.22))
+
+		# Small gentle static steam wisps rising from the spout.
+		var steam_base: Vector2 = base_c + Vector2(body_rx + u * 2.0, -u * 5.2)
+		var day_mist: Color = Palette.blanket_color(3).lerp(bg_col, 0.32)
+		var steam_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.36) if night \
+			else Color(day_mist.r, day_mist.g, day_mist.b, 0.65)
+		var wisp1: PackedVector2Array = PackedVector2Array()
+		var wisp2: PackedVector2Array = PackedVector2Array()
+		for i: int in 9:
+			var t: float = float(i) / 8.0
+			wisp1.append(steam_base + Vector2(sin(t * TAU * 0.85) * u * 1.1 + t * u * 0.8, -t * u * 6.4))
+			wisp2.append(steam_base + Vector2(u * 1.7 + sin(t * TAU * 0.85 + 1.4) * u * 0.85 + t * u * 0.6, -u * 1.0 - t * u * 4.6))
+		draw_polyline(wisp1, steam_col, maxf(1.5, u * 0.52), true)
+		draw_polyline(wisp2, Color(steam_col.r, steam_col.g, steam_col.b, steam_col.a * 0.72), maxf(1.2, u * 0.42), true)
+		draw_circle(wisp1[8] + Vector2(u * 0.3, -u * 0.5), u * 0.9, Color(steam_col.r, steam_col.g, steam_col.b, steam_col.a * 0.45))
+
+	func _draw_table_and_chairs(table_x: float, table_top_y: float, floor_y: float, u: float,
+			night: bool, bg_col: Color, ink: Color) -> void:
+		var leg_bot_y: float = floor_y + u * 6.8
+		var wood: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.55).darkened(0.24 if night else 0.16)
+		var chair_wood: Color = wood.darkened(0.08)
+		var cushion_col: Color = Palette.blanket_color(4) if not night else Palette.blanket_color(4).darkened(0.10)
+		var border_col: Color = Color(ink.r, ink.g, ink.b, 0.65)
+		var line_w: float = maxf(1.4, u * 0.42)
+		var leg_w: float = maxf(2.0, u * 1.35)
+
+		# Two cozy chairs tucked on the left and right of the table.
+		var seat_y: float = floor_y + u * 0.4
+		var back_top_y: float = table_top_y - u * 5.2
+		var sides: Array[int] = [-1, 1]
+		for side: int in sides:
+			var s: float = float(side)
+			var outer_x: float = table_x + s * u * 13.4
+			var inner_x: float = table_x + s * u * 7.6
+			var min_x: float = minf(outer_x, inner_x)
+			var seat_w: float = absf(outer_x - inner_x)
+			var post_r: Rect2 = Rect2(Vector2(outer_x - leg_w * 0.5, back_top_y), Vector2(leg_w, leg_bot_y - back_top_y))
+			draw_rect(post_r, chair_wood, true)
+			draw_rect(post_r, border_col, false, line_w * 0.8)
+			draw_circle(Vector2(outer_x, back_top_y), leg_w * 0.72, chair_wood)
+			var front_x: float = table_x + s * u * 8.4
+			var fleg_r: Rect2 = Rect2(Vector2(front_x - leg_w * 0.5, seat_y + u * 1.2), Vector2(leg_w, leg_bot_y - (seat_y + u * 1.2)))
+			draw_rect(fleg_r, chair_wood, true)
+			draw_rect(fleg_r, border_col, false, line_w * 0.8)
+			var seat_box: StyleBoxFlat = StyleBoxFlat.new()
+			seat_box.bg_color = chair_wood
+			seat_box.set_corner_radius_all(maxi(2, int(u * 0.6)))
+			seat_box.set_border_width_all(maxi(1, int(line_w * 0.8)))
+			seat_box.border_color = border_col
+			draw_style_box(seat_box, Rect2(Vector2(min_x, seat_y), Vector2(seat_w, u * 1.5)))
+			var pad_box: StyleBoxFlat = StyleBoxFlat.new()
+			pad_box.bg_color = cushion_col
+			pad_box.set_corner_radius_all(maxi(2, int(u * 0.7)))
+			draw_style_box(pad_box, Rect2(Vector2(min_x + u * 0.7, seat_y - u * 0.7), Vector2(maxf(2.0, seat_w - u * 1.4), u * 1.0)))
+
+		# Kitchen dining table in front of the tucked chair seats.
+		var table_w: float = u * 18.0
+		var table_x0: float = table_x - table_w * 0.5
+		var leg_xs: Array[float] = [table_x0 + u * 1.6, table_x0 + table_w - u * 1.6 - leg_w]
+		for lx: float in leg_xs:
+			var tleg_r: Rect2 = Rect2(Vector2(lx, table_top_y + u * 2.2), Vector2(leg_w, leg_bot_y - (table_top_y + u * 2.2)))
+			draw_rect(tleg_r, wood.darkened(0.06), true)
+			draw_rect(tleg_r, border_col, false, line_w * 0.8)
+		var apron_r: Rect2 = Rect2(Vector2(table_x0 + u * 1.6, table_top_y + u * 1.8), Vector2(table_w - u * 3.2, u * 1.4))
+		draw_rect(apron_r, wood.darkened(0.10), true)
+		draw_rect(apron_r, border_col, false, line_w * 0.7)
+		var top_box: StyleBoxFlat = StyleBoxFlat.new()
+		top_box.bg_color = wood
+		top_box.set_corner_radius_all(maxi(2, int(u * 0.9)))
+		top_box.set_border_width_all(maxi(1, int(line_w)))
+		top_box.border_color = border_col
+		draw_style_box(top_box, Rect2(Vector2(table_x0, table_top_y), Vector2(table_w, u * 2.1)))
+		var runner_col: Color = bg_col.lerp(Palette.blanket_color(3), 0.35) if not night else Palette.blanket_color(3).darkened(0.15)
+		draw_rect(Rect2(Vector2(table_x - u * 5.2, table_top_y + u * 0.3), Vector2(u * 10.4, u * 1.5)),
+			Color(runner_col.r, runner_col.g, runner_col.b, 0.75), true)
+
+	func _draw_herb_pots(win_r: Rect2, u: float, night: bool, ink: Color) -> void:
+		var sill_y: float = win_r.end.y - u * 0.4
+		var leaf_base: Color = Palette.color("positive")
+		if night:
+			leaf_base = leaf_base.darkened(0.10)
+		var fracs: Array[float] = [0.22, 0.50, 0.78]
+		var heights: Array[float] = [2.5, 3.0, 2.3]
+		var pot_cols: Array[Color] = [
+			Palette.blanket_color(0).darkened(0.14),
+			Palette.blanket_color(4).darkened(0.08),
+			Palette.blanket_color(0).darkened(0.08),
+		]
+		var line_w: float = maxf(1.2, u * 0.35)
+		for i: int in 3:
+			var px: float = win_r.position.x + win_r.size.x * fracs[i]
+			var ph: float = u * heights[i]
+			var pw: float = u * 1.65
+			var pot_top: float = sill_y - ph
+			var lcol: Color = leaf_base if i == 0 else (leaf_base.darkened(0.10) if i == 1 else leaf_base.lightened(0.08))
+			var sprigs: Array[Vector2] = [Vector2(-1.4, -1.6), Vector2(0.0, -2.6), Vector2(1.4, -1.5)]
+			if i == 1:
+				sprigs = [Vector2(-1.1, -2.2), Vector2(0.0, -3.4), Vector2(1.1, -2.2)]
+			for sp: Vector2 in sprigs:
+				draw_colored_polygon(_ellipse(Vector2(px, pot_top) + sp * u, Vector2(u * 0.95, u * 1.55), 12), lcol)
+			var pot: PackedVector2Array = PackedVector2Array([
+				Vector2(px - pw, pot_top),
+				Vector2(px + pw, pot_top),
+				Vector2(px + pw * 0.76, sill_y),
+				Vector2(px - pw * 0.76, sill_y),
+			])
+			draw_colored_polygon(pot, pot_cols[i])
+			draw_polyline(_closed(pot), Color(ink.r, ink.g, ink.b, 0.45), line_w, true)
+			draw_line(Vector2(px - pw * 1.12, pot_top), Vector2(px + pw * 1.12, pot_top),
+				pot_cols[i].darkened(0.14), maxf(1.5, u * 0.6), true)
+
+	func _draw_utensil_rail(counter_x: float, counter_w: float, rail_y: float, u: float, night: bool,
+			grid_col: Color, ink: Color) -> void:
+		var x0: float = counter_x + u * 1.4
+		var x1: float = counter_x + counter_w * 0.62
+		var bar_col: Color = Color(ink.r, ink.g, ink.b, 0.72)
+		var line_w: float = maxf(1.4, u * 0.42)
+		var rail_w: float = maxf(1.8, u * 0.65)
+		draw_line(Vector2(x0, rail_y), Vector2(x1, rail_y), bar_col, rail_w, true)
+		draw_circle(Vector2(x0, rail_y), u * 0.85, bar_col)
+		draw_circle(Vector2(x1, rail_y), u * 0.85, bar_col)
+
+		var span: float = x1 - x0
+		var pan_dark: Color = grid_col.lightened(0.20) if night else Palette.color("text").lerp(grid_col, 0.28)
+		var copper: Color = Palette.blanket_color(0).darkened(0.18 if night else 0.14)
+		var wood: Color = Palette.blanket_color(4).lerp(Palette.blanket_color(0), 0.4).darkened(0.22 if night else 0.14)
+
+		# 1) Frying pan / skillet.
+		var p1x: float = x0 + span * 0.16
+		draw_line(Vector2(p1x, rail_y), Vector2(p1x, rail_y + u * 4.2), bar_col, maxf(1.6, u * 0.55), true)
+		var p1c: Vector2 = Vector2(p1x, rail_y + u * 6.8)
+		draw_circle(p1c, u * 2.9, pan_dark)
+		draw_circle(p1c, u * 2.0, pan_dark.lightened(0.12))
+		draw_arc(p1c, u * 2.9, 0.0, TAU, 18, ink, line_w, true)
+
+		# 2) Warm copper saucepan.
+		var p2x: float = x0 + span * 0.46
+		draw_line(Vector2(p2x, rail_y), Vector2(p2x, rail_y + u * 3.4), bar_col, maxf(1.5, u * 0.5), true)
+		var p2c: Vector2 = Vector2(p2x, rail_y + u * 5.6)
+		draw_circle(p2c, u * 2.3, copper)
+		draw_arc(p2c, u * 1.4, PI * 1.15, PI * 1.65, 8, Color(1.0, 1.0, 1.0, 0.32 if not night else 0.18), maxf(1.2, u * 0.38), true)
+		draw_arc(p2c, u * 2.3, 0.0, TAU, 16, ink, line_w, true)
+
+		# 3) Ladle.
+		var p3x: float = x0 + span * 0.72
+		draw_line(Vector2(p3x, rail_y), Vector2(p3x, rail_y + u * 5.8), bar_col, maxf(1.3, u * 0.42), true)
+		var ladle: PackedVector2Array = PackedVector2Array()
+		for i: int in 11:
+			var a: float = PI * float(i) / 10.0
+			ladle.append(Vector2(p3x + cos(a) * u * 1.45, rail_y + u * 5.8 + sin(a) * u * 1.25))
+		draw_colored_polygon(ladle, copper.lightened(0.12))
+		draw_polyline(_closed(ladle), ink, maxf(1.1, u * 0.35), true)
+
+		# 4) Wooden spoon.
+		var p4x: float = x0 + span * 0.90
+		draw_line(Vector2(p4x, rail_y), Vector2(p4x, rail_y + u * 5.2), wood, maxf(1.4, u * 0.45), true)
+		var spoon_pts: PackedVector2Array = _ellipse(Vector2(p4x, rail_y + u * 6.4), Vector2(u * 1.05, u * 1.55), 14)
+		draw_colored_polygon(spoon_pts, wood)
+		draw_polyline(_closed(spoon_pts), ink, maxf(1.1, u * 0.35), true)
+
+	func _draw_tarcin_bed_and_yarn(center: Vector2, u: float, night: bool, ink: Color) -> void:
+		var line_w: float = maxf(1.4, u * 0.42)
+
+		# Yarn ball next to the cat bed.
+		var yarn_col: Color = Palette.blanket_color(2)
+		var yc: Vector2 = center + Vector2(-u * 11.0, u * 2.4)
+		draw_circle(yc, u * 2.4, yarn_col)
+		draw_arc(yc, u * 1.5, -0.5, 2.2, 10, yarn_col.darkened(0.22), maxf(1.3, u * 0.38), true)
+		draw_arc(yc, u * 2.0, 2.5, 4.7, 10, yarn_col.darkened(0.22), maxf(1.3, u * 0.38), true)
+		var thread: PackedVector2Array = PackedVector2Array([
+			yc + Vector2(u * 2.1, u * 1.1),
+			yc + Vector2(u * 4.4, u * 2.1),
+			yc + Vector2(u * 6.8, u * 1.3),
+		])
+		draw_polyline(thread, yarn_col.darkened(0.16), maxf(1.3, u * 0.38), true)
+
+		# Cozy oval cat bed cushion.
+		var bed_col: Color = Palette.blanket_color(3)
+		if night:
+			bed_col = bed_col.darkened(0.12)
+		var bed_outer: PackedVector2Array = _ellipse(center, Vector2(u * 9.4, u * 4.4), 32)
+		draw_colored_polygon(bed_outer, bed_col)
+		draw_polyline(_closed(bed_outer), Color(ink.r, ink.g, ink.b, 0.50), line_w, true)
+		var bed_inner: PackedVector2Array = _ellipse(center + Vector2(0.0, -u * 0.3), Vector2(u * 7.4, u * 3.1), 28)
+		draw_colored_polygon(bed_inner, bed_col.lightened(0.24 if not night else 0.10))
+
+		# Ginger tabby cat (Tarçın, sarman: orange with darker stripes) napping in the bed.
+		var base_orange: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.45)
+		var fur: Color = Color.from_hsv(base_orange.h, minf(base_orange.s * 1.45, 0.72),
+			base_orange.v * (0.84 if night else 0.96), 1.0)
+		var stripe_col: Color = fur.darkened(0.32)
+		var cream_fur: Color = fur.lightened(0.30)
+		var c: Vector2 = center + Vector2(u * 0.8, -u * 1.1)
+
+		var body: PackedVector2Array = _ellipse(c, Vector2(u * 6.4, u * 3.6), 30)
+		draw_colored_polygon(body, fur)
+		var stripe_xs: Array[float] = [-u * 1.8, u * 0.4, u * 2.5]
+		for sx: float in stripe_xs:
+			var st: PackedVector2Array = PackedVector2Array([
+				c + Vector2(sx - u * 0.5, -u * 3.1),
+				c + Vector2(sx + u * 0.2, -u * 1.5),
+				c + Vector2(sx - u * 0.2, -u * 0.1),
+			])
+			draw_polyline(st, stripe_col, maxf(1.6, u * 0.72), true)
+		draw_polyline(_closed(body), ink, line_w, true)
+
+		# Striped tail tucked around the front of the body.
+		var tail: PackedVector2Array = PackedVector2Array()
+		for i: int in 13:
+			var a: float = lerpf(-0.35, 2.05, float(i) / 12.0)
+			tail.append(c + Vector2(cos(a) * u * 5.6, sin(a) * u * 2.7))
+		draw_polyline(tail, fur.darkened(0.10), u * 1.35, true)
+		var tail_idxs: Array[int] = [3, 6, 9]
+		for idx: int in tail_idxs:
+			draw_circle(tail[idx], u * 0.58, stripe_col)
+
+		# Head and triangular ears.
+		var head_c: Vector2 = c + Vector2(-u * 4.8, -u * 1.1)
+		var ear_l: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(-u * 2.9, -u * 0.9),
+			head_c + Vector2(-u * 2.3, -u * 4.1),
+			head_c + Vector2(-u * 0.5, -u * 2.3),
+		])
+		var ear_r: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(u * 0.4, -u * 2.5),
+			head_c + Vector2(u * 2.0, -u * 4.1),
+			head_c + Vector2(u * 2.7, -u * 1.1),
+		])
+		draw_colored_polygon(ear_l, fur)
+		draw_colored_polygon(ear_r, fur)
+		draw_polyline(_closed(ear_l), ink, line_w, true)
+		draw_polyline(_closed(ear_r), ink, line_w, true)
+
+		var head: PackedVector2Array = _ellipse(head_c, Vector2(u * 3.3, u * 2.8), 26)
+		draw_colored_polygon(head, fur)
+		draw_colored_polygon(_ellipse(head_c + Vector2(0.0, u * 1.1), Vector2(u * 1.7, u * 1.1), 16), cream_fur)
+		var forehead_xs: Array[float] = [-u * 0.85, 0.0, u * 0.85]
+		for fx: float in forehead_xs:
+			draw_line(head_c + Vector2(fx, -u * 2.4), head_c + Vector2(fx * 0.8, -u * 1.1), stripe_col, maxf(1.2, u * 0.42), true)
+		draw_line(head_c + Vector2(-u * 2.9, u * 0.3), head_c + Vector2(-u * 2.0, u * 0.5), stripe_col, maxf(1.1, u * 0.36), true)
+		draw_line(head_c + Vector2(u * 2.9, u * 0.3), head_c + Vector2(u * 2.0, u * 0.5), stripe_col, maxf(1.1, u * 0.36), true)
+		draw_polyline(_closed(head), ink, line_w, true)
+
+		# Closed sleepy eyes and rose blush.
+		draw_arc(head_c + Vector2(-u * 1.2, u * 0.0), u * 0.8, 0.2, PI - 0.2, 8, ink, line_w, true)
+		draw_arc(head_c + Vector2(u * 1.2, u * 0.0), u * 0.8, 0.2, PI - 0.2, 8, ink, line_w, true)
+		var blush: Color = Palette.blanket_color(5)
+		draw_circle(head_c + Vector2(-u * 1.9, u * 1.1), u * 0.62, Color(blush.r, blush.g, blush.b, 0.65))
+		draw_circle(head_c + Vector2(u * 1.9, u * 1.1), u * 0.62, Color(blush.r, blush.g, blush.b, 0.65))
+
+		_draw_sleep_zs(head_c + Vector2(u * 2.8, -u * 4.8), u, ink, line_w)
+
+	func _draw_bread_basket_bed(table_x: float, table_top_y: float, u: float, night: bool,
+			bg_col: Color, ink: Color) -> void:
+		var line_w: float = maxf(1.4, u * 0.42)
+		var wicker: Color = Palette.blanket_color(4).lerp(Palette.blanket_color(0), 0.35).darkened(0.22 if night else 0.14)
+		var wicker_dark: Color = wicker.darkened(0.24)
+		var cloth_col: Color = bg_col.lerp(Palette.blanket_color(5), 0.28) if not night else Palette.blanket_color(5).darkened(0.14)
+		var base_y: float = table_top_y + u * 0.3
+		var rim_y: float = base_y - u * 4.8
+
+		# Curled cream cat nestled inside the bread basket.
+		var cat_fur: Color = Palette.blanket_color(4).lerp(bg_col, 0.35) if not night else Palette.color("text").darkened(0.08)
+		var ear_tip: Color = Palette.blanket_color(0).darkened(0.14)
+		var back_c: Vector2 = Vector2(table_x + u * 1.4, rim_y - u * 0.5)
+		var back_pts: PackedVector2Array = _ellipse(back_c, Vector2(u * 4.6, u * 2.8), 24)
+		draw_colored_polygon(back_pts, cat_fur)
+		draw_polyline(_closed(back_pts), ink, line_w, true)
+
+		var head_c: Vector2 = Vector2(table_x - u * 2.5, rim_y - u * 1.4)
+		var ear_l: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(-u * 2.4, -u * 0.7),
+			head_c + Vector2(-u * 2.0, -u * 3.5),
+			head_c + Vector2(-u * 0.4, -u * 1.9),
+		])
+		var ear_r: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(u * 0.3, -u * 2.0),
+			head_c + Vector2(u * 1.8, -u * 3.5),
+			head_c + Vector2(u * 2.3, -u * 0.8),
+		])
+		draw_colored_polygon(ear_l, ear_tip)
+		draw_colored_polygon(ear_r, ear_tip)
+		draw_polyline(_closed(ear_l), ink, line_w, true)
+		draw_polyline(_closed(ear_r), ink, line_w, true)
+		var head_pts: PackedVector2Array = _ellipse(head_c, Vector2(u * 2.7, u * 2.3), 22)
+		draw_colored_polygon(head_pts, cat_fur)
+		draw_polyline(_closed(head_pts), ink, line_w, true)
+		draw_arc(head_c + Vector2(-u * 1.0, u * 0.1), u * 0.68, 0.2, PI - 0.2, 8, ink, line_w, true)
+		draw_arc(head_c + Vector2(u * 1.0, u * 0.1), u * 0.68, 0.2, PI - 0.2, 8, ink, line_w, true)
+		var blush: Color = Palette.blanket_color(5)
+		draw_circle(head_c + Vector2(-u * 1.6, u * 0.9), u * 0.52, Color(blush.r, blush.g, blush.b, 0.65))
+		draw_circle(head_c + Vector2(u * 1.6, u * 0.9), u * 0.52, Color(blush.r, blush.g, blush.b, 0.65))
+
+		# Woven wicker basket front wall.
+		var top_hw: float = u * 6.5
+		var bot_hw: float = u * 4.8
+		var basket: PackedVector2Array = PackedVector2Array([
+			Vector2(table_x - top_hw, rim_y),
+			Vector2(table_x + top_hw, rim_y),
+			Vector2(table_x + bot_hw, base_y),
+			Vector2(table_x - bot_hw, base_y),
+		])
+		draw_colored_polygon(basket, wicker)
+		var row_fs: Array[float] = [0.36, 0.68]
+		for row_f: float in row_fs:
+			var wy: float = lerpf(rim_y, base_y, row_f)
+			var hw: float = lerpf(top_hw, bot_hw, row_f)
+			draw_line(Vector2(table_x - hw + u * 0.3, wy), Vector2(table_x + hw - u * 0.3, wy),
+				wicker_dark, maxf(1.2, u * 0.38), true)
+		for i: int in range(-2, 3):
+			var frac: float = float(i) * 0.36
+			draw_line(Vector2(table_x + top_hw * frac, rim_y + u * 0.4),
+				Vector2(table_x + bot_hw * frac, base_y - u * 0.2),
+				wicker_dark, maxf(1.2, u * 0.36), true)
+		draw_polyline(_closed(basket), ink, line_w, true)
+
+		# Rolled wicker rim and folded cloth liner flaps.
+		var rim_box: StyleBoxFlat = StyleBoxFlat.new()
+		rim_box.bg_color = wicker.lightened(0.08)
+		rim_box.set_corner_radius_all(maxi(2, int(u * 0.8)))
+		rim_box.set_border_width_all(maxi(1, int(line_w * 0.85)))
+		rim_box.border_color = ink
+		draw_style_box(rim_box, Rect2(Vector2(table_x - top_hw - u * 0.5, rim_y - u * 0.7), Vector2((top_hw + u * 0.5) * 2.0, u * 1.5)))
+
+		var sides: Array[int] = [-1, 1]
+		for side: int in sides:
+			var s: float = float(side)
+			var flap: PackedVector2Array = PackedVector2Array([
+				Vector2(table_x + s * u * 3.0, rim_y - u * 0.4),
+				Vector2(table_x + s * u * 5.8, rim_y - u * 0.4),
+				Vector2(table_x + s * u * 4.5, rim_y + u * 1.7),
+			])
+			draw_colored_polygon(flap, cloth_col)
+			draw_polyline(_closed(flap), Color(ink.r, ink.g, ink.b, 0.45), maxf(1.1, u * 0.34), true)
+
+		_draw_sleep_zs(head_c + Vector2(u * 2.4, -u * 3.8), u * 0.85, ink, line_w)
+
+	func _draw_sleep_zs(origin: Vector2, u: float, ink: Color, line_w: float) -> void:
+		var z_col: Color = Color(ink.r, ink.g, ink.b, 0.6)
+		var zs: Array[Vector2] = [origin, origin + Vector2(u * 3.0, -u * 3.4)]
+		var z_sizes: Array[float] = [0.95, 1.3]
+		for i: int in zs.size():
+			var s: float = u * z_sizes[i]
+			var p: Vector2 = zs[i]
+			draw_polyline(PackedVector2Array([
+				p + Vector2(-s, -s), p + Vector2(s, -s), p + Vector2(-s, s), p + Vector2(s, s),
+			]), z_col, line_w, true)
 
 	func _draw_window(r: Rect2, night: bool, bg_col: Color, grid_col: Color, lamp_col: Color,
 			u: float) -> void:

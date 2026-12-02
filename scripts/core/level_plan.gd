@@ -400,6 +400,16 @@ static func _intro_distance(n: int) -> int:
 	return -1
 
 
+## Day 14: what an intro level introduces: "obstacle" (56), a kind name ("mystery" at 106, ...) or "".
+static func intro_key(n: int) -> String:
+	if n == OBSTACLE_START:
+		return "obstacle"
+	for intro: Array in KIND_INTROS:
+		if int(intro[0]) == n:
+			return str(intro[1])
+	return ""
+
+
 ## Index of a kind's intro level, 0 when unknown (handy for tests and later days).
 static func intro_level(kind: String) -> int:
 	for intro: Array in KIND_INTROS:

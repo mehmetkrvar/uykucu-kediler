@@ -10,6 +10,10 @@ func _run() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	var scene_path: String = args[0] if args.size() > 0 else "res://scenes/main_menu.tscn"
 	var out_path: String = args[1] if args.size() > 1 else "user://screenshot.png"
+	if args.has("night"):
+		root.get_node("Palette").call("set_night_mode", 1)   # Palette.NightMode.ON
+	elif args.has("day"):
+		root.get_node("Palette").call("set_night_mode", 2)   # Palette.NightMode.OFF
 	change_scene_to_file(scene_path)
 	var wait_sec: float = 1.0
 	for a: String in OS.get_cmdline_user_args():

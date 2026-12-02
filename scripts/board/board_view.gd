@@ -2,7 +2,7 @@ class_name BoardView
 extends Control
 
 ## Visual renderer for a Shikaku cat puzzle board.
-## Draws the rounded board floor, grid lines, potted-plant obstacles,
+## Draws the room-themed board floor, grid lines, room obstacles, ambient steam,
 ## patterned pastel blankets, and drag preview rect in _draw().
 ## CatView child Controls are positioned over their cells so cats draw on top.
 
@@ -15,6 +15,7 @@ const BlanketScript = preload("res://scripts/core/blanket.gd")
 const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
 const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
 const SolverScript = preload("res://scripts/core/solver.gd")
+const RoomThemeScript = preload("res://scripts/core/room_theme.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 
 signal layout_changed
@@ -35,6 +36,20 @@ const PUFF_COUNT: int = 7
 const HINT_PULSE_SPEED: float = 3.2
 const MISTAKE_DELAY_SEC: float = 1.5
 const MISTAKE_DELAY_MS: int = 1500
+const OBSTACLE_WIGGLE_SEC: float = 0.35
+const OBSTACLE_WIGGLE_REDUCE_SEC: float = 0.22
+const OBSTACLE_HOP_RATIO: float = 0.06
+const OBSTACLE_TILT_MAX_RAD: float = 8.0 * PI / 180.0
+const STEAM_CYCLE_TEAPOT_SEC: float = 2.4
+const STEAM_CYCLE_CUP_SEC: float = 2.1
+const TEAPOT_STEAM_OFFSETS: Array[Vector2] = [
+	Vector2(-0.35, 0.39),
+	Vector2(-0.31, 0.37),
+	Vector2(-0.02, 0.28),
+]
+const TEAPOT_STEAM_PHASES: Array[float] = [0.0, 0.46, 0.24]
+const TEAPOT_STEAM_RISES: Array[float] = [0.62, 0.56, 0.46]
+const TEAPOT_STEAM_SCALES: Array[float] = [1.0, 0.88, 0.78]
 
 
 class _PlaceAnim:
@@ -74,6 +89,23 @@ class _CatCandidates:
 	extends RefCounted
 
 	var rects: Array[Rect2i] = []
+
+
+class _ObstacleWiggle:
+	extends RefCounted
+
+	var elapsed: float = 0.0
+	var duration: float = 0.35
+	var reduce_motion: bool = false
+	var tilt_sign: float = 1.0
+
+
+class _SteamSource:
+	extends RefCounted
+
+	var cell: Vector2i = Vector2i.ZERO
+	var is_teapot: bool = true
+	var phase: float = 0.0
 
 var state: BoardStateScript = null
 var layout: BoardLayoutScript = null
@@ -136,12 +168,22 @@ var sure_glow: bool = false:
 				_sure_glow_cats.clear()
 				_sure_glow_dirty = true
 			_request_redraw()
+var room_index: int = 0:
+	set(value):
+		if room_index != value:
+			room_index = value
+			_rebuild_steam_sources()
+			_sync_processing()
+			_request_redraw()
 
 var _cat_views: Dictionary[Vector2i, CatViewScript] = {}
 var _known_blankets: Array[BlanketScript] = []
 var _place_anims: Dictionary[int, _PlaceAnim] = {}
 var _remove_ghosts: Array[_RemoveGhost] = []
 var _invalid_flashes: Array[_InvalidFlash] = []
+var _obstacle_wiggles: Dictionary[Vector2i, _ObstacleWiggle] = {}
+var _steam_sources: Array[_SteamSource] = []
+var _effect_time: float = 0.0
 var _hint_pulse_time: float = 0.0
 var _redraw_requests: int = 0
 var _mistake_timer: Timer = null
@@ -173,6 +215,7 @@ func _ready() -> void:
 		if not palette_node.theme_changed.is_connected(_on_theme_changed):
 			palette_node.theme_changed.connect(_on_theme_changed)
 	if state != null:
+		_rebuild_steam_sources()
 		_recompute_layout()
 	_refresh_mistakes()
 	_sync_processing()
@@ -214,8 +257,20 @@ func _process(delta: float) -> void:
 		if flash.elapsed >= flash.duration:
 			_invalid_flashes.remove_at(i)
 
+	var expired_wiggles: Array[Vector2i] = []
+	for cell: Vector2i in _obstacle_wiggles.keys():
+		var wiggle: _ObstacleWiggle = _obstacle_wiggles[cell]
+		wiggle.elapsed += dt
+		if wiggle.elapsed >= wiggle.duration:
+			expired_wiggles.append(cell)
+	for cell: Vector2i in expired_wiggles:
+		_obstacle_wiggles.erase(cell)
+
 	if _is_hint_pulsing():
 		_hint_pulse_time += dt
+
+	if is_effect_running():
+		_effect_time += dt
 
 	_request_redraw()
 	_sync_processing()
@@ -232,6 +287,8 @@ func set_board(s: BoardStateScript) -> void:
 			old_view.queue_free()
 	_cat_views.clear()
 	_clear_animations()
+	_steam_sources.clear()
+	_effect_time = 0.0
 	hint_rect = Rect2i()
 	hint_cat = Vector2i(-1, -1)
 	_hint_pulse_time = 0.0
@@ -267,6 +324,7 @@ func set_board(s: BoardStateScript) -> void:
 		add_child(cv)
 		_cat_views[cat_data.pos] = cv
 
+	_rebuild_steam_sources()
 	_refresh_mistakes()
 	if sure_glow:
 		_recompute_sure_glow()
@@ -279,8 +337,71 @@ func is_animating() -> bool:
 		not _place_anims.is_empty()
 		or not _remove_ghosts.is_empty()
 		or not _invalid_flashes.is_empty()
+		or not _obstacle_wiggles.is_empty()
 		or _is_hint_pulsing()
 	)
+
+
+func wiggle_obstacle(cell: Vector2i) -> void:
+	if state == null or state.level == null:
+		return
+	if state.level.cell(cell) != LevelDataScript.CELL_OBSTACLE:
+		return
+	var reduced: bool = _should_reduce_motion()
+	var tilt_sign: float = 1.0 if ((cell.x + cell.y) % 2 == 0) else -1.0
+	if _obstacle_wiggles.has(cell):
+		tilt_sign = -_obstacle_wiggles[cell].tilt_sign
+	var wiggle: _ObstacleWiggle = _ObstacleWiggle.new()
+	wiggle.elapsed = 0.0
+	wiggle.duration = OBSTACLE_WIGGLE_REDUCE_SEC if reduced else OBSTACLE_WIGGLE_SEC
+	wiggle.reduce_motion = reduced
+	wiggle.tilt_sign = tilt_sign
+	_obstacle_wiggles[cell] = wiggle
+	_sync_processing()
+	_request_redraw()
+
+
+func bump_obstacles(rect: Rect2i) -> void:
+	if state == null or state.level == null:
+		return
+	if rect.size.x <= 0 or rect.size.y <= 0:
+		return
+	var x0: int = maxi(rect.position.x, 0)
+	var y0: int = maxi(rect.position.y, 0)
+	var x1: int = mini(rect.position.x + rect.size.x, state.level.width)
+	var y1: int = mini(rect.position.y + rect.size.y, state.level.height)
+	for y: int in range(y0, y1):
+		for x: int in range(x0, x1):
+			var p: Vector2i = Vector2i(x, y)
+			if state.level.cell(p) == LevelDataScript.CELL_OBSTACLE:
+				wiggle_obstacle(p)
+
+
+func obstacle_cells() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if state == null or state.level == null:
+		return out
+	var level: LevelDataScript = state.level
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) == LevelDataScript.CELL_OBSTACLE:
+				out.append(p)
+	return out
+
+
+func is_obstacle_animating() -> bool:
+	return not _obstacle_wiggles.is_empty()
+
+
+func is_effect_running() -> bool:
+	if _steam_sources.is_empty():
+		return false
+	if RoomThemeScript.effect(room_index) != RoomThemeScript.EFFECT_STEAM:
+		return false
+	if _should_reduce_motion():
+		return false
+	return true
 
 
 func is_mistake_marked(b: BlanketScript) -> bool:
@@ -366,6 +487,7 @@ func _on_resized() -> void:
 func _on_state_changed() -> void:
 	if state == null:
 		_clear_animations()
+		_steam_sources.clear()
 		_known_blankets.clear()
 		_blanket_placed_ms.clear()
 		_mistake_marked.clear()
@@ -561,10 +683,33 @@ func _clear_animations() -> void:
 	_place_anims.clear()
 	_remove_ghosts.clear()
 	_invalid_flashes.clear()
+	_obstacle_wiggles.clear()
 
 
 func _sync_processing() -> void:
-	set_process(is_animating())
+	set_process(is_animating() or is_effect_running())
+
+
+func _rebuild_steam_sources() -> void:
+	_steam_sources.clear()
+	if state == null or state.level == null:
+		return
+	if RoomThemeScript.effect(room_index) != RoomThemeScript.EFFECT_STEAM:
+		return
+	var level: LevelDataScript = state.level
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) != LevelDataScript.CELL_OBSTACLE:
+				continue
+			var style: StringName = RoomThemeScript.obstacle_style_at(room_index, p)
+			if style != RoomThemeScript.OBSTACLE_TEAPOT and style != RoomThemeScript.OBSTACLE_CUP:
+				continue
+			var src: _SteamSource = _SteamSource.new()
+			src.cell = p
+			src.is_teapot = (style == RoomThemeScript.OBSTACLE_TEAPOT)
+			src.phase = float(posmod(p.x * 73 + p.y * 137 + 19, 1000)) / 1000.0
+			_steam_sources.append(src)
 
 
 func _spawn_remove_ghost(b: BlanketScript, stagger_delay: float, reduced: bool) -> void:
@@ -713,6 +858,7 @@ func _draw() -> void:
 	_draw_floor(level, grid_col, outline, is_night)
 	_draw_grid_lines(level, text_col, is_night)
 	_draw_obstacles(level, outline, is_night)
+	_draw_steam(is_night)
 	_draw_remove_ghost_bodies(outline, text_col, is_night)
 	_draw_blankets(outline, text_col, is_night)
 	_draw_sure_glow(is_night)
@@ -732,9 +878,15 @@ func _has_void_cells(level: LevelDataScript) -> bool:
 
 
 func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_night: bool) -> void:
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.12)
+	var style: StringName = RoomThemeScript.floor_style(room_index)
+	var colors: PackedColorArray = RoomThemeScript.floor_colors(room_index, is_night)
+	var base_col: Color = colors[0] if colors.size() >= 1 else grid_col
+	var alt_col: Color = colors[1] if colors.size() >= 2 else base_col
+	var border_col: Color = base_col.lightened(0.14) if is_night else base_col.darkened(0.12)
 	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.10)
 	var radius: float = minf(FLOOR_CORNER_RADIUS, layout.cell_size * 0.25)
+	var seam_col: Color = alt_col.darkened(0.11) if is_night else alt_col.darkened(0.06)
+	seam_col.a = 0.65 if is_night else 0.72
 
 	if not _has_void_cells(level):
 		var br: Rect2 = layout.board_rect()
@@ -747,7 +899,26 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 		)
 		draw_colored_polygon(shadow_pts, shadow_col)
 		var floor_pts: PackedVector2Array = _rounded_rect_points(br, radius, radius, radius, radius)
-		draw_colored_polygon(floor_pts, grid_col)
+		draw_colored_polygon(floor_pts, base_col)
+
+		if style == RoomThemeScript.FLOOR_CHECKER:
+			for y: int in range(level.height):
+				for x: int in range(level.width):
+					if (x + y) % 2 == 0:
+						continue
+					var p: Vector2i = Vector2i(x, y)
+					var r: Rect2 = layout.cell_rect(p)
+					var cr: Vector4 = _cell_outer_radii(level, p, radius)
+					var tile_pts: PackedVector2Array = _rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w)
+					draw_colored_polygon(tile_pts, alt_col)
+		else:
+			for y: int in range(level.height):
+				for x: int in range(level.width):
+					var p: Vector2i = Vector2i(x, y)
+					var r: Rect2 = layout.cell_rect(p)
+					var cr: Vector4 = _cell_outer_radii(level, p, radius)
+					_draw_parquet_cell(p, r, cr, alt_col, seam_col)
+
 		draw_polyline(_close_polyline(floor_pts), border_col, 2.0, true)
 		return
 
@@ -758,20 +929,13 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 			if level.cell(p) == LevelDataScript.CELL_VOID:
 				continue
 			var r: Rect2 = layout.cell_rect(p)
-			var up_void: bool = level.cell(p + Vector2i(0, -1)) == LevelDataScript.CELL_VOID
-			var dn_void: bool = level.cell(p + Vector2i(0, 1)) == LevelDataScript.CELL_VOID
-			var lf_void: bool = level.cell(p + Vector2i(-1, 0)) == LevelDataScript.CELL_VOID
-			var rt_void: bool = level.cell(p + Vector2i(1, 0)) == LevelDataScript.CELL_VOID
-			var r_tl: float = radius if (up_void and lf_void) else 0.0
-			var r_tr: float = radius if (up_void and rt_void) else 0.0
-			var r_br: float = radius if (dn_void and rt_void) else 0.0
-			var r_bl: float = radius if (dn_void and lf_void) else 0.0
+			var cr: Vector4 = _cell_outer_radii(level, p, radius)
 			var shadow_pts: PackedVector2Array = _rounded_rect_points(
 				Rect2(r.position + Vector2(0.0, 3.0), r.size),
-				r_tl,
-				r_tr,
-				r_br,
-				r_bl
+				cr.x,
+				cr.y,
+				cr.z,
+				cr.w
 			)
 			draw_colored_polygon(shadow_pts, shadow_col)
 
@@ -781,16 +945,50 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 			if level.cell(p) == LevelDataScript.CELL_VOID:
 				continue
 			var r: Rect2 = layout.cell_rect(p)
-			var up_void: bool = level.cell(p + Vector2i(0, -1)) == LevelDataScript.CELL_VOID
-			var dn_void: bool = level.cell(p + Vector2i(0, 1)) == LevelDataScript.CELL_VOID
-			var lf_void: bool = level.cell(p + Vector2i(-1, 0)) == LevelDataScript.CELL_VOID
-			var rt_void: bool = level.cell(p + Vector2i(1, 0)) == LevelDataScript.CELL_VOID
-			var r_tl: float = radius if (up_void and lf_void) else 0.0
-			var r_tr: float = radius if (up_void and rt_void) else 0.0
-			var r_br: float = radius if (dn_void and rt_void) else 0.0
-			var r_bl: float = radius if (dn_void and lf_void) else 0.0
-			var tile_pts: PackedVector2Array = _rounded_rect_points(r, r_tl, r_tr, r_br, r_bl)
-			draw_colored_polygon(tile_pts, grid_col)
+			var cr: Vector4 = _cell_outer_radii(level, p, radius)
+			var tile_pts: PackedVector2Array = _rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w)
+			if style == RoomThemeScript.FLOOR_CHECKER:
+				var tile_col: Color = alt_col if ((x + y) % 2 == 1) else base_col
+				draw_colored_polygon(tile_pts, tile_col)
+			else:
+				draw_colored_polygon(tile_pts, base_col)
+				_draw_parquet_cell(p, r, cr, alt_col, seam_col)
+
+
+func _cell_outer_radii(level: LevelDataScript, p: Vector2i, radius: float) -> Vector4:
+	var up_void: bool = level.cell(p + Vector2i(0, -1)) == LevelDataScript.CELL_VOID
+	var dn_void: bool = level.cell(p + Vector2i(0, 1)) == LevelDataScript.CELL_VOID
+	var lf_void: bool = level.cell(p + Vector2i(-1, 0)) == LevelDataScript.CELL_VOID
+	var rt_void: bool = level.cell(p + Vector2i(1, 0)) == LevelDataScript.CELL_VOID
+	return Vector4(
+		radius if (up_void and lf_void) else 0.0,
+		radius if (up_void and rt_void) else 0.0,
+		radius if (dn_void and rt_void) else 0.0,
+		radius if (dn_void and lf_void) else 0.0
+	)
+
+
+func _draw_parquet_cell(
+	p: Vector2i,
+	r: Rect2,
+	cr: Vector4,
+	alt_col: Color,
+	seam_col: Color
+) -> void:
+	# Chef (Day 14): planks run along the cell rows, so every seam lies on a grid line. Lines inside a cell
+	# looked like extra grid lines and made the puzzle harder to read. Every other row is a touch darker,
+	# with a faint short wood-grain mark well away from the cell edges.
+	if r.size.x <= 4.0 or r.size.y <= 4.0:
+		return
+	if p.y % 2 == 1:
+		draw_colored_polygon(_rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w), alt_col)
+	if r.size.x < 36.0:
+		return
+	var grain: Color = seam_col
+	grain.a *= 0.45
+	var gy: float = r.position.y + r.size.y * (0.32 if (p.x + p.y) % 2 == 0 else 0.68)
+	var gx: float = r.position.x + r.size.x * (0.22 if p.x % 2 == 0 else 0.42)
+	draw_line(Vector2(gx, gy), Vector2(gx + r.size.x * 0.34, gy), grain, 1.0, true)
 
 
 func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -> void:
@@ -817,8 +1015,73 @@ func _draw_obstacles(level: LevelDataScript, outline: Color, is_night: bool) -> 
 	for y: int in range(level.height):
 		for x: int in range(level.width):
 			var p: Vector2i = Vector2i(x, y)
-			if level.cell(p) == LevelDataScript.CELL_OBSTACLE:
-				_draw_potted_plant(layout.cell_rect(p), outline, is_night)
+			if level.cell(p) != LevelDataScript.CELL_OBSTACLE:
+				continue
+			var cell_r: Rect2 = layout.cell_rect(p)
+			_draw_obstacle_tile_base(cell_r, outline, is_night)
+
+			var has_xform: bool = false
+			var flash_alpha: float = 0.0
+			if _obstacle_wiggles.has(p):
+				var wiggle: _ObstacleWiggle = _obstacle_wiggles[p]
+				var wt: float = clampf(wiggle.elapsed / maxf(wiggle.duration, 0.001), 0.0, 1.0)
+				if wiggle.reduce_motion:
+					flash_alpha = sin(wt * PI) * (1.0 - wt * 0.3) * (0.42 if is_night else 0.52)
+				else:
+					var s: float = minf(cell_r.size.x, cell_r.size.y)
+					var hop_norm: float = clampf(sin(wt * PI) * (1.0 - wt) * 1.72, 0.0, 1.0)
+					var hop_y: float = s * OBSTACLE_HOP_RATIO * hop_norm
+					var spring: float = clampf(
+						sin(wt * TAU * 2.0) * exp(-2.2 * wt) * (1.0 - wt) * 1.5,
+						-1.0,
+						1.0
+					)
+					var tilt_rad: float = spring * OBSTACLE_TILT_MAX_RAD * wiggle.tilt_sign
+					var pivot: Vector2 = Vector2(
+						cell_r.get_center().x,
+						cell_r.position.y + cell_r.size.y * 0.78
+					)
+					var xform_pos: Vector2 = pivot + Vector2(0.0, -hop_y) - pivot.rotated(tilt_rad)
+					draw_set_transform(xform_pos, tilt_rad, Vector2.ONE)
+					has_xform = true
+
+			var style: StringName = RoomThemeScript.obstacle_style_at(room_index, p)
+			match style:
+				RoomThemeScript.OBSTACLE_TEAPOT:
+					_draw_teapot(cell_r, p, outline, is_night)
+				RoomThemeScript.OBSTACLE_CUP:
+					_draw_cup(cell_r, p, outline, is_night)
+				_:
+					_draw_potted_plant(cell_r, outline, is_night)
+
+			if has_xform:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+			if flash_alpha > 0.004:
+				_draw_obstacle_flash(cell_r, flash_alpha, is_night)
+
+
+func _draw_obstacle_tile_base(cell_r: Rect2, outline: Color, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	var inset: float = minf(4.0, s * 0.08)
+	var inset_r: Rect2 = cell_r.grow(-inset)
+	if inset_r.size.x <= 2.0 or inset_r.size.y <= 2.0:
+		return
+	var tile_rad: float = minf(10.0, s * 0.14)
+	var tile_tint: Color = Color(outline.r, outline.g, outline.b, 0.14 if is_night else 0.065)
+	draw_colored_polygon(_rounded_rect_points(inset_r, tile_rad, tile_rad, tile_rad, tile_rad), tile_tint)
+
+
+func _draw_obstacle_flash(cell_r: Rect2, flash_alpha: float, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	var inset: float = minf(4.0, s * 0.08)
+	var inset_r: Rect2 = cell_r.grow(-inset)
+	if inset_r.size.x <= 2.0 or inset_r.size.y <= 2.0:
+		return
+	var tile_rad: float = minf(10.0, s * 0.14)
+	var flash_base: Color = _lamp_color().lightened(0.35) if is_night else Color(1.0, 0.99, 0.94)
+	var flash_col: Color = Color(flash_base.r, flash_base.g, flash_base.b, flash_alpha)
+	draw_colored_polygon(_rounded_rect_points(inset_r, tile_rad, tile_rad, tile_rad, tile_rad), flash_col)
 
 
 func _draw_potted_plant(cell_r: Rect2, outline: Color, is_night: bool) -> void:
@@ -826,12 +1089,6 @@ func _draw_potted_plant(cell_r: Rect2, outline: Color, is_night: bool) -> void:
 	var cx: float = cell_r.get_center().x
 	var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
 	var lw: float = clampf(s * 0.026, 1.4, 2.8)
-
-	# Subtle recessed tile base so obstacle cells feel clearly non-playable.
-	var inset_r: Rect2 = cell_r.grow(-4.0)
-	var tile_rad: float = minf(10.0, s * 0.14)
-	var tile_tint: Color = Color(outline.r, outline.g, outline.b, 0.14 if is_night else 0.065)
-	draw_colored_polygon(_rounded_rect_points(inset_r, tile_rad, tile_rad, tile_rad, tile_rad), tile_tint)
 
 	var pot_col: Color = Color("#D98C6C")
 	var pot_rim_col: Color = Color("#E59F80")
@@ -938,6 +1195,408 @@ func _draw_leaf(
 	draw_colored_polygon(pts, fill)
 	draw_line(base.lerp(tip, 0.16), base.lerp(tip, 0.78), fill.darkened(0.20), maxf(lw * 0.65, 1.0), true)
 	draw_polyline(_close_polyline(pts), outline, lw, true)
+
+
+func _draw_teapot(cell_r: Rect2, cell: Vector2i, outline: Color, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	if s <= 4.0:
+		return
+	var cx: float = cell_r.get_center().x
+	var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
+	var lw: float = clampf(s * 0.026, 1.4, 2.8)
+
+	var is_blue: bool = ((cell.x ^ (cell.y >> 1)) & 1) == 0
+	var body_col: Color = Color("#FFF7EB")
+	var shade_col: Color = Color("#EFE0CA")
+	var lid_col: Color = Color("#FAF0DF")
+	var pat_col: Color = Color("#7FB2D6") if is_blue else Color("#E396AE")
+	var pat_soft: Color = Color("#B7D4E8") if is_blue else Color("#F2C2D1")
+	var gloss_col: Color = Color(1.0, 1.0, 1.0, 0.58)
+
+	if is_night:
+		var lamp: Color = _lamp_color()
+		body_col = body_col.lerp(lamp, 0.10).darkened(0.16)
+		shade_col = shade_col.lerp(lamp, 0.10).darkened(0.18)
+		lid_col = lid_col.lerp(lamp, 0.10).darkened(0.16)
+		pat_col = pat_col.lerp(lamp, 0.08).darkened(0.15)
+		pat_soft = pat_soft.lerp(lamp, 0.08).darkened(0.15)
+		gloss_col = Color(lamp.r, lamp.g, lamp.b, 0.26)
+
+	# Ground shadow under kettle.
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, top_y + s * 0.855), s * 0.27, s * 0.054, 20),
+		shadow_col
+	)
+
+	# Curved porcelain spout on the left (drawn behind body).
+	var sp0: Vector2 = Vector2(cx - s * 0.16, top_y + s * 0.68)
+	var sp1: Vector2 = Vector2(cx - s * 0.30, top_y + s * 0.62)
+	var sp2: Vector2 = Vector2(cx - s * 0.37, top_y + s * 0.43)
+	var spout_upper: PackedVector2Array = PackedVector2Array()
+	var spout_lower: PackedVector2Array = PackedVector2Array()
+	var spout_steps: int = 8
+	for i: int in range(spout_steps + 1):
+		var t: float = float(i) / float(spout_steps)
+		var inv: float = 1.0 - t
+		var pt: Vector2 = sp0 * (inv * inv) + sp1 * (2.0 * inv * t) + sp2 * (t * t)
+		var deriv: Vector2 = (sp1 - sp0) * (2.0 * inv) + (sp2 - sp1) * (2.0 * t)
+		var dlen: float = maxf(deriv.length(), 0.001)
+		var tang: Vector2 = deriv / dlen
+		var norm: Vector2 = Vector2(-tang.y, tang.x)
+		var half_w: float = lerpf(s * 0.068, s * 0.028, t)
+		spout_upper.append(pt - norm * half_w)
+		spout_lower.append(pt + norm * half_w)
+	var spout_pts: PackedVector2Array = PackedVector2Array()
+	for i: int in range(spout_upper.size()):
+		spout_pts.append(spout_upper[i])
+	for i: int in range(spout_lower.size() - 1, -1, -1):
+		spout_pts.append(spout_lower[i])
+	draw_colored_polygon(spout_pts, body_col)
+	draw_polyline(_close_polyline(spout_pts), outline, lw, true)
+
+	# Curved handle loop on the right (drawn behind body).
+	var h0: Vector2 = Vector2(cx + s * 0.17, top_y + s * 0.475)
+	var h1: Vector2 = Vector2(cx + s * 0.43, top_y + s * 0.46)
+	var h2: Vector2 = Vector2(cx + s * 0.41, top_y + s * 0.72)
+	var h3: Vector2 = Vector2(cx + s * 0.17, top_y + s * 0.725)
+	var handle_pts: PackedVector2Array = PackedVector2Array()
+	var handle_steps: int = 12
+	for i: int in range(handle_steps + 1):
+		var t: float = float(i) / float(handle_steps)
+		var inv: float = 1.0 - t
+		var pt: Vector2 = (
+			h0 * (inv * inv * inv)
+			+ h1 * (3.0 * inv * inv * t)
+			+ h2 * (3.0 * inv * t * t)
+			+ h3 * (t * t * t)
+		)
+		handle_pts.append(pt)
+	var handle_w: float = maxf(s * 0.056, 2.4)
+	draw_polyline(handle_pts, outline, handle_w + lw * 2.0, true)
+	draw_polyline(handle_pts, body_col, handle_w, true)
+
+	# Small pedestal foot under belly.
+	var foot_r: Rect2 = Rect2(
+		Vector2(cx - s * 0.155, top_y + s * 0.785),
+		Vector2(s * 0.31, s * 0.062)
+	)
+	var foot_rad: float = minf(foot_r.size.y * 0.45, 4.0)
+	var foot_pts: PackedVector2Array = _rounded_rect_points(foot_r, foot_rad, foot_rad, foot_rad, foot_rad)
+	draw_colored_polygon(foot_pts, shade_col)
+	draw_polyline(_close_polyline(foot_pts), outline, lw, true)
+
+	# Round plump cream porcelain kettle body.
+	var body_center: Vector2 = Vector2(cx, top_y + s * 0.615)
+	var body_rx: float = s * 0.265
+	var body_ry: float = s * 0.215
+	var body_pts: PackedVector2Array = _ellipse_points(body_center, body_rx, body_ry, 26)
+	draw_colored_polygon(body_pts, body_col)
+
+	# Gentle lower belly shading for cozy roundness.
+	var belly_shade: PackedVector2Array = PackedVector2Array()
+	var shade_segs: int = 14
+	for i: int in range(shade_segs + 1):
+		var ang: float = lerpf(0.18 * PI, 0.88 * PI, float(i) / float(shade_segs))
+		belly_shade.append(body_center + Vector2(cos(ang) * body_rx * 0.95, sin(ang) * body_ry * 0.95))
+	for i: int in range(shade_segs, -1, -1):
+		var ang: float = lerpf(0.18 * PI, 0.88 * PI, float(i) / float(shade_segs))
+		belly_shade.append(body_center + Vector2(cos(ang) * body_rx * 0.84, sin(ang) * body_ry * 0.78))
+	draw_colored_polygon(belly_shade, Color(shade_col.r, shade_col.g, shade_col.b, 0.65))
+
+	# Soft blue or rose painted porcelain pattern across the belly.
+	var band_pts: PackedVector2Array = PackedVector2Array()
+	var band_segs: int = 10
+	for i: int in range(band_segs + 1):
+		var u: float = lerpf(-0.84, 0.84, float(i) / float(band_segs))
+		var bx: float = cx + u * body_rx
+		var by: float = body_center.y + s * 0.025 + (1.0 - u * u) * s * 0.026
+		band_pts.append(Vector2(bx, by))
+	draw_polyline(band_pts, pat_soft, maxf(s * 0.026, 1.5), true)
+
+	# Little floral medallion in the middle plus two dainty side dots.
+	var motif_c: Vector2 = Vector2(cx, body_center.y + s * 0.042)
+	var dot_r: float = maxf(s * 0.028, 1.5)
+	for i: int in range(4):
+		var ang: float = float(i) * (PI * 0.5) + PI * 0.25
+		draw_circle(motif_c + Vector2(cos(ang), sin(ang)) * (dot_r * 0.92), dot_r * 0.78, pat_col)
+	draw_circle(motif_c, dot_r * 0.55, body_col)
+	draw_circle(Vector2(cx - s * 0.135, body_center.y + s * 0.032), maxf(s * 0.024, 1.4), pat_col)
+	draw_circle(Vector2(cx + s * 0.135, body_center.y + s * 0.032), maxf(s * 0.024, 1.4), pat_col)
+
+	# Porcelain glaze specular highlight on upper-left belly.
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx - s * 0.11, body_center.y - s * 0.085), s * 0.055, s * 0.028, 12),
+		gloss_col
+	)
+	draw_polyline(_close_polyline(body_pts), outline, lw, true)
+
+	# Domed lid sitting on top of the kettle.
+	var lid_base_y: float = top_y + s * 0.425
+	var dome_pts: PackedVector2Array = PackedVector2Array()
+	var dome_segs: int = 12
+	for i: int in range(dome_segs + 1):
+		var ang: float = lerpf(PI, TAU, float(i) / float(dome_segs))
+		dome_pts.append(Vector2(cx + cos(ang) * s * 0.15, lid_base_y + sin(ang) * s * 0.085))
+	draw_colored_polygon(dome_pts, lid_col)
+	draw_polyline(_close_polyline(dome_pts), outline, lw, true)
+
+	# Lid collar rim with a soft painted stripe.
+	var rim_r: Rect2 = Rect2(
+		Vector2(cx - s * 0.175, lid_base_y - s * 0.024),
+		Vector2(s * 0.35, s * 0.054)
+	)
+	var rim_rad: float = minf(rim_r.size.y * 0.45, 4.0)
+	var rim_pts: PackedVector2Array = _rounded_rect_points(rim_r, rim_rad, rim_rad, rim_rad, rim_rad)
+	draw_colored_polygon(rim_pts, lid_col)
+	draw_line(
+		Vector2(rim_r.position.x + rim_rad, rim_r.get_center().y),
+		Vector2(rim_r.end.x - rim_rad, rim_r.get_center().y),
+		pat_col,
+		maxf(s * 0.018, 1.2),
+		true
+	)
+	draw_polyline(_close_polyline(rim_pts), outline, lw, true)
+
+	# Cute round lid knob on top.
+	var knob_c: Vector2 = Vector2(cx, top_y + s * 0.31)
+	var knob_r: float = maxf(s * 0.044, 2.2)
+	draw_circle(knob_c, knob_r, pat_col)
+	draw_circle(knob_c + Vector2(-knob_r * 0.28, -knob_r * 0.25), knob_r * 0.32, gloss_col)
+	draw_arc(knob_c, knob_r, 0.0, TAU, 16, outline, lw, true)
+
+
+func _draw_cup(cell_r: Rect2, cell: Vector2i, outline: Color, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	if s <= 4.0:
+		return
+	var cx: float = cell_r.get_center().x
+	var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
+	var lw: float = clampf(s * 0.026, 1.4, 2.8)
+
+	var is_blue: bool = ((cell.x ^ (cell.y >> 1)) & 1) == 0
+	var body_col: Color = Color("#FFF7EB")
+	var shade_col: Color = Color("#EFE0CA")
+	var pat_col: Color = Color("#7FB2D6") if is_blue else Color("#E396AE")
+	var pat_soft: Color = Color("#B7D4E8") if is_blue else Color("#F2C2D1")
+	var tea_col: Color = Color("#C98952")
+	var gloss_col: Color = Color(1.0, 1.0, 1.0, 0.55)
+
+	if is_night:
+		var lamp: Color = _lamp_color()
+		body_col = body_col.lerp(lamp, 0.10).darkened(0.16)
+		shade_col = shade_col.lerp(lamp, 0.10).darkened(0.18)
+		pat_col = pat_col.lerp(lamp, 0.08).darkened(0.15)
+		pat_soft = pat_soft.lerp(lamp, 0.08).darkened(0.15)
+		tea_col = tea_col.lerp(lamp, 0.08).darkened(0.18)
+		gloss_col = Color(lamp.r, lamp.g, lamp.b, 0.25)
+
+	# Ground shadow under saucer.
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, top_y + s * 0.855), s * 0.30, s * 0.052, 20),
+		shadow_col
+	)
+
+	# Saucer plate.
+	var saucer_c: Vector2 = Vector2(cx, top_y + s * 0.775)
+	var saucer_rx: float = s * 0.335
+	var saucer_ry: float = s * 0.095
+	var saucer_pts: PackedVector2Array = _ellipse_points(saucer_c, saucer_rx, saucer_ry, 26)
+	draw_colored_polygon(saucer_pts, body_col)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, saucer_c.y - s * 0.004), saucer_rx * 0.64, saucer_ry * 0.60, 18),
+		shade_col
+	)
+	var saucer_accent: PackedVector2Array = PackedVector2Array()
+	var acc_segs: int = 12
+	for i: int in range(acc_segs + 1):
+		var ang: float = lerpf(0.12 * PI, 0.88 * PI, float(i) / float(acc_segs))
+		saucer_accent.append(saucer_c + Vector2(cos(ang) * saucer_rx * 0.86, sin(ang) * saucer_ry * 0.78))
+	draw_polyline(saucer_accent, pat_soft, maxf(s * 0.016, 1.1), true)
+	draw_polyline(_close_polyline(saucer_pts), outline, lw, true)
+
+	# Little cup handle on the right (drawn behind cup body).
+	var h0: Vector2 = Vector2(cx + s * 0.17, top_y + s * 0.50)
+	var h1: Vector2 = Vector2(cx + s * 0.365, top_y + s * 0.49)
+	var h2: Vector2 = Vector2(cx + s * 0.35, top_y + s * 0.675)
+	var h3: Vector2 = Vector2(cx + s * 0.145, top_y + s * 0.675)
+	var handle_pts: PackedVector2Array = PackedVector2Array()
+	var handle_steps: int = 10
+	for i: int in range(handle_steps + 1):
+		var t: float = float(i) / float(handle_steps)
+		var inv: float = 1.0 - t
+		var pt: Vector2 = (
+			h0 * (inv * inv * inv)
+			+ h1 * (3.0 * inv * inv * t)
+			+ h2 * (3.0 * inv * t * t)
+			+ h3 * (t * t * t)
+		)
+		handle_pts.append(pt)
+	var handle_w: float = maxf(s * 0.048, 2.2)
+	draw_polyline(handle_pts, outline, handle_w + lw * 2.0, true)
+	draw_polyline(handle_pts, body_col, handle_w, true)
+
+	# Rounded tapered teacup body.
+	var rim_y: float = top_y + s * 0.455
+	var rim_rx: float = s * 0.215
+	var rim_ry: float = s * 0.066
+	var bot_y: float = top_y + s * 0.755
+	var cup_pts: PackedVector2Array = PackedVector2Array()
+	var wall_steps: int = 6
+	for i: int in range(wall_steps + 1):
+		var t: float = float(i) / float(wall_steps)
+		var y_pos: float = lerpf(rim_y, bot_y - s * 0.055, t)
+		var w_frac: float = lerpf(1.0, 0.68, t * t)
+		cup_pts.append(Vector2(cx - rim_rx * w_frac, y_pos))
+	var bot_segs: int = 8
+	for i: int in range(1, bot_segs):
+		var ang: float = lerpf(PI, 0.0, float(i) / float(bot_segs))
+		cup_pts.append(Vector2(cx + cos(ang) * rim_rx * 0.68, (bot_y - s * 0.055) + sin(ang) * s * 0.055))
+	for i: int in range(wall_steps, -1, -1):
+		var t: float = float(i) / float(wall_steps)
+		var y_pos: float = lerpf(rim_y, bot_y - s * 0.055, t)
+		var w_frac: float = lerpf(1.0, 0.68, t * t)
+		cup_pts.append(Vector2(cx + rim_rx * w_frac, y_pos))
+	draw_colored_polygon(cup_pts, body_col)
+
+	# Subtle painted porcelain band plus dainty center motif on the cup.
+	var cup_band: PackedVector2Array = PackedVector2Array()
+	var cb_segs: int = 8
+	for i: int in range(cb_segs + 1):
+		var u: float = lerpf(-0.84, 0.84, float(i) / float(cb_segs))
+		var bx: float = cx + u * rim_rx * 0.90
+		var by: float = top_y + s * 0.595 + (1.0 - u * u) * s * 0.022
+		cup_band.append(Vector2(bx, by))
+	draw_polyline(cup_band, pat_soft, maxf(s * 0.024, 1.3), true)
+	draw_circle(Vector2(cx, top_y + s * 0.612), maxf(s * 0.028, 1.6), pat_col)
+	draw_circle(Vector2(cx - s * 0.095, top_y + s * 0.602), maxf(s * 0.018, 1.1), pat_col)
+	draw_circle(Vector2(cx + s * 0.095, top_y + s * 0.602), maxf(s * 0.018, 1.1), pat_col)
+
+	# Soft specular highlight on the left side of the cup.
+	draw_line(
+		Vector2(cx - rim_rx * 0.56, top_y + s * 0.555),
+		Vector2(cx - rim_rx * 0.44, top_y + s * 0.675),
+		gloss_col,
+		maxf(s * 0.030, 1.6),
+		true
+	)
+	draw_polyline(_close_polyline(cup_pts), outline, lw, true)
+
+	# Cup top opening rim and warm amber tea inside.
+	var rim_c: Vector2 = Vector2(cx, rim_y)
+	var rim_pts: PackedVector2Array = _ellipse_points(rim_c, rim_rx, rim_ry, 22)
+	draw_colored_polygon(rim_pts, body_col)
+	var tea_c: Vector2 = Vector2(cx, rim_y + s * 0.008)
+	draw_colored_polygon(
+		_ellipse_points(tea_c, rim_rx * 0.80, rim_ry * 0.72, 18),
+		tea_col
+	)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx - rim_rx * 0.25, tea_c.y - rim_ry * 0.14), rim_rx * 0.24, rim_ry * 0.18, 10),
+		Color(gloss_col.r, gloss_col.g, gloss_col.b, gloss_col.a * 0.75)
+	)
+	draw_polyline(_close_polyline(rim_pts), outline, lw, true)
+
+
+func _draw_steam(is_night: bool) -> void:
+	if _steam_sources.is_empty():
+		return
+	if RoomThemeScript.effect(room_index) != RoomThemeScript.EFFECT_STEAM:
+		return
+
+	var reduced: bool = _should_reduce_motion()
+	var wisp_col: Color = Color(0.95, 0.94, 1.0) if is_night else Color(1.0, 0.99, 0.97)
+	var max_alpha: float = 0.54 if is_night else 0.66
+
+	for src: _SteamSource in _steam_sources:
+		if not state.level.in_bounds(src.cell):
+			continue
+		var cell_r: Rect2 = layout.cell_rect(src.cell)
+		var s: float = minf(cell_r.size.x, cell_r.size.y)
+		if s <= 4.0:
+			continue
+		var cx: float = cell_r.get_center().x
+		var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
+
+		if reduced:
+			var static_origin: Vector2 = (
+				Vector2(cx - s * 0.33, top_y + s * 0.39)
+				if src.is_teapot
+				else Vector2(cx, top_y + s * 0.41)
+			)
+			var static_h: float = s * (0.34 if src.is_teapot else 0.24)
+			var static_sway: float = s * (0.055 if src.is_teapot else 0.04)
+			var static_w: float = clampf(s * (0.032 if src.is_teapot else 0.025), 1.4, 3.6)
+			_draw_steam_wisp(
+				static_origin,
+				static_h,
+				static_sway,
+				src.phase * TAU,
+				static_w,
+				wisp_col,
+				0.30 if is_night else 0.36
+			)
+			continue
+
+		if src.is_teapot:
+			for i: int in range(TEAPOT_STEAM_OFFSETS.size()):
+				var u: float = fposmod(
+					_effect_time / STEAM_CYCLE_TEAPOT_SEC + src.phase + TEAPOT_STEAM_PHASES[i],
+					1.0
+				)
+				var env: float = sin(u * PI) * pow(1.0 - u, 0.45)
+				var scale_f: float = TEAPOT_STEAM_SCALES[i]
+				var alpha: float = env * max_alpha * scale_f
+				if alpha <= 0.01:
+					continue
+				var off: Vector2 = TEAPOT_STEAM_OFFSETS[i]
+				var base_pt: Vector2 = Vector2(cx + off.x * s, top_y + off.y * s)
+				var rise_y: float = u * s * TEAPOT_STEAM_RISES[i]
+				var drift_x: float = (-0.06 if i < 2 else 0.03) * s * u
+				var origin_pt: Vector2 = base_pt + Vector2(drift_x, -rise_y)
+				var wisp_h: float = s * lerpf(0.14, 0.24, u) * scale_f
+				var sway: float = s * 0.055 * lerpf(0.6, 1.3, u)
+				var width: float = clampf(s * 0.034, 1.5, 4.0) * lerpf(0.75, 1.35, u) * scale_f
+				var curl_phase: float = src.phase * TAU + float(i) * 2.1 + u * 4.5
+				_draw_steam_wisp(origin_pt, wisp_h, sway, curl_phase, width, wisp_col, alpha)
+		else:
+			var u: float = fposmod(_effect_time / STEAM_CYCLE_CUP_SEC + src.phase, 1.0)
+			var env: float = sin(u * PI) * pow(1.0 - u, 0.45)
+			var alpha: float = env * max_alpha * 0.82
+			if alpha <= 0.01:
+				continue
+			var base_pt: Vector2 = Vector2(cx, top_y + s * 0.41)
+			var rise_y: float = u * s * 0.48
+			var origin_pt: Vector2 = base_pt + Vector2(sin(u * PI) * s * 0.025, -rise_y)
+			var wisp_h: float = s * lerpf(0.11, 0.19, u)
+			var sway: float = s * 0.042 * lerpf(0.6, 1.25, u)
+			var width: float = clampf(s * 0.026, 1.3, 3.2) * lerpf(0.75, 1.3, u)
+			var curl_phase: float = src.phase * TAU + u * 4.0
+			_draw_steam_wisp(origin_pt, wisp_h, sway, curl_phase, width, wisp_col, alpha)
+
+
+func _draw_steam_wisp(
+	bottom: Vector2,
+	height: float,
+	sway: float,
+	curl_phase: float,
+	width: float,
+	col: Color,
+	alpha: float
+) -> void:
+	if height <= 1.0 or alpha <= 0.005:
+		return
+	var pts: PackedVector2Array = PackedVector2Array()
+	var segs: int = 8
+	for i: int in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var x_off: float = sin(t * PI * 1.65 + curl_phase) * sway * (0.45 + 0.55 * t)
+		pts.append(Vector2(bottom.x + x_off, bottom.y - t * height))
+	var halo_col: Color = Color(col.r, col.g, col.b, alpha * 0.36)
+	var core_col: Color = Color(col.r, col.g, col.b, alpha)
+	draw_polyline(pts, halo_col, width * 2.1, true)
+	draw_polyline(pts, core_col, width, true)
 
 
 func _draw_remove_ghost_bodies(outline: Color, text_col: Color, is_night: bool) -> void:
