@@ -127,3 +127,35 @@ OWNER_24,"Every dream in the palace is a sweet one now. Thank you, Sleep Keeper.
 INTRO_OBSTACLE_TITLE,Obstacles,Engeller
 INTRO_OBSTACLE_TEXT,Blankets can't cover obstacles.,Engelli kareye battaniye serilemez.
 GOT_IT,Got it,Anladım
+INTRO_MYSTERY_TITLE,Mystery Cat,Gizemli Kedi
+INTRO_MYSTERY_TEXT,Its number is hidden: its blanket can be any size.,Sayısı gizli: battaniyesi istediği boyutta olabilir.
+RULE_MYSTERY,Its number is hidden: its blanket can be any size.,Sayısı gizli: battaniyesi istediği boyutta olabilir.
+INTRO_BOX_TITLE,Box Cat,Kutu Kedisi
+INTRO_BOX_TEXT,Its blanket must be a square.,Battaniyesi kare olmalı.
+RULE_BOX,Its blanket must be a square.,Battaniyesi kare olmalı.
+INTRO_LONG_TITLE,Long Cat,Uzun Kedi
+INTRO_LONG_TEXT,Its blanket must be a single row or column.,Battaniyesi tek sıra olmalı.
+RULE_LONG,Its blanket must be a single row or column.,Battaniyesi tek sıra olmalı.
+INTRO_TWIN_TITLE,Twin Cats,İkiz Kediler
+INTRO_TWIN_TEXT,Cats with the same ribbon need blankets with the same width and height.,Aynı renk kurdeleli kedilerin battaniyeleri aynı en ve boyda olmalı.
+RULE_TWIN,Cats with the same ribbon need blankets with the same width and height.,Aynı renk kurdeleli kedilerin battaniyeleri aynı en ve boyda olmalı.
+INTRO_KITTEN_TITLE,Kitten,Yavru Kedi
+INTRO_KITTEN_TEXT,Its blanket must touch its mother's (same paw color) along an edge.,Battaniyesi aynı renk patili annesininkine kenar kenara değmeli.
+RULE_KITTEN,Its blanket must touch its mother's (same paw color) along an edge.,Battaniyesi aynı renk patili annesininkine kenar kenara değmeli.
+INTRO_GRUMPY_TITLE,Grumpy Cat,Huysuz Kedi
+INTRO_GRUMPY_TEXT,Its blanket can touch at most 2 other blankets along an edge.,Battaniyesi en fazla 2 başka battaniyeye kenardan değebilir.
+RULE_GRUMPY,Its blanket can touch at most 2 other blankets along an edge.,Battaniyesi en fazla 2 başka battaniyeye kenardan değebilir.
+INTRO_SOCIAL_TITLE,Social Cat,Sosyal Kedi
+INTRO_SOCIAL_TEXT,Its blanket must touch at least 3 other blankets along an edge.,Battaniyesi en az 3 başka battaniyeye kenardan değmeli.
+RULE_SOCIAL,Its blanket must touch at least 3 other blankets along an edge.,Battaniyesi en az 3 başka battaniyeye kenardan değmeli.
+INTRO_WINDOW_TITLE,Window Cat,Pencere Kedisi
+INTRO_WINDOW_TEXT,Its blanket must touch the outer edge of the board.,Battaniyesi tahtanın dış kenarına değmeli.
+RULE_WINDOW,Its blanket must touch the outer edge of the board.,Battaniyesi tahtanın dış kenarına değmeli.
+INTRO_SLEEPY_TITLE,Sleepy Cat,Uykucu Kedi
+INTRO_SLEEPY_TEXT,Already tucked in: its blanket can't be changed.,Zaten uykuda: battaniyesi değiştirilemez.
+RULE_SLEEPY,Already tucked in: its blanket can't be changed.,Zaten uykuda: battaniyesi değiştirilemez.
+INTRO_MIRROR_TITLE,Mirror Cats,Ayna Kediler
+INTRO_MIRROR_TEXT,Their blankets must mirror each other across the dotted middle line.,İki ayna kedinin battaniyeleri ortadaki çizgiye göre birbirinin aynısı olmalı.
+RULE_MIRROR,Their blankets must mirror each other across the dotted middle line.,İki ayna kedinin battaniyeleri ortadaki çizgiye göre birbirinin aynısı olmalı.
+RULE_NORMAL,The number is the blanket's size.,"Sayı, battaniyenin kaç kare olacağını söyler."
+RULE_MOTHER,Her kitten's blanket must touch hers.,Yavrusunun battaniyesi onunkine değmeli.

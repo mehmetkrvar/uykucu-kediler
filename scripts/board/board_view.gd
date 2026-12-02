@@ -50,6 +50,9 @@ const TEAPOT_STEAM_OFFSETS: Array[Vector2] = [
 const TEAPOT_STEAM_PHASES: Array[float] = [0.0, 0.46, 0.24]
 const TEAPOT_STEAM_RISES: Array[float] = [0.62, 0.56, 0.46]
 const TEAPOT_STEAM_SCALES: Array[float] = [1.0, 0.88, 0.78]
+const MIRROR_DOT_SPACING: float = 11.0
+const MIRROR_SPARKLE_CYCLE_SEC: float = 5.4
+const MIRROR_SPARKLE_COUNT: int = 5
 
 
 class _PlaceAnim:
@@ -184,6 +187,8 @@ var _invalid_flashes: Array[_InvalidFlash] = []
 var _obstacle_wiggles: Dictionary[Vector2i, _ObstacleWiggle] = {}
 var _steam_sources: Array[_SteamSource] = []
 var _effect_time: float = 0.0
+var _has_mirror_axis: bool = false
+var _mirror_axis_time: float = 0.0
 var _hint_pulse_time: float = 0.0
 var _redraw_requests: int = 0
 var _mistake_timer: Timer = null
@@ -272,6 +277,9 @@ func _process(delta: float) -> void:
 	if is_effect_running():
 		_effect_time += dt
 
+	if _is_mirror_shimmer_running():
+		_mirror_axis_time += dt
+
 	_request_redraw()
 	_sync_processing()
 
@@ -289,6 +297,8 @@ func set_board(s: BoardStateScript) -> void:
 	_clear_animations()
 	_steam_sources.clear()
 	_effect_time = 0.0
+	_has_mirror_axis = false
+	_mirror_axis_time = 0.0
 	hint_rect = Rect2i()
 	hint_cat = Vector2i(-1, -1)
 	_hint_pulse_time = 0.0
@@ -321,9 +331,11 @@ func set_board(s: BoardStateScript) -> void:
 		var cv: CatViewScript = CatViewScript.new()
 		cv.name = "Cat_%d_%d" % [cat_data.pos.x, cat_data.pos.y]
 		cv.setup(cat_data)
+		_apply_cat_view_accents(cv, cat_data, state.level)
 		add_child(cv)
 		_cat_views[cat_data.pos] = cv
 
+	_has_mirror_axis = _detect_mirror_axis()
 	_rebuild_steam_sources()
 	_refresh_mistakes()
 	if sure_glow:
@@ -402,6 +414,10 @@ func is_effect_running() -> bool:
 	if _should_reduce_motion():
 		return false
 	return true
+
+
+func has_mirror_axis() -> bool:
+	return _has_mirror_axis
 
 
 func is_mistake_marked(b: BlanketScript) -> bool:
@@ -488,6 +504,8 @@ func _on_state_changed() -> void:
 	if state == null:
 		_clear_animations()
 		_steam_sources.clear()
+		_has_mirror_axis = false
+		_mirror_axis_time = 0.0
 		_known_blankets.clear()
 		_blanket_placed_ms.clear()
 		_mistake_marked.clear()
@@ -687,7 +705,45 @@ func _clear_animations() -> void:
 
 
 func _sync_processing() -> void:
-	set_process(is_animating() or is_effect_running())
+	set_process(is_animating() or is_effect_running() or _is_mirror_shimmer_running())
+
+
+func _is_mirror_shimmer_running() -> bool:
+	return _has_mirror_axis and not _should_reduce_motion()
+
+
+func _detect_mirror_axis() -> bool:
+	if state == null or state.level == null:
+		return false
+	for cat_data: CatDataScript in state.level.cats:
+		if cat_data != null and cat_data.kind == CatDataScript.Kind.MIRROR:
+			return true
+	return false
+
+
+func _apply_cat_view_accents(cv: CatViewScript, cat_data: CatDataScript, level: LevelDataScript) -> void:
+	if cv == null or cat_data == null:
+		return
+	var is_paired_kind: bool = (
+		cat_data.kind == CatDataScript.Kind.TWIN
+		or cat_data.kind == CatDataScript.Kind.KITTEN
+		or cat_data.kind == CatDataScript.Kind.MOTHER
+		or cat_data.kind == CatDataScript.Kind.MIRROR
+	)
+	if is_paired_kind and cat_data.group > 0:
+		cv.pair_color = CatViewScript.pair_color_for(cat_data.group)
+	else:
+		cv.pair_color = Color(0.0, 0.0, 0.0, 0.0)
+	if cat_data.kind == CatDataScript.Kind.MIRROR and level != null and level.width > 0:
+		var mid_x: float = float(level.width - 1) * 0.5
+		if float(cat_data.pos.x) < mid_x:
+			cv.mirror_side = 1
+		elif float(cat_data.pos.x) > mid_x:
+			cv.mirror_side = -1
+		else:
+			cv.mirror_side = 0
+	else:
+		cv.mirror_side = 0
 
 
 func _rebuild_steam_sources() -> void:
@@ -857,6 +913,7 @@ func _draw() -> void:
 
 	_draw_floor(level, grid_col, outline, is_night)
 	_draw_grid_lines(level, text_col, is_night)
+	_draw_mirror_axis(level, is_night)
 	_draw_obstacles(level, outline, is_night)
 	_draw_steam(is_night)
 	_draw_remove_ghost_bodies(outline, text_col, is_night)
@@ -1009,6 +1066,103 @@ func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -
 			if y + 1 < level.height and level.cell(Vector2i(x, y + 1)) != LevelDataScript.CELL_VOID:
 				var hy: float = r.end.y
 				draw_line(Vector2(r.position.x, hy), Vector2(r.end.x, hy), line_col, line_w, true)
+
+
+func _axis_row_visible(level: LevelDataScript, row_y: int) -> bool:
+	if level == null or row_y < 0 or row_y >= level.height or level.width <= 0:
+		return false
+	var half_col: int = level.width >> 1
+	if level.width % 2 == 1:
+		return level.cell(Vector2i(half_col, row_y)) != LevelDataScript.CELL_VOID
+	return (
+		level.cell(Vector2i(half_col - 1, row_y)) != LevelDataScript.CELL_VOID
+		or level.cell(Vector2i(half_col, row_y)) != LevelDataScript.CELL_VOID
+	)
+
+
+func _draw_mirror_axis(level: LevelDataScript, is_night: bool) -> void:
+	if not _has_mirror_axis or level == null or layout == null or layout.cell_size <= 0.0:
+		return
+	var br: Rect2 = layout.board_rect()
+	if br.size.x <= 4.0 or br.size.y <= 8.0:
+		return
+
+	var axis_x: float = br.position.x + br.size.x * 0.5
+	var reduced: bool = _should_reduce_motion()
+	var shimmer_base: Color
+	var spark_core: Color
+	if is_night:
+		shimmer_base = _lamp_color().lerp(Color("#D4C8FF"), 0.52)
+		spark_core = Color("#FAF7FF")
+	else:
+		shimmer_base = Color("#8D7CC7")
+		spark_core = Color("#FFFDF9")
+
+	# Faint vertical shimmer band on non-void rows along the board centre.
+	var glow_w: float = clampf(layout.cell_size * 0.085, 4.0, 8.5)
+	var glow_col: Color = Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, 0.11 if is_night else 0.09)
+	for row_y: int in range(level.height):
+		if not _axis_row_visible(level, row_y):
+			continue
+		var seg_y0: float = layout.origin.y + float(row_y) * layout.cell_size
+		var seg_y1: float = seg_y0 + layout.cell_size
+		draw_line(Vector2(axis_x, seg_y0), Vector2(axis_x, seg_y1), glow_col, glow_w, true)
+
+	# Faint dotted line along the board's vertical middle.
+	var y_start: float = br.position.y + 5.0
+	var y_end: float = br.end.y - 5.0
+	var dot_r: float = clampf(layout.cell_size * 0.027, 1.7, 2.9)
+	var y_pos: float = y_start
+	while y_pos <= y_end:
+		var row_y: int = clampi(int(floorf((y_pos - layout.origin.y) / layout.cell_size)), 0, level.height - 1)
+		if _axis_row_visible(level, row_y):
+			var wave: float = 1.0 if reduced else (0.76 + 0.24 * sin(y_pos * 0.048 - _mirror_axis_time * 2.4))
+			var halo_a: float = (0.20 if is_night else 0.18) * wave
+			var dot_a: float = (0.58 if is_night else 0.52) * wave
+			var pt: Vector2 = Vector2(axis_x, y_pos)
+			draw_circle(pt, dot_r + 1.5, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, halo_a))
+			draw_circle(pt, dot_r, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, dot_a))
+		y_pos += MIRROR_DOT_SPACING
+
+	if reduced:
+		return
+
+	# Small 4-point sparkles drifting gently upward along the mirror line.
+	var span_y: float = maxf(y_end - y_start, 1.0)
+	var sp_count: int = clampi(int(roundf(span_y / 95.0)), 3, MIRROR_SPARKLE_COUNT + 2)
+	for i: int in range(sp_count):
+		var phase: float = float(i) / float(sp_count)
+		var u: float = fposmod(_mirror_axis_time / MIRROR_SPARKLE_CYCLE_SEC + phase, 1.0)
+		var sy: float = lerpf(y_end, y_start, u)
+		var row_y: int = clampi(int(floorf((sy - layout.origin.y) / layout.cell_size)), 0, level.height - 1)
+		if not _axis_row_visible(level, row_y):
+			continue
+		var env: float = sin(u * PI)
+		var twinkle: float = 0.72 + 0.28 * sin(_mirror_axis_time * 3.8 + float(i) * 1.9)
+		var alpha: float = env * twinkle * (0.78 if is_night else 0.70)
+		if alpha <= 0.02:
+			continue
+		var weave_x: float = sin(u * TAU * 1.5 + float(i) * 2.1) * clampf(layout.cell_size * 0.032, 1.5, 3.2)
+		var sp_c: Vector2 = Vector2(axis_x + weave_x, sy)
+		var sp_r: float = clampf(layout.cell_size * 0.068, 3.8, 6.8) * lerpf(0.76, 1.12, twinkle)
+		draw_circle(sp_c, sp_r * 0.85, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, alpha * 0.30))
+		_draw_mirror_sparkle_star(
+			sp_c,
+			sp_r,
+			sp_r * 0.32,
+			Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, alpha)
+		)
+		draw_circle(sp_c, maxf(sp_r * 0.24, 1.1), Color(spark_core.r, spark_core.g, spark_core.b, alpha * 0.90))
+
+
+func _draw_mirror_sparkle_star(center: Vector2, outer_r: float, inner_r: float, col: Color) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	pts.resize(8)
+	for i: int in range(8):
+		var ang: float = float(i) * (PI * 0.25) - PI * 0.5
+		var rad: float = outer_r if (i % 2 == 0) else inner_r
+		pts[i] = center + Vector2(cos(ang) * rad, sin(ang) * rad)
+	draw_colored_polygon(pts, col)
 
 
 func _draw_obstacles(level: LevelDataScript, outline: Color, is_night: bool) -> void:

@@ -10,10 +10,14 @@ const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
 const HapticsScript = preload("res://scripts/core/haptics.gd")
 const AreaBadgeScript = preload("res://scripts/board/area_badge.gd")
 
+const LONG_PRESS_SEC: float = 0.45
+
 signal blanket_placed(blanket: Blanket, removed: Array)
 signal blanket_removed(blanket: Blanket)
 signal drag_started(cell: Vector2i)
 signal drag_cancelled
+signal cat_long_pressed(cell: Vector2i)
+signal long_press_ended
 
 var view: BoardView = null
 var enabled: bool = true:
@@ -31,14 +35,54 @@ var _last_area: int = 0
 var _yawned_cats: Dictionary[Vector2i, bool] = {}
 var _obstacle_tap_active: bool = false
 var _obstacle_tap_cell: Vector2i = Vector2i(-1, -1)
+var _long_press_tracking: bool = false
+var _long_press_fired: bool = false
+var _suppress_tap: bool = false
+var _long_press_cell: Vector2i = Vector2i(-1, -1)
+var _long_press_elapsed: float = 0.0
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	set_process(false)
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	set_process(_long_press_tracking)
+
+
+func _exit_tree() -> void:
+	set_process(false)
+
+
+func _process(delta: float) -> void:
+	_advance_long_press(delta)
+
+
+func _advance_long_press(delta: float) -> void:
+	if not _long_press_tracking:
+		set_process(false)
+		return
+	if not enabled or view == null or view.state == null or view.state.level == null:
+		_stop_long_press_tracking()
+		return
+	if _drag == null or not _drag.active or _drag.moved:
+		_stop_long_press_tracking()
+		return
+	_long_press_elapsed += maxf(delta, 0.0)
+	if _long_press_elapsed >= LONG_PRESS_SEC:
+		var cell: Vector2i = _long_press_cell
+		_long_press_tracking = false
+		_long_press_fired = true
+		_suppress_tap = true
+		set_process(false)
+		if view != null:
+			view.preview_rect = Rect2i()
+			view.preview_status = DragLogicScript.Status.NONE
+		if _badge != null and is_instance_valid(_badge):
+			_badge.hide_badge()
+		cat_long_pressed.emit(cell)
 
 
 func _notification(what: int) -> void:
@@ -65,7 +109,10 @@ func setup(v: BoardView) -> void:
 
 func cancel_drag() -> void:
 	var was_active: bool = _drag != null and _drag.active
+	var was_long_press: bool = _long_press_fired
 	_reset_drag_state()
+	if was_long_press:
+		long_press_ended.emit()
 	if was_active:
 		drag_cancelled.emit()
 
@@ -119,6 +166,17 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 			_yawned_cats[cell] = true
 			cat_view.look_up()
 
+		var cat_at_cell: CatData = view.state.level.cat_at(cell) if view.state.level != null else null
+		if cat_at_cell != null:
+			_long_press_tracking = true
+			_long_press_fired = false
+			_suppress_tap = false
+			_long_press_cell = cell
+			_long_press_elapsed = 0.0
+			set_process(true)
+		else:
+			_stop_long_press_tracking()
+
 		drag_started.emit(cell)
 		_accept_handled()
 	else:
@@ -138,14 +196,20 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 			return
 
 		var was_tap: bool = _drag.is_tap()
+		var was_long_press: bool = _long_press_fired
+		var suppress_tap: bool = _suppress_tap
 		var anchor_cell: Vector2i = _drag.anchor
 		var final_rect: Rect2i = _drag.rect()
 		var final_status: int = _drag.status()
 
 		_reset_drag_state()
 
+		if was_long_press:
+			long_press_ended.emit()
+
 		if was_tap:
-			_handle_tap(anchor_cell)
+			if not suppress_tap:
+				_handle_tap(anchor_cell)
 		else:
 			_handle_drag_release(final_rect, final_status)
 
@@ -173,6 +237,18 @@ func _handle_screen_drag(event: InputEventScreenDrag) -> void:
 
 	var view_local: Vector2 = _to_view_local(event.position)
 	var cell: Vector2i = view.layout.local_to_cell(view_local)
+
+	if _long_press_fired:
+		if cell == _long_press_cell:
+			_accept_handled()
+			return
+		_long_press_fired = false
+		long_press_ended.emit()
+		if not enabled or _drag == null or not _drag.active:
+			return
+	elif _long_press_tracking and cell != _long_press_cell:
+		_stop_long_press_tracking()
+
 	var changed: bool = _drag.update(cell)
 	var current_rect: Rect2i = _drag.rect()
 	var current_area: int = _drag.area()
@@ -294,11 +370,23 @@ func _yawn_newly_covered_cats(r: Rect2i) -> void:
 			cv.yawn()
 
 
+func _stop_long_press_tracking() -> void:
+	_long_press_tracking = false
+	_long_press_elapsed = 0.0
+	set_process(false)
+
+
 func _reset_drag_state() -> void:
 	if _drag != null:
 		_drag.cancel()
 	_obstacle_tap_active = false
 	_obstacle_tap_cell = Vector2i(-1, -1)
+	_long_press_tracking = false
+	_long_press_fired = false
+	_suppress_tap = false
+	_long_press_cell = Vector2i(-1, -1)
+	_long_press_elapsed = 0.0
+	set_process(false)
 	_yawned_cats.clear()
 	_last_status = DragLogicScript.Status.NONE
 	_last_area = 0

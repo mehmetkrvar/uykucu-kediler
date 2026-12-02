@@ -24,6 +24,9 @@ const BREATH_HALF_CYCLE_SEC: float = 1.5
 
 const CURL_DURATION_SEC: float = 0.4
 const WAKE_STRETCH_DURATION_SEC: float = 0.35
+const HEAD_SHAKE_DURATION_SEC: float = 0.45
+const HEAD_SHAKE_MAX_RAD: float = 0.28
+const MYSTERY_BOB_SPEED: float = 2.6
 const ZZZ_MIN_INTERVAL_SEC: float = 2.5
 const ZZZ_MAX_INTERVAL_SEC: float = 4.0
 const ZZZ_LIFETIME_SEC: float = 1.6
@@ -37,6 +40,15 @@ const FUR_PALETTE: Array[Color] = [
 	Color("#EBD2A9"), # butterscotch biscuit
 	Color("#CAA68C"), # cozy mocha
 	Color("#F6C7C2"), # soft peach-rose
+]
+
+const PAIR_PALETTE: Array[Color] = [
+	Color("#E66F93"), # soft rose
+	Color("#5BA8DE"), # sky blue
+	Color("#55B98A"), # fresh mint
+	Color("#9D7BE0"), # soft lavender
+	Color("#EE944A"), # warm apricot
+	Color("#3FA6A6"), # calm teal
 ]
 
 
@@ -68,6 +80,28 @@ var badge_warn: bool = false:
 	set(value):
 		if badge_warn != value:
 			badge_warn = value
+			queue_redraw()
+
+## Mystery cat: > 0 shows this number instead of "?" while sleeping.
+var revealed_number: int = 0:
+	set(value):
+		if revealed_number != value:
+			revealed_number = value
+			queue_redraw()
+
+## Twin/kitten/mother/mirror group accent; alpha 0 = none.
+var pair_color: Color = Color(0.0, 0.0, 0.0, 0.0):
+	set(value):
+		if pair_color != value:
+			pair_color = value
+			queue_redraw()
+
+## Mirror cat: which side of the cat faces the board's middle (-1 left, +1 right, 0 unset).
+var mirror_side: int = 0:
+	set(value):
+		var clamped: int = clampi(value, -1, 1)
+		if mirror_side != clamped:
+			mirror_side = clamped
 			queue_redraw()
 
 var _blink_timer: Timer = null
@@ -113,6 +147,11 @@ var _stretch_active: bool = false
 var _stretch_elapsed: float = 0.0
 var _stretch_progress: float = 0.0
 var _stretch_from_curl: float = 0.0
+
+var _shake_active: bool = false
+var _shake_elapsed: float = 0.0
+var _shake_angle: float = 0.0
+var _mystery_bob_time: float = 0.0
 
 var _zzz_timer: Timer = null
 var _zzz_items: Array[_ZzzItem] = []
@@ -175,6 +214,8 @@ func _exit_tree() -> void:
 	_kill_settle_tween()
 	_curl_active = false
 	_stretch_active = false
+	_finish_shake()
+	_mystery_bob_time = 0.0
 	_pending_settle_after_curl = false
 	_zzz_items.clear()
 	if _zzz_timer != null:
@@ -204,6 +245,23 @@ func _process(delta: float) -> void:
 		if _stretch_elapsed >= WAKE_STRETCH_DURATION_SEC:
 			_finish_stretch()
 
+	if _shake_active:
+		if _should_reduce_motion():
+			_finish_shake()
+		else:
+			_shake_elapsed += delta
+			if _shake_elapsed >= HEAD_SHAKE_DURATION_SEC:
+				_finish_shake()
+			else:
+				var u: float = clampf(_shake_elapsed / HEAD_SHAKE_DURATION_SEC, 0.0, 1.0)
+				var decay: float = exp(-1.6 * u)
+				_shake_angle = -sin(u * TAU * 1.5) * HEAD_SHAKE_MAX_RAD * decay
+		dirty = true
+
+	if _needs_mystery_bob():
+		_mystery_bob_time += delta
+		dirty = true
+
 	if not _zzz_items.is_empty():
 		var write_idx: int = 0
 		for i: int in range(_zzz_items.size()):
@@ -221,8 +279,16 @@ func _process(delta: float) -> void:
 	_update_processing()
 
 
+static func pair_color_for(group: int) -> Color:
+	if group <= 0:
+		return Color(0.0, 0.0, 0.0, 0.0)
+	var idx: int = posmod(group - 1, PAIR_PALETTE.size())
+	return PAIR_PALETTE[idx]
+
+
 func setup(c: CatDataScript) -> void:
 	cat = c
+	_update_processing()
 	queue_redraw()
 
 
@@ -239,6 +305,7 @@ func set_state(s: State) -> void:
 
 	if state == State.SLEEPING:
 		_clear_reaction()
+		_finish_shake()
 		_stretch_active = false
 		_stretch_elapsed = 0.0
 		_stretch_progress = 0.0
@@ -312,6 +379,24 @@ func zzz_count() -> int:
 	return _zzz_items.size()
 
 
+func shake_head() -> void:
+	if _should_reduce_motion():
+		if _shake_active:
+			_finish_shake()
+			_update_processing()
+			queue_redraw()
+		return
+	_shake_active = true
+	_shake_elapsed = 0.0
+	_shake_angle = 0.0
+	_update_processing()
+	queue_redraw()
+
+
+func is_shaking_head() -> bool:
+	return _shake_active
+
+
 func look_up() -> void:
 	if state == State.SLEEPING:
 		return
@@ -356,8 +441,28 @@ func _finish_stretch() -> void:
 	_stretch_from_curl = 0.0
 
 
+func _finish_shake() -> void:
+	_shake_active = false
+	_shake_elapsed = 0.0
+	_shake_angle = 0.0
+
+
+func _is_mystery_back() -> bool:
+	return cat != null and cat.kind == CatDataScript.Kind.MYSTERY and state != State.SLEEPING
+
+
+func _needs_mystery_bob() -> bool:
+	return _is_mystery_back() and is_inside_tree() and not _should_reduce_motion()
+
+
 func _update_processing() -> void:
-	set_process(_curl_active or _stretch_active or not _zzz_items.is_empty())
+	set_process(
+		_curl_active
+		or _stretch_active
+		or _shake_active
+		or not _zzz_items.is_empty()
+		or _needs_mystery_bob()
+	)
 
 
 func _effective_curl() -> float:
@@ -604,7 +709,13 @@ func _on_blink_timeout() -> void:
 		_schedule_next_blink(false)
 		return
 
-	if state == State.WAITING and _reaction == _Reaction.NONE and not _stretch_active and not _should_reduce_motion():
+	if (
+		state == State.WAITING
+		and not _is_mystery_back()
+		and _reaction == _Reaction.NONE
+		and not _stretch_active
+		and not _should_reduce_motion()
+	):
 		_is_blinking = true
 		queue_redraw()
 		if _blink_timer != null:
@@ -687,6 +798,14 @@ func _fur_color() -> Color:
 	return col
 
 
+func _pair_draw_color() -> Color:
+	var col: Color = pair_color
+	if _is_night_mode() and col.a > 0.01:
+		var tinted: Color = col.lerp(_night_lamp_color(), 0.10)
+		col = Color(tinted.r, tinted.g, tinted.b, col.a)
+	return col
+
+
 func _draw() -> void:
 	if cat == null:
 		return
@@ -722,14 +841,45 @@ func _draw() -> void:
 		base_xform = _scale_around_xform(Vector2(cx, ground_y), total_scale)
 		draw_set_transform_matrix(base_xform)
 
-	var shadow_rx: float = s * (lerpf(0.29, 0.325, curl_t) - 0.03 * stretch_amt) * body_scale
-	var shadow_ry: float = s * lerpf(0.060, 0.066, curl_t) * body_scale
-	_draw_shadow(Vector2(cx, ground_y), shadow_rx, shadow_ry, outline)
-	_draw_tail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
-	_draw_body(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
-	_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+	var is_mystery_back: bool = _is_mystery_back()
+	if is_mystery_back:
+		var m_shadow_rx: float = s * (0.29 - 0.03 * stretch_amt) * body_scale
+		var m_shadow_ry: float = s * 0.060 * body_scale
+		_draw_shadow(Vector2(cx, ground_y), m_shadow_rx, m_shadow_ry, outline)
+		_draw_mystery_back_body(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
+		_draw_mystery_back_head(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt, base_xform)
+		_draw_mystery_back_tail(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
+	elif cat.kind == CatDataScript.Kind.BOX:
+		_draw_shadow(Vector2(cx, ground_y), s * 0.345, s * 0.058, outline)
+		_draw_box_back(cx, top_y, ground_y, s, outline, lw)
+		if curl_t < 0.85:
+			_draw_box_tail(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
+		_draw_box_cat_body(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
+		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+		_draw_box_front(cx, top_y, ground_y, s, fur, outline, lw, curl_t)
+	elif cat.kind == CatDataScript.Kind.LONG:
+		var long_body_x: float = cx + s * 0.02
+		var long_rx: float = _long_body_rx(s, curl_t, stretch_amt)
+		_draw_shadow(Vector2(long_body_x, ground_y), long_rx * 1.02, s * 0.056, outline)
+		_draw_long_tail(long_body_x, long_rx, cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
+		_draw_long_body(long_body_x, long_rx, top_y, ground_y, s, fur, outline, lw, curl_t, stretch_amt)
+		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+	else:
+		var shadow_rx: float = s * (lerpf(0.29, 0.325, curl_t) - 0.03 * stretch_amt) * body_scale
+		var shadow_ry: float = s * lerpf(0.060, 0.066, curl_t) * body_scale
+		_draw_shadow(Vector2(cx, ground_y), shadow_rx, shadow_ry, outline)
+		_draw_tail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+		_draw_body(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+		if cat.kind == CatDataScript.Kind.TWIN and pair_color.a > 0.01:
+			_draw_twin_ribbon(cx, top_y, s, body_scale, outline, lw, curl_t)
 
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+	if is_mystery_back:
+		_draw_mystery_thought_bubble(cx, top_y, s, outline, lw)
+	elif cat.kind == CatDataScript.Kind.MIRROR and pair_color.a > 0.01:
+		_draw_mirror_sparkle(cx, top_y, s, outline, lw)
 
 	var badge_half_w: float = _draw_badge(cx, top_y, s, outline, lw)
 	_draw_kind_badge(cx, top_y, s, badge_half_w, outline, lw)
@@ -883,15 +1033,49 @@ func _draw_head_and_face(
 	)
 
 	var head_y_frac: float = lerpf(0.615, 0.665, curl_t)
-	head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt + 0.007 * breath_phase + 0.022 * stretch_amt
 	var head_x: float = cx - s * 0.026 * body_scale * curl_t
-	var hc: Vector2 = Vector2(head_x, top_y + s * head_y_frac)
 	var rx: float = s * 0.238 * body_scale * (1.0 + 0.035 * yawn_amt)
 	var ry: float = s * 0.180 * body_scale * (1.0 + 0.02 * look_amt)
+	var head_scale: float = body_scale
+	var neck_dx: float = 0.0
+	var neck_dy_mul: float = 0.85
+
+	if cat.kind == CatDataScript.Kind.BOX:
+		head_y_frac = lerpf(0.582, 0.655, curl_t)
+		head_y_frac -= 0.024 * look_amt + 0.024 * yawn_amt + 0.008 * breath_phase + 0.018 * stretch_amt
+		head_x = cx - s * 0.018 * curl_t
+		rx = s * 0.226 * (1.0 + 0.035 * yawn_amt)
+		ry = s * 0.168 * (1.0 + 0.02 * look_amt)
+		head_scale = 0.95
+		neck_dy_mul = 0.80
+	elif cat.kind == CatDataScript.Kind.LONG:
+		var long_body_x: float = cx + s * 0.02
+		var long_rx: float = _long_body_rx(s, curl_t, stretch_amt)
+		head_x = maxf(long_body_x - long_rx * lerpf(0.62, 0.56, curl_t), cx - s * 0.27)
+		head_y_frac = lerpf(0.615, 0.695, curl_t)
+		head_y_frac -= 0.022 * look_amt + 0.010 * yawn_amt + 0.006 * breath_phase + 0.018 * stretch_amt
+		rx = s * 0.188 * (1.0 + 0.035 * yawn_amt)
+		ry = s * 0.146 * (1.0 + 0.02 * look_amt)
+		head_scale = 0.80
+		neck_dx = rx * 0.25
+		neck_dy_mul = 0.72
+	else:
+		head_y_frac -= 0.026 * look_amt + 0.010 * yawn_amt + 0.007 * breath_phase + 0.022 * stretch_amt
+
+	var hc: Vector2 = Vector2(head_x, top_y + s * head_y_frac)
+	var neck_pivot: Vector2 = Vector2(hc.x + neck_dx, hc.y + ry * neck_dy_mul)
 
 	var head_rot: float = 0.14 * curl_t - 0.045 * stretch_amt
+	var head_xform: Transform2D = base_xform
+	var has_head_xform: bool = false
+	if not is_zero_approx(_shake_angle):
+		head_xform = head_xform * _rotate_around_xform(neck_pivot, _shake_angle)
+		has_head_xform = true
 	if not is_zero_approx(head_rot):
-		draw_set_transform_matrix(base_xform * _rotate_around_xform(hc, head_rot))
+		head_xform = head_xform * _rotate_around_xform(hc, head_rot)
+		has_head_xform = true
+	if has_head_xform:
+		draw_set_transform_matrix(head_xform)
 
 	# Ear base angles along the head ellipse (0 = right, -PI/2 = top, -PI = left).
 	var t_l_outer: float = -2.62
@@ -999,7 +1183,7 @@ func _draw_head_and_face(
 	# Eyes.
 	var eye_dx: float = rx * 0.39
 	var eye_y: float = hc.y + ry * (0.02 - 0.09 * look_amt - 0.03 * yawn_amt)
-	var eye_r: float = clampf(s * 0.039 * body_scale, 2.2, 5.4)
+	var eye_r: float = clampf(s * 0.039 * head_scale, 2.0, 5.4)
 
 	if eye_close >= 0.88:
 		# Peaceful downward-curved closed eyes.
@@ -1115,8 +1299,687 @@ func _draw_head_and_face(
 		draw_polyline(left_m, outline, mouth_w, true)
 		draw_polyline(right_m, outline, mouth_w, true)
 
-	if not is_zero_approx(head_rot):
+	if has_head_xform:
 		draw_set_transform_matrix(base_xform)
+
+
+func _draw_mystery_back_body(
+	cx: float,
+	top_y: float,
+	s: float,
+	body_scale: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	stretch_amt: float
+) -> void:
+	var body_y: float = top_y + s * (0.750 - 0.020 * stretch_amt)
+	var rx: float = s * (0.262 - 0.020 * stretch_amt) * body_scale
+	var ry: float = s * (0.158 + 0.022 * stretch_amt) * body_scale
+	var body_center: Vector2 = Vector2(cx, body_y)
+
+	var body_pts: PackedVector2Array = _ellipse_points(body_center, rx, ry, 28)
+	draw_colored_polygon(body_pts, fur)
+
+	# Little tabby back stripes curving across the cat's back.
+	var stripe_col: Color = fur.darkened(0.17)
+	var stripe_w: float = maxf(lw * 0.95, 1.5)
+	var stripe_ys: Array[float] = [-0.34, 0.0, 0.34]
+	var stripe_ws: Array[float] = [0.40, 0.50, 0.36]
+	for idx: int in range(stripe_ys.size()):
+		var sy: float = body_y + ry * stripe_ys[idx]
+		var sw: float = rx * stripe_ws[idx]
+		var curve_pts: PackedVector2Array = PackedVector2Array([
+			Vector2(cx - sw, sy - ry * 0.06),
+			Vector2(cx, sy + ry * 0.08),
+			Vector2(cx + sw, sy - ry * 0.06),
+		])
+		draw_polyline(curve_pts, stripe_col, stripe_w, true)
+
+	draw_polyline(_close_polyline(body_pts), outline, lw, true)
+
+
+func _draw_mystery_back_head(
+	cx: float,
+	top_y: float,
+	s: float,
+	body_scale: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	stretch_amt: float,
+	base_xform: Transform2D
+) -> void:
+	var look_amt: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
+	var yawn_amt: float = _reaction_amount if _reaction == _Reaction.YAWN else 0.0
+	var head_y_frac: float = 0.615 - 0.026 * look_amt - 0.010 * yawn_amt - 0.022 * stretch_amt
+	var hc: Vector2 = Vector2(cx, top_y + s * head_y_frac)
+	var rx: float = s * 0.238 * body_scale
+	var ry: float = s * 0.180 * body_scale
+	var neck_pivot: Vector2 = Vector2(hc.x, hc.y + ry * 0.85)
+
+	var head_rot: float = -0.045 * stretch_amt
+	var head_xform: Transform2D = base_xform
+	var has_head_xform: bool = false
+	if not is_zero_approx(_shake_angle):
+		head_xform = head_xform * _rotate_around_xform(neck_pivot, _shake_angle)
+		has_head_xform = true
+	if not is_zero_approx(head_rot):
+		head_xform = head_xform * _rotate_around_xform(hc, head_rot)
+		has_head_xform = true
+	if has_head_xform:
+		draw_set_transform_matrix(head_xform)
+
+	var t_l_outer: float = -2.62
+	var t_l_inner: float = -1.94
+	var t_r_inner: float = -1.20
+	var t_r_outer: float = -0.52
+
+	var left_tip: Vector2
+	var right_tip: Vector2
+	if state == State.RESTLESS:
+		left_tip = hc + Vector2(-rx * 1.24, -ry * 0.84)
+		right_tip = hc + Vector2(rx * 1.24, -ry * 0.84)
+		if not is_zero_approx(_ear_flick_angle):
+			var left_base: Vector2 = (
+				_ellipse_pt(hc, rx, ry, t_l_outer) + _ellipse_pt(hc, rx, ry, t_l_inner)
+			) * 0.5
+			var right_base: Vector2 = (
+				_ellipse_pt(hc, rx, ry, t_r_inner) + _ellipse_pt(hc, rx, ry, t_r_outer)
+			) * 0.5
+			var left_weight: float = 1.0 if _ear_flick_side < 0 else 0.55
+			var right_weight: float = 1.0 if _ear_flick_side > 0 else 0.55
+			left_tip = _rotate_point(left_tip, left_base, _ear_flick_angle * left_weight)
+			right_tip = _rotate_point(right_tip, right_base, -_ear_flick_angle * right_weight)
+	else:
+		var ear_x: float = lerpf(0.78, 0.72, look_amt) - 0.03 * stretch_amt
+		var ear_y: float = lerpf(1.40, 1.44, look_amt) + 0.04 * stretch_amt
+		ear_x = lerpf(ear_x, 0.96, yawn_amt)
+		ear_y = lerpf(ear_y, 1.20, yawn_amt)
+		left_tip = hc + Vector2(-rx * ear_x, -ry * ear_y)
+		right_tip = hc + Vector2(rx * ear_x, -ry * ear_y)
+
+	var silhouette: PackedVector2Array = PackedVector2Array()
+	_append_ellipse_arc(silhouette, hc, rx, ry, t_l_inner, t_r_inner, 8)
+	_append_rounded_tip(
+		silhouette,
+		_ellipse_pt(hc, rx, ry, t_r_inner),
+		right_tip,
+		_ellipse_pt(hc, rx, ry, t_r_outer)
+	)
+	_append_ellipse_arc(silhouette, hc, rx, ry, t_r_outer, t_l_outer + TAU, 22)
+	_append_rounded_tip(
+		silhouette,
+		_ellipse_pt(hc, rx, ry, t_l_outer),
+		left_tip,
+		_ellipse_pt(hc, rx, ry, t_l_inner)
+	)
+
+	draw_colored_polygon(silhouette, fur)
+
+	# Subtle darker fur shading on the back of the ears (no front inner-ear blush).
+	var ear_back_col: Color = fur.darkened(0.08)
+	_draw_inner_ear(
+		_ellipse_pt(hc, rx, ry, t_l_outer),
+		left_tip,
+		_ellipse_pt(hc, rx, ry, t_l_inner),
+		ear_back_col
+	)
+	_draw_inner_ear(
+		_ellipse_pt(hc, rx, ry, t_r_inner),
+		right_tip,
+		_ellipse_pt(hc, rx, ry, t_r_outer),
+		ear_back_col
+	)
+
+	# Soft tabby nape stripes on the back of the head (no face: no eyes, nose, or mouth).
+	var stripe_col: Color = fur.darkened(0.16)
+	var stripe_w: float = maxf(lw * 0.85, 1.3)
+	for idx: int in [-1, 0, 1]:
+		var sx: float = hc.x + float(idx) * rx * 0.22
+		var sy_top: float = hc.y - ry * (0.45 if idx == 0 else 0.36)
+		var sy_bot: float = hc.y + ry * (0.28 if idx == 0 else 0.16)
+		draw_line(Vector2(sx, sy_top), Vector2(sx, sy_bot), stripe_col, stripe_w, true)
+
+	# Tiny whisker tips peeking slightly from behind the cheeks.
+	var whisker_col: Color = Color(outline.r, outline.g, outline.b, 0.55)
+	var whisker_w: float = maxf(lw * 0.55, 1.0)
+	for side: float in [-1.0, 1.0]:
+		draw_line(
+			hc + Vector2(side * rx * 0.96, ry * 0.08),
+			hc + Vector2(side * rx * 1.15, ry * 0.02),
+			whisker_col,
+			whisker_w,
+			true
+		)
+		draw_line(
+			hc + Vector2(side * rx * 0.96, ry * 0.22),
+			hc + Vector2(side * rx * 1.14, ry * 0.26),
+			whisker_col,
+			whisker_w,
+			true
+		)
+
+	draw_polyline(_close_polyline(silhouette), outline, lw, true)
+
+	if has_head_xform:
+		draw_set_transform_matrix(base_xform)
+
+
+func _draw_mystery_back_tail(
+	cx: float,
+	top_y: float,
+	s: float,
+	body_scale: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	stretch_amt: float
+) -> void:
+	var tail_thick: float = clampf(s * 0.072 * body_scale, 3.4, 9.0)
+	var tail_fur: Color = fur.darkened(0.06)
+	var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
+
+	var p0: Vector2 = Vector2(cx, top_y + s * 0.835)
+	var p1: Vector2
+	var p2: Vector2
+	var p3: Vector2
+	if state == State.RESTLESS:
+		p1 = Vector2(cx + s * 0.18 * body_scale, top_y + s * 0.875)
+		p2 = Vector2(cx + s * 0.37 * body_scale, top_y + s * 0.745)
+		p3 = Vector2(cx + s * 0.33 * body_scale, top_y + s * 0.585)
+	else:
+		p1 = Vector2(cx + s * 0.14 * body_scale, top_y + s * 0.915)
+		p2 = Vector2(cx + s * 0.36 * body_scale, top_y + s * (0.865 - 0.02 * perk - 0.03 * stretch_amt))
+		p3 = Vector2(cx + s * 0.29 * body_scale, top_y + s * (0.725 - 0.04 * perk - 0.06 * stretch_amt))
+
+	var pts: PackedVector2Array = _sample_cubic_bezier(p0, p1, p2, p3, 16)
+	var outer_w: float = tail_thick + lw * 2.0
+	draw_polyline(pts, outline, outer_w, true)
+	draw_circle(pts[0], outer_w * 0.48, outline)
+	draw_circle(pts[pts.size() - 1], outer_w * 0.54, outline)
+	draw_polyline(pts, tail_fur, tail_thick, true)
+	draw_circle(pts[0], tail_thick * 0.48, tail_fur)
+	draw_circle(pts[pts.size() - 1], tail_thick * 0.54, tail_fur)
+
+
+func _draw_mystery_thought_bubble(
+	cx: float,
+	top_y: float,
+	s: float,
+	outline: Color,
+	lw: float
+) -> void:
+	var bob_y: float = 0.0 if _should_reduce_motion() else sin(_mystery_bob_time * MYSTERY_BOB_SPEED) * s * 0.022
+	var bubble_r: float = clampf(s * 0.112, 7.2, 14.5)
+	var bubble_x: float = minf(cx + s * 0.335, size.x - bubble_r - 2.0)
+	var bubble_c: Vector2 = Vector2(bubble_x, top_y + s * 0.355 + bob_y)
+	var fill: Color = _badge_fill_color().lerp(Color("#DDD0F7"), 0.36)
+	var b_lw: float = maxf(lw * 0.72, 1.15)
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16)
+
+	# Trailing thought dots rising from the head toward the bubble.
+	var dot2_c: Vector2 = Vector2(cx + s * 0.185, top_y + s * 0.490 + bob_y * 0.28)
+	var dot2_r: float = maxf(s * 0.020, 1.4)
+	draw_circle(dot2_c, dot2_r, fill)
+	draw_arc(dot2_c, dot2_r, 0.0, TAU, 12, outline, maxf(b_lw * 0.8, 1.0), true)
+
+	var dot1_c: Vector2 = Vector2(cx + s * 0.235, top_y + s * 0.440 + bob_y * 0.58)
+	var dot1_r: float = maxf(s * 0.030, 2.0)
+	draw_circle(dot1_c, dot1_r, fill)
+	draw_arc(dot1_c, dot1_r, 0.0, TAU, 14, outline, maxf(b_lw * 0.85, 1.05), true)
+
+	draw_circle(bubble_c + Vector2(0.0, maxf(s * 0.012, 1.0)), bubble_r, shadow_col)
+	draw_circle(bubble_c, bubble_r, fill)
+	draw_arc(bubble_c, bubble_r, 0.0, TAU, 24, outline, b_lw, true)
+
+	var font: Font = ThemeDB.fallback_font
+	if font != null:
+		var q_size: int = maxi(int(roundf(bubble_r * 1.38)), 10)
+		var q_text: String = "?"
+		var ts: Vector2 = font.get_string_size(q_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, q_size)
+		var ascent: float = font.get_ascent(q_size)
+		var descent: float = font.get_descent(q_size)
+		var pos: Vector2 = Vector2(
+			bubble_c.x - ts.x * 0.5,
+			bubble_c.y + (ascent - descent) * 0.44
+		)
+		draw_string_outline(font, pos, q_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, q_size, 1, outline)
+		draw_string(font, pos, q_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, q_size, outline)
+
+
+func _box_kraft_colors() -> PackedColorArray:
+	var kraft_front: Color = Color("#D6A774")
+	var kraft_flap: Color = Color("#E3BC8E")
+	var kraft_inner: Color = Color("#9B6E46")
+	var tape_col: Color = Color("#F0E1C6")
+	if _is_night_mode():
+		var lamp: Color = _night_lamp_color()
+		kraft_front = kraft_front.lerp(lamp, 0.08).darkened(0.16)
+		kraft_flap = kraft_flap.lerp(lamp, 0.08).darkened(0.14)
+		kraft_inner = kraft_inner.lerp(lamp, 0.06).darkened(0.18)
+		tape_col = tape_col.lerp(lamp, 0.12).darkened(0.12)
+	return PackedColorArray([kraft_front, kraft_flap, kraft_inner, tape_col])
+
+
+func _draw_box_back(
+	cx: float,
+	top_y: float,
+	ground_y: float,
+	s: float,
+	outline: Color,
+	lw: float
+) -> void:
+	var cols: PackedColorArray = _box_kraft_colors()
+	var kraft_inner: Color = cols[2]
+	var kraft_flap: Color = cols[1]
+	var box_hw: float = s * 0.285
+	var back_y: float = top_y + s * 0.625
+	var rim_y: float = top_y + s * 0.690
+	var bot_y: float = ground_y - s * 0.005
+
+	var inner_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(cx - box_hw, back_y),
+		Vector2(cx + box_hw, back_y),
+		Vector2(cx + box_hw * 0.96, bot_y),
+		Vector2(cx - box_hw * 0.96, bot_y),
+	])
+	draw_colored_polygon(inner_pts, kraft_inner)
+	# Subtle darker inner bottom shadow for box depth.
+	var depth_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(cx - box_hw * 0.96, rim_y),
+		Vector2(cx + box_hw * 0.96, rim_y),
+		Vector2(cx + box_hw * 0.96, bot_y),
+		Vector2(cx - box_hw * 0.96, bot_y),
+	])
+	draw_colored_polygon(depth_pts, kraft_inner.darkened(0.16))
+	draw_line(Vector2(cx - box_hw, back_y), Vector2(cx + box_hw, back_y), outline, lw * 0.9, true)
+	# Back rim lip highlight.
+	draw_line(
+		Vector2(cx - box_hw + lw * 0.5, back_y + lw * 0.6),
+		Vector2(cx + box_hw - lw * 0.5, back_y + lw * 0.6),
+		kraft_flap.darkened(0.18),
+		maxf(lw * 0.55, 1.0),
+		true
+	)
+
+
+func _draw_box_tail(
+	cx: float,
+	top_y: float,
+	s: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
+) -> void:
+	var tuck: float = clampf(curl_t / 0.85, 0.0, 1.0)
+	var tail_thick: float = clampf(s * 0.062, 3.0, 7.6) * lerpf(1.0, 0.72, tuck)
+	var tail_fur: Color = fur.darkened(0.06)
+	var p0: Vector2 = Vector2(cx + s * 0.21, top_y + s * lerpf(0.68, 0.74, tuck))
+	var p1: Vector2 = Vector2(cx + s * 0.35, top_y + s * lerpf(0.64 - 0.04 * stretch_amt, 0.73, tuck))
+	var p2: Vector2 = Vector2(cx + s * 0.37, top_y + s * lerpf(0.53 - 0.07 * stretch_amt, 0.71, tuck))
+	var p3: Vector2 = Vector2(cx + s * 0.30, top_y + s * lerpf(0.49 - 0.08 * stretch_amt, 0.70, tuck))
+	var pts: PackedVector2Array = _sample_cubic_bezier(p0, p1, p2, p3, 12)
+	var outer_w: float = tail_thick + lw * 1.9
+	draw_polyline(pts, outline, outer_w, true)
+	draw_circle(pts[pts.size() - 1], outer_w * 0.5, outline)
+	draw_polyline(pts, tail_fur, tail_thick, true)
+	draw_circle(pts[pts.size() - 1], tail_thick * 0.5, tail_fur)
+
+
+func _draw_box_cat_body(
+	cx: float,
+	top_y: float,
+	s: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
+) -> void:
+	var breath: float = _breath_scale if (state == State.SLEEPING and not _curl_active) else 1.0
+	var body_y: float = top_y + s * (lerpf(0.750, 0.805, curl_t) - 0.015 * stretch_amt)
+	var rx: float = s * lerpf(0.220, 0.235, curl_t) * breath
+	var ry: float = s * lerpf(0.115, 0.082, curl_t) * breath
+	var body_pts: PackedVector2Array = _ellipse_points(Vector2(cx, body_y), rx, ry, 24)
+	draw_colored_polygon(body_pts, fur)
+	draw_polyline(_close_polyline(body_pts), outline, lw * 0.9, true)
+
+
+func _draw_box_front(
+	cx: float,
+	top_y: float,
+	ground_y: float,
+	s: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	curl_t: float
+) -> void:
+	var cols: PackedColorArray = _box_kraft_colors()
+	var kraft_front: Color = cols[0]
+	var kraft_flap: Color = cols[1]
+	var tape_col: Color = cols[3]
+
+	var box_hw: float = s * 0.285
+	var bot_hw: float = box_hw * 0.94
+	var back_y: float = top_y + s * 0.625
+	var rim_y: float = top_y + s * 0.690
+	var bot_y: float = ground_y - s * 0.005
+
+	# Two open side flaps angled outward from the box rim.
+	var flap_out_x: float = minf(s * 0.115, size.x * 0.47 - box_hw)
+	var left_flap: PackedVector2Array = PackedVector2Array([
+		Vector2(cx - box_hw, back_y),
+		Vector2(cx - box_hw, rim_y),
+		Vector2(cx - box_hw - flap_out_x, rim_y + s * 0.048),
+		Vector2(cx - box_hw - flap_out_x * 0.82, back_y + s * 0.022),
+	])
+	var right_flap: PackedVector2Array = PackedVector2Array([
+		Vector2(cx + box_hw, back_y),
+		Vector2(cx + box_hw, rim_y),
+		Vector2(cx + box_hw + flap_out_x, rim_y + s * 0.048),
+		Vector2(cx + box_hw + flap_out_x * 0.82, back_y + s * 0.022),
+	])
+	draw_colored_polygon(left_flap, kraft_flap)
+	draw_polyline(_close_polyline(left_flap), outline, lw * 0.92, true)
+	draw_colored_polygon(right_flap, kraft_flap)
+	draw_polyline(_close_polyline(right_flap), outline, lw * 0.92, true)
+
+	# Main front cardboard panel drawn over the cat's lower body.
+	var front_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(cx - box_hw, rim_y),
+		Vector2(cx + box_hw, rim_y),
+		Vector2(cx + bot_hw, bot_y),
+		Vector2(cx - bot_hw, bot_y),
+	])
+	draw_colored_polygon(front_pts, kraft_front)
+
+	# Soft shaded lower band on the front panel.
+	var shade_y: float = lerpf(rim_y, bot_y, 0.72)
+	var shade_hw: float = lerpf(box_hw, bot_hw, 0.72)
+	var front_shade: PackedVector2Array = PackedVector2Array([
+		Vector2(cx - shade_hw, shade_y),
+		Vector2(cx + shade_hw, shade_y),
+		Vector2(cx + bot_hw, bot_y),
+		Vector2(cx - bot_hw, bot_y),
+	])
+	draw_colored_polygon(front_shade, kraft_front.darkened(0.09))
+
+	# Packing tape stripe centered down the front of the box.
+	var tape_hw: float = s * 0.046
+	var tape_rect: Rect2 = Rect2(
+		Vector2(cx - tape_hw, rim_y + 0.5),
+		Vector2(tape_hw * 2.0, maxf(bot_y - rim_y - 1.0, 2.0))
+	)
+	draw_rect(tape_rect, Color(tape_col.r, tape_col.g, tape_col.b, 0.82), true)
+	var tape_edge: Color = Color(outline.r, outline.g, outline.b, 0.28)
+	draw_line(
+		Vector2(tape_rect.position.x, tape_rect.position.y),
+		Vector2(tape_rect.position.x, tape_rect.end.y),
+		tape_edge,
+		maxf(lw * 0.45, 1.0),
+		true
+	)
+	draw_line(
+		Vector2(tape_rect.end.x, tape_rect.position.y),
+		Vector2(tape_rect.end.x, tape_rect.end.y),
+		tape_edge,
+		maxf(lw * 0.45, 1.0),
+		true
+	)
+
+	draw_polyline(_close_polyline(front_pts), outline, lw, true)
+
+	# Tiny front paws resting on the cardboard rim while peeking out (tuck away as cat curls to sleep).
+	var paw_vis: float = clampf(1.0 - curl_t * 1.45, 0.0, 1.0)
+	if paw_vis > 0.05:
+		var paw_rx: float = s * 0.054 * lerpf(0.6, 1.0, paw_vis)
+		var paw_ry: float = s * 0.036 * lerpf(0.5, 1.0, paw_vis)
+		var paw_dx: float = s * 0.145
+		var paw_col: Color = fur.lightened(0.22)
+		for side: float in [-1.0, 1.0]:
+			var pc: Vector2 = Vector2(cx + side * paw_dx, rim_y + s * 0.008)
+			var paw_pts: PackedVector2Array = _ellipse_points(pc, paw_rx, paw_ry, 14)
+			draw_colored_polygon(paw_pts, paw_col)
+			draw_polyline(_close_polyline(paw_pts), outline, lw * 0.85, true)
+
+
+func _long_body_rx(s: float, curl_t: float, stretch_amt: float) -> float:
+	var raw_rx: float = s * (lerpf(0.380, 0.400, curl_t) - 0.018 * stretch_amt)
+	return minf(raw_rx, size.x * 0.435)
+
+
+func _draw_long_tail(
+	body_x: float,
+	long_rx: float,
+	cx: float,
+	top_y: float,
+	s: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
+) -> void:
+	var tail_thick: float = clampf(s * 0.058, 2.8, 7.2)
+	var tail_fur: Color = fur.darkened(0.06)
+	var perk: float = _reaction_amount if _reaction == _Reaction.LOOK_UP else 0.0
+	var max_x: float = cx + minf(s * 0.465, size.x * 0.475)
+	var tail_start_x: float = body_x + long_rx * 0.84
+
+	var w0: Vector2 = Vector2(tail_start_x, top_y + s * 0.745)
+	var w1: Vector2 = Vector2(minf(tail_start_x + s * 0.095, max_x), top_y + s * (0.71 - 0.02 * perk - 0.04 * stretch_amt))
+	var w2: Vector2 = Vector2(minf(tail_start_x + s * 0.088, max_x), top_y + s * (0.58 - 0.04 * perk - 0.08 * stretch_amt))
+	var w3: Vector2 = Vector2(minf(tail_start_x + s * 0.015, max_x - s * 0.03), top_y + s * (0.535 - 0.05 * perk - 0.09 * stretch_amt))
+
+	var r0: Vector2 = Vector2(tail_start_x, top_y + s * 0.735)
+	var r1: Vector2 = Vector2(minf(tail_start_x + s * 0.10, max_x), top_y + s * 0.67)
+	var r2: Vector2 = Vector2(minf(tail_start_x + s * 0.03, max_x - s * 0.02), top_y + s * 0.54)
+	var r3: Vector2 = Vector2(minf(tail_start_x + s * 0.085, max_x), top_y + s * 0.47)
+
+	var c0: Vector2 = Vector2(tail_start_x, top_y + s * 0.790)
+	var c1: Vector2 = Vector2(minf(tail_start_x + s * 0.085, max_x), top_y + s * 0.825)
+	var c2: Vector2 = Vector2(body_x + long_rx * 0.76, top_y + s * 0.905)
+	var c3: Vector2 = Vector2(body_x + long_rx * 0.28, top_y + s * 0.895)
+
+	var use_restless: bool = (state == State.RESTLESS) or (_curl_active and _curl_from_restless)
+	var a0: Vector2 = r0 if use_restless else w0
+	var a1: Vector2 = r1 if use_restless else w1
+	var a2: Vector2 = r2 if use_restless else w2
+	var a3: Vector2 = r3 if use_restless else w3
+
+	var pts: PackedVector2Array = _sample_cubic_bezier(
+		a0.lerp(c0, curl_t),
+		a1.lerp(c1, curl_t),
+		a2.lerp(c2, curl_t),
+		a3.lerp(c3, curl_t),
+		14
+	)
+	var outer_w: float = tail_thick + lw * 2.0
+	draw_polyline(pts, outline, outer_w, true)
+	draw_circle(pts[pts.size() - 1], outer_w * 0.5, outline)
+	draw_polyline(pts, tail_fur, tail_thick, true)
+	draw_circle(pts[pts.size() - 1], tail_thick * 0.5, tail_fur)
+
+
+func _draw_long_body(
+	body_x: float,
+	long_rx: float,
+	top_y: float,
+	ground_y: float,
+	s: float,
+	fur: Color,
+	outline: Color,
+	lw: float,
+	curl_t: float,
+	stretch_amt: float
+) -> void:
+	var breath: float = _breath_scale if (state == State.SLEEPING and not _curl_active) else 1.0
+	var base_body_y: float = top_y + s * (lerpf(0.745, 0.788, curl_t) - 0.018 * stretch_amt)
+	var base_ry: float = s * (lerpf(0.106, 0.118, curl_t) + 0.014 * stretch_amt)
+	var rx: float = minf(long_rx * breath, size.x * 0.445)
+	var ry: float = base_ry * breath
+	var body_y: float = base_body_y - (ry - base_ry) * 0.60
+	var body_center: Vector2 = Vector2(body_x, body_y)
+
+	# Far-side stubby legs drawn behind the sausage body (tuck away when sleeping).
+	var leg_vis: float = clampf(1.0 - curl_t * 1.35, 0.0, 1.0)
+	var leg_rx: float = s * 0.036
+	var leg_ry: float = s * 0.056 * lerpf(0.25, 1.0, leg_vis)
+	var leg_y: float = minf(base_body_y + base_ry * 0.85, ground_y - leg_ry * 0.85)
+	if leg_vis > 0.06:
+		var far_col: Color = fur.darkened(0.09)
+		for frac: float in [-0.34, 0.40]:
+			var lc: Vector2 = Vector2(body_x + long_rx * frac, leg_y)
+			var lpts: PackedVector2Array = _ellipse_points(lc, leg_rx, leg_ry, 12)
+			draw_colored_polygon(lpts, far_col)
+			draw_polyline(_close_polyline(lpts), outline, lw * 0.82, true)
+
+	# Comically long sausage body ellipse.
+	var body_pts: PackedVector2Array = _ellipse_points(body_center, rx, ry, 32)
+	draw_colored_polygon(body_pts, fur)
+
+	# Soft lighter belly strip along the lower half of the sausage.
+	var belly_col: Color = fur.lightened(0.30)
+	var belly_pts: PackedVector2Array = _ellipse_points(
+		Vector2(body_x, body_y + ry * 0.24),
+		rx * 0.72,
+		ry * 0.52,
+		22
+	)
+	draw_colored_polygon(belly_pts, belly_col)
+
+	# Cute little back tabby stripes along the long sausage back.
+	var stripe_col: Color = fur.darkened(0.16)
+	var stripe_w: float = maxf(lw * 0.80, 1.3)
+	for frac: float in [-0.14, 0.14, 0.42]:
+		var sx: float = body_x + rx * frac
+		draw_line(
+			Vector2(sx, body_y - ry * 0.88),
+			Vector2(sx, body_y - ry * 0.24),
+			stripe_col,
+			stripe_w,
+			true
+		)
+
+	draw_polyline(_close_polyline(body_pts), outline, lw, true)
+
+	# Near-side short stubby legs (awake) or tucked front loaf paws (sleeping).
+	if leg_vis > 0.06:
+		var paw_col: Color = fur.lightened(0.18)
+		for frac: float in [-0.56, 0.60]:
+			var lc: Vector2 = Vector2(body_x + long_rx * frac, leg_y)
+			var lpts: PackedVector2Array = _ellipse_points(lc, leg_rx * 1.05, leg_ry, 12)
+			draw_colored_polygon(lpts, paw_col)
+			draw_polyline(_close_polyline(lpts), outline, lw * 0.85, true)
+	if curl_t > 0.35:
+		var tuck_scale: float = clampf((curl_t - 0.35) / 0.65, 0.0, 1.0)
+		var paw_rx: float = s * 0.048 * tuck_scale
+		var paw_ry: float = s * 0.030 * tuck_scale
+		var paw_y: float = base_body_y + base_ry * 0.82
+		var paw_col: Color = fur.lightened(0.22)
+		for frac: float in [-0.66, -0.44]:
+			var pc: Vector2 = Vector2(body_x + long_rx * frac, paw_y)
+			var ppts: PackedVector2Array = _ellipse_points(pc, paw_rx, paw_ry, 12)
+			draw_colored_polygon(ppts, paw_col)
+			draw_polyline(_close_polyline(ppts), outline, lw * 0.82, true)
+
+
+func _draw_twin_ribbon(
+	cx: float,
+	top_y: float,
+	s: float,
+	body_scale: float,
+	outline: Color,
+	lw: float,
+	curl_t: float
+) -> void:
+	var r_col: Color = _pair_draw_color()
+	if r_col.a <= 0.01:
+		return
+	var r_dark: Color = r_col.darkened(0.14)
+	var r_light: Color = r_col.lightened(0.16)
+	var neck_c: Vector2 = Vector2(
+		cx - s * 0.015 * body_scale * curl_t,
+		top_y + s * lerpf(0.790, 0.815, curl_t)
+	)
+	var bow_w: float = s * 0.112 * body_scale
+	var bow_h: float = s * 0.056 * body_scale
+	var knot_r: float = maxf(s * 0.032 * body_scale, 2.0)
+	var r_lw: float = maxf(lw * 0.72, 1.15)
+
+	# Two short ribbon tails tucked underneath the bow loops.
+	for side: float in [-1.0, 1.0]:
+		var tail_pts: PackedVector2Array = PackedVector2Array([
+			neck_c + Vector2(side * knot_r * 0.35, knot_r * 0.25),
+			neck_c + Vector2(side * bow_w * 0.64, bow_h * 1.48),
+			neck_c + Vector2(side * bow_w * 0.18, bow_h * 1.32),
+		])
+		draw_colored_polygon(tail_pts, r_dark)
+		draw_polyline(_close_polyline(tail_pts), outline, r_lw * 0.9, true)
+
+	# Left and right puffed ribbon bow loops.
+	for side: float in [-1.0, 1.0]:
+		var loop_pts: PackedVector2Array = PackedVector2Array([
+			neck_c,
+			neck_c + Vector2(side * bow_w * 0.76, -bow_h * 0.95),
+			neck_c + Vector2(side * bow_w, -bow_h * 0.30),
+			neck_c + Vector2(side * bow_w, bow_h * 0.38),
+			neck_c + Vector2(side * bow_w * 0.72, bow_h * 0.95),
+		])
+		draw_colored_polygon(loop_pts, r_col)
+		draw_polyline(_close_polyline(loop_pts), outline, r_lw, true)
+
+	# Center ribbon knot.
+	draw_circle(neck_c, knot_r, r_light)
+	draw_arc(neck_c, knot_r, 0.0, TAU, 14, outline, r_lw, true)
+
+
+func _draw_mirror_sparkle(
+	cx: float,
+	top_y: float,
+	s: float,
+	outline: Color,
+	lw: float
+) -> void:
+	var p_col: Color = _pair_draw_color()
+	if p_col.a <= 0.01:
+		return
+	var side_sign: float = -1.0 if mirror_side < 0 else 1.0
+	var sp_r: float = clampf(s * 0.105, 6.2, 13.5)
+	var sp_x: float = clampf(cx + side_sign * s * 0.365, sp_r + 1.5, size.x - sp_r - 1.5)
+	var sp_c: Vector2 = Vector2(sp_x, top_y + s * 0.50)
+
+	# Subtle halo glow behind the 4-point sparkle.
+	draw_circle(sp_c, sp_r * 0.82, Color(p_col.r, p_col.g, p_col.b, 0.24))
+	_draw_sparkle_star(sp_c, sp_r, sp_r * 0.33, p_col, outline, maxf(lw * 0.65, 1.1))
+	draw_circle(sp_c, maxf(sp_r * 0.22, 1.3), _badge_fill_color())
+
+	# Tiny companion star dot just above-inward for extra mirror glint.
+	var mini_c: Vector2 = sp_c + Vector2(-side_sign * sp_r * 0.55, -sp_r * 0.82)
+	var mini_r: float = maxf(sp_r * 0.34, 2.2)
+	_draw_sparkle_star(mini_c, mini_r, mini_r * 0.38, p_col.lightened(0.20), outline, maxf(lw * 0.45, 0.9))
+
+
+func _draw_sparkle_star(
+	center: Vector2,
+	outer_r: float,
+	inner_r: float,
+	fill_col: Color,
+	outline_col: Color,
+	lw: float
+) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	pts.resize(8)
+	for i: int in range(8):
+		var ang: float = float(i) * (PI * 0.25) - PI * 0.5
+		var rad: float = outer_r if (i % 2 == 0) else inner_r
+		pts[i] = center + Vector2(cos(ang) * rad, sin(ang) * rad)
+	draw_colored_polygon(pts, fill_col)
+	draw_polyline(_close_polyline(pts), outline_col, lw, true)
 
 
 func _draw_closing_eyes(
@@ -1163,7 +2026,11 @@ func _badge_label() -> String:
 		return badge_text
 	if cat == null:
 		return ""
-	return "?" if cat.kind == CatDataScript.Kind.MYSTERY else str(cat.number)
+	if cat.kind == CatDataScript.Kind.MYSTERY:
+		if state == State.SLEEPING and revealed_number > 0:
+			return str(revealed_number)
+		return "?"
+	return str(cat.number)
 
 
 func _draw_badge(
@@ -1180,8 +2047,8 @@ func _draw_badge(
 	var is_pill: bool = label.length() > 1
 
 	var fill: Color = _badge_fill_color()
-	if badge_text.is_empty() and cat.kind == CatDataScript.Kind.MYSTERY:
-		# Subtle lavender tint on the badge for mystery cats while keeping high contrast.
+	if cat.kind == CatDataScript.Kind.MYSTERY and label == "?":
+		# Subtle lavender tint on the badge for mystery cats while it still shows "?".
 		fill = fill.lerp(Color("#DDD0F7"), 0.35)
 	if badge_warn:
 		# Design 3.5: right area but wrong shape / kind rule broken -> orange badge (text stays dark).
@@ -1265,7 +2132,16 @@ func _draw_kind_badge(
 	var fill: Color = _badge_fill_color()
 	draw_circle(c + Vector2(0.0, 1.0), mini_r, Color(outline.r, outline.g, outline.b, 0.16))
 	draw_circle(c, mini_r, fill)
-	draw_arc(c, mini_r, 0.0, TAU, 24, outline, maxf(lw * 0.8, 1.3), true)
+	var has_pair_ring: bool = (
+		pair_color.a > 0.01
+		and (cat.kind == CatDataScript.Kind.KITTEN or cat.kind == CatDataScript.Kind.MOTHER)
+	)
+	if has_pair_ring:
+		var ring_col: Color = _pair_draw_color()
+		draw_arc(c, mini_r, 0.0, TAU, 24, outline, maxf(lw * 1.10, 2.0), true)
+		draw_arc(c, mini_r - maxf(lw * 0.24, 0.45), 0.0, TAU, 24, ring_col, maxf(lw * 1.02, 1.8), true)
+	else:
+		draw_arc(c, mini_r, 0.0, TAU, 24, outline, maxf(lw * 0.8, 1.3), true)
 
 	var icon_r: float = mini_r * 0.54
 	var icon_lw: float = maxf(lw * 0.85, 1.4)
@@ -1305,14 +2181,15 @@ func _draw_kind_badge(
 			var tr_r: float = icon_r * 0.56
 			draw_arc(c + Vector2(-tr_r * 0.7, 0.0), tr_r, 0.0, TAU, 16, outline, icon_lw, true)
 			draw_arc(c + Vector2(tr_r * 0.7, 0.0), tr_r, 0.0, TAU, 16, outline, icon_lw, true)
-		CatDataScript.Kind.KITTEN:
-			# Tiny paw print.
-			draw_circle(c + Vector2(0.0, icon_r * 0.35), icon_r * 0.44, outline)
-			draw_circle(c + Vector2(-icon_r * 0.55, -icon_r * 0.25), icon_r * 0.24, outline)
-			draw_circle(c + Vector2(0.0, -icon_r * 0.52), icon_r * 0.24, outline)
-			draw_circle(c + Vector2(icon_r * 0.55, -icon_r * 0.25), icon_r * 0.24, outline)
-		CatDataScript.Kind.MOTHER:
-			_draw_heart_icon(c, icon_r * 1.1, outline)
+		CatDataScript.Kind.KITTEN, CatDataScript.Kind.MOTHER:
+			# Matching paw print accent for kitten & mother (tinted pair_color when paired).
+			var paw_col: Color = _pair_draw_color().darkened(0.08) if pair_color.a > 0.01 else outline
+			var paw_scale: float = 0.92 if cat.kind == CatDataScript.Kind.KITTEN else 1.08
+			var pr: float = icon_r * paw_scale
+			draw_circle(c + Vector2(0.0, pr * 0.35), pr * 0.44, paw_col)
+			draw_circle(c + Vector2(-pr * 0.55, -pr * 0.25), pr * 0.24, paw_col)
+			draw_circle(c + Vector2(0.0, -pr * 0.52), pr * 0.24, paw_col)
+			draw_circle(c + Vector2(pr * 0.55, -pr * 0.25), pr * 0.24, paw_col)
 		CatDataScript.Kind.WINDOW:
 			# Tiny sun with crisp separated rays.
 			draw_circle(c, icon_r * 0.38, outline)

@@ -1256,3 +1256,93 @@ other rooms keep the Living Room until Day 16.
 - Kitchen day tiles softened to #F7EDE0 / #E4D8CB so the checker never competes with the grid.
 - Blocked drop on an obstacle plays "mrr" instead of "invalid" (test_sound_wiring updated).
 - screenshot.gd takes `night` / `day` to force the theme (the night setting is not wired to the save until Day 23).
+
+---
+
+# Day 15 — Mystery, Box and Long cats; every special cat explains itself
+
+Goal (design 5, 5.3-5.5, 5.13): the three kinds of rooms 3/5/7 get their own look, every special kind opens with
+an intro card at its intro level (LevelPlan.KIND_INTROS), and a long press on any cat reminds its rule in one
+sentence. Play-test feedback: the player did not understand the Mirror cats, so every kind (not only the three
+new ones) gets its card text, its reminder, and a clear pair marking. Rules, generator and solver are unchanged.
+
+## Strings (agent: cards) — `res://localization/strings.csv`, en + tr
+For every kind key K in mystery, box, long, twin, kitten, grumpy, social, window, sleepy, mirror:
+- `INTRO_<K>_TITLE` (cat name, e.g. Mystery Cat / Gizemli Kedi), `INTRO_<K>_TEXT` (one sentence, the rule).
+- `RULE_<K>` (one short reminder sentence for the long-press bubble; may equal INTRO text).
+Plus `RULE_NORMAL` (The number is the blanket's size. / Sayı, battaniyenin kaç kare olacağını söyler.) and
+`RULE_MOTHER` (Her kitten's blanket must touch hers. / Yavrusunun battaniyesi onunkine değmeli.).
+Rules (design 5): mystery any size (at least 1 cell), the number shows when it sleeps; box square blanket;
+long single row or column; twin same width and height as the cat with the same ribbon; kitten touches the
+mother's blanket (same paw colour) along an edge; grumpy touches at most 2 other blankets; social touches at least
+3; window touches the board's outer edge; sleepy already in bed, its blanket can't change; mirror: the two mirror
+cats' blankets mirror each other across the board's middle line (left-right, the dotted line).
+
+## IntroCard (agent: cards) — `res://scripts/ui/intro_card.gd`
+Keep the API. Add an animated illustration (~3.2 s loop, reduce_motion = clear static final frame) for every kind
+key above, drawn with draw_*, in the same mini-board style as "obstacle": mystery (cat with its back turned and a
+"?" bubble; the last free cells get the blanket, the cat turns around and the number appears), box (blanket grows
+2x1 -> orange, then 2x2 -> cat in a cardboard box sleeps), long (blanket 2x2 orange, then 1x4 strip -> a long
+sausage cat sleeps), twin (two cats with the same ribbon, blankets 2x1 and 2x1 sleep together), kitten (mother
+and kitten with the same paw colour, blankets touching), grumpy (lightning badge, blanket touching only 2),
+social (heart badge, blanket touching 3), window (sun badge, blanket reaching the board edge), sleepy (cat already
+in a glowing blanket), mirror (a dotted vertical middle line; left blanket appears, then the mirrored right
+blanket appears, both cats sleep). Unknown keys keep the sitting cat.
+
+## CatView (agent: catlook) — `res://scripts/board/cat_view.gd`
+```gdscript
+var revealed_number: int = 0        # mystery: > 0 shows this number instead of "?" (set when it sleeps)
+var pair_color: Color = Color(0, 0, 0, 0)   # twin/kitten/mother/mirror group accent; alpha 0 = none
+func shake_head() -> void           # short "no" head shake (~0.45 s); reduce_motion: no motion
+func is_shaking_head() -> bool
+static func pair_color_for(group: int) -> Color   # 6 soft distinct colours, colour-blind friendly with the symbols
+```
+- Mystery: body seen from behind (no face: back of the head, ears, tail toward the viewer) with a small "?" thought
+  bubble while not sleeping; when SLEEPING it turns to the front (existing sleeping face) and the badge shows
+  revealed_number (keep "?" if 0).
+- Box: the lower body sits in an open cardboard box (flaps, tape stripe), cat peeking out; sleeping curls inside.
+- Long: comically long "sausage" body (body ~1.45x wider, still inside the cell), stubby legs.
+- Twin: a ribbon bow on the neck in pair_color. Kitten and mother: paw print accent in pair_color (badge mini icon
+  tinted). Mirror: a small sparkle on the side facing the board centre, in pair_color.
+- shake_head when the cat newly gets WRONG_SHAPE / RULE_BROKEN.
+
+## BoardView (agent: catlook) — `res://scripts/board/board_view.gd`
+- When the level has mirror cats: a faint dotted shimmer line on the board's vertical middle line (between the
+  middle columns, or through the middle column when the width is odd), under blankets, slow gentle sparkle
+  (reduce_motion static). `func has_mirror_axis() -> bool`.
+- When a cat view is created, set `pair_color = CatView.pair_color_for(cat.group)` for twin/kitten/mother/mirror
+  cats (group > 0).
+
+## Rule reminder (agent: tip) — new `res://scripts/ui/rule_tip.gd`, `res://scripts/board/board_input.gd`, `res://scripts/ui/game_screen.gd`
+```gdscript
+class_name RuleTip extends Control       # speech bubble with one sentence, pointing at a cat
+func show_for(cat: CatData, anchor_global: Rect2) -> void   # text tr(RuleTip.rule_key(cat))
+func hide_tip() -> void
+func is_showing() -> bool
+static func rule_key(cat: CatData) -> String   # "RULE_" + kind name upper (NORMAL, MYSTERY, ..., MOTHER)
+```
+- BoardInput: `signal cat_long_pressed(cell: Vector2i)` and `signal long_press_ended`. A press on a cat cell held
+  still for LONG_PRESS_SEC = 0.45 s (finger stays inside the cell) emits cat_long_pressed. Releasing after a long
+  press does nothing else (no 1x1 blanket, no blanket removal); moving out of the cell after a long press
+  starts the normal drag and emits long_press_ended. A press on a blanket covering a cat also counts.
+- GameScreen: on cat_long_pressed show RuleTip above that cat (below if no room), on long_press_ended / drag /
+  board change / overlay open hide it; bubble stays inside the safe screen area, max width 80% of the screen.
+- GameScreen: CatView.revealed_number = number of cells of the mystery cat's blanket when its mood is SLEEPING,
+  0 otherwise. CatView.shake_head() when a cat's mood changes into WRONG_SHAPE or RULE_BROKEN.
+- The intro card already opens at kind intro levels through LevelPlan.intro_key (Day 14).
+
+## Tests
+- tests/test_cat_kinds.gd (catlook): each kind draws day/night awake/sleeping without errors; mystery revealed
+  badge text; shake_head starts and ends; pair_color_for distinct for groups 1..6 and alpha 0 for 0; mirror axis
+  on a level with mirror cats and not without.
+- tests/test_intro_cards.gd (cards): every kind key has non-raw TITLE/TEXT/RULE strings in en and tr; IntroCard
+  opens and draws for every key, day and night, reduce_motion on and off.
+- tests/test_rule_tip.gd (tip): rule_key for every kind; long press timing (pressed 0.5 s -> signal, 0.2 s ->
+  tap behaviour unchanged); release after long press places nothing; RuleTip shows translated text and stays in
+  bounds; mystery reveal and shake_head wiring through GameScreen helpers (or a small BoardView setup).
+
+### Day 15 implementation notes (chef)
+- test_rule_tip.gd loads game_screen.gd at run time (a preload in a SceneTree test fails to compile because autoload
+  names such as GameState are unknown at compile time) and no longer sets the RuleTip size before adding it
+  (full-rect anchors + a preset size doubled the width).
+- Rooms 3+ still show the Living Room plant obstacles until Day 16.

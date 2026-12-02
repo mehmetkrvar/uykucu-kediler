@@ -8,6 +8,7 @@ extends Control
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const LevelEndSceneScript = preload("res://scripts/ui/level_end_scene.gd")
+const RuleTipScript = preload("res://scripts/ui/rule_tip.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -55,6 +56,10 @@ var tutorial_caption: TutorialCaption = null  # tutorial levels 1-5 only
 var tutorial: TutorialDirector = null         # tutorial levels 1-5 only
 var pamuk_view: PamukView = null
 var hint_controller: HintController = null
+var rule_tip: RuleTipScript = null
+
+var _cat_moods: Dictionary[Vector2i, int] = {}
+var _moods_initialized: bool = false
 
 const SLEEP_WAVE_STEP := 0.08
 const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
@@ -80,6 +85,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_exiting = true
+	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
 	_update_session_running()   # pauses and saves the time when leaving mid-level
@@ -222,6 +228,13 @@ func _build_ui() -> void:
 	restart_button.pressed.connect(_on_restart_pressed)
 	hint_button.pressed.connect(_on_hint_pressed)
 
+	# Day 15: one-sentence rule reminder bubble above the board, below Pamuk and modal cards/popups.
+	rule_tip = RuleTipScript.new()
+	rule_tip.name = "RuleTip"
+	rule_tip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rule_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(rule_tip)
+
 	# Pamuk sits full-rect above the board and below the level-end scene and modal overlays.
 	pamuk_view = PamukView.new()
 	pamuk_view.name = "PamukView"
@@ -306,6 +319,8 @@ static func _resume_matches(saved: Variant, n: int) -> bool:
 
 
 func _load_level() -> void:
+	_hide_rule_tip()
+	_reset_cat_moods()
 	_last_cat_sleep_sfx_ms = -CAT_SLEEP_SFX_COOLDOWN_MS
 	if level_end_scene != null:
 		level_end_scene.clear()
@@ -360,6 +375,8 @@ func _load_level() -> void:
 	board_input.blanket_removed.connect(_on_blanket_removed)
 	board_input.drag_started.connect(_on_drag_started)
 	board_input.drag_cancelled.connect(_on_drag_cancelled)
+	board_input.cat_long_pressed.connect(_on_cat_long_pressed)
+	board_input.long_press_ended.connect(_on_long_press_ended)
 	if hint_controller != null:
 		hint_controller.setup(self, board_view, board_input, board_state, pamuk_view, hint_button, session)
 	_refresh_cat_states()
@@ -382,6 +399,7 @@ func _maybe_open_intro() -> void:
 	var key: String = LevelPlan.intro_key(_played_level)
 	if key.is_empty() or IntroCard.has_seen(key):
 		return
+	_hide_rule_tip()
 	intro_card.open(key, Rooms.room_index(_played_level))
 
 
@@ -462,6 +480,8 @@ func _session_should_run() -> bool:
 
 func _update_session_running() -> void:
 	var should_run: bool = _session_should_run()
+	if not should_run:
+		_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.set_idle_paused(not should_run)
 	if session == null:
@@ -474,6 +494,8 @@ func _update_session_running() -> void:
 
 
 func _on_overlay_visibility_changed() -> void:
+	if _has_blocking_overlay():
+		_hide_rule_tip()
 	if (confirm_popup != null and confirm_popup.visible) \
 			or (complete_overlay != null and complete_overlay.visible) \
 			or (intro_card != null and intro_card.is_open()):
@@ -503,15 +525,72 @@ func _save_board() -> void:
 	SaveManager.set_value("board_in_progress", d)
 
 
+func _reset_cat_moods() -> void:
+	_cat_moods.clear()
+	_moods_initialized = false
+
+
+func _hide_rule_tip() -> void:
+	if rule_tip != null and is_instance_valid(rule_tip):
+		rule_tip.hide_tip()
+
+
+func _has_blocking_overlay() -> bool:
+	if confirm_popup != null and confirm_popup.visible:
+		return true
+	if complete_overlay != null and complete_overlay.visible:
+		return true
+	if intro_card != null and intro_card.is_open():
+		return true
+	if owner_card != null and owner_card.is_open():
+		return true
+	if hint_controller != null and hint_controller.is_popup_open():
+		return true
+	return false
+
+
+func _cat_anchor_global(cell: Vector2i) -> Rect2:
+	if board_view == null:
+		return Rect2()
+	var cv: CatView = board_view.cat_view_at(cell)
+	if cv != null and cv.size.x > 0.0 and cv.size.y > 0.0:
+		return cv.get_global_rect()
+	if board_view.layout != null and board_view.layout.cell_size > 0.0:
+		var local_r: Rect2 = board_view.layout.cell_rect(cell)
+		var xform: Transform2D = board_view.get_global_transform()
+		var p0: Vector2 = xform * local_r.position
+		var p1: Vector2 = xform * local_r.end
+		return Rect2(p0, p1 - p0)
+	return board_view.get_global_rect()
+
+
+func _on_cat_long_pressed(cell: Vector2i) -> void:
+	if won or rule_tip == null or board_view == null or level == null:
+		return
+	if _has_blocking_overlay():
+		return
+	var cat: CatData = level.cat_at(cell)
+	if cat == null:
+		return
+	rule_tip.show_for(cat, _cat_anchor_global(cell))
+
+
+func _on_long_press_ended() -> void:
+	_hide_rule_tip()
+
+
 func _on_drag_started(_cell: Vector2i) -> void:
+	_hide_rule_tip()
 	_gesture_pending = true
 
 
 func _on_drag_cancelled() -> void:
+	_hide_rule_tip()
 	_gesture_pending = false
 
 
 func _on_hint_action_started() -> void:
+	_hide_rule_tip()
 	_gesture_pending = true
 
 
@@ -540,6 +619,7 @@ func _on_blanket_removed(b: Blanket) -> void:
 
 
 func _on_board_changed() -> void:
+	_hide_rule_tip()
 	if won:
 		return
 	_save_board()   # debug level files never touch the real save
@@ -553,7 +633,7 @@ func _on_board_changed() -> void:
 ## Cat looks follow the rules (design 3.5): sleeping when its blanket fits, restless when it shares a
 ## blanket, eyes open with a "3/4" badge when the area is wrong.
 func _refresh_cat_states(allow_sleep_sfx: bool = false) -> void:
-	if board_state == null:
+	if board_state == null or level == null or board_view == null:
 		return
 	var newly_sleeping: bool = false
 	for cat: CatData in level.cats:
@@ -562,6 +642,11 @@ func _refresh_cat_states(allow_sleep_sfx: bool = false) -> void:
 			continue
 		var was_sleeping: bool = cv.state == CatView.State.SLEEPING
 		var mood: RuleChecker.CatMood = RuleChecker.cat_mood(board_state, cat)
+		var cur_mood: int = int(mood)
+		var had_prev: bool = _cat_moods.has(cat.pos)
+		var prev_mood: int = _cat_moods[cat.pos] if had_prev else int(RuleChecker.CatMood.WAITING)
+		_cat_moods[cat.pos] = cur_mood
+
 		var st: CatView.State = CatView.State.WAITING
 		if mood == RuleChecker.CatMood.SLEEPING:
 			st = CatView.State.SLEEPING
@@ -572,7 +657,19 @@ func _refresh_cat_states(allow_sleep_sfx: bool = false) -> void:
 			newly_sleeping = true
 		cv.badge_text = RuleChecker.cat_badge_text(board_state, cat)
 		# Area is right but the kind's own rule (shape, pair, neighbours, window) is not: orange badge.
-		cv.badge_warn = mood == RuleChecker.CatMood.WRONG_SHAPE or mood == RuleChecker.CatMood.RULE_BROKEN
+		var is_rule_warn: bool = (
+			mood == RuleChecker.CatMood.WRONG_SHAPE
+			or mood == RuleChecker.CatMood.RULE_BROKEN
+		)
+		cv.badge_warn = is_rule_warn
+		if cat.kind == CatData.Kind.MYSTERY:
+			var mystery_blanket: Blanket = board_state.blanket_at(cat.pos) if mood == RuleChecker.CatMood.SLEEPING else null
+			cv.revealed_number = mystery_blanket.area() if mystery_blanket != null else 0
+		else:
+			cv.revealed_number = 0
+		if _moods_initialized and had_prev and is_rule_warn and prev_mood != cur_mood:
+			cv.shake_head()
+	_moods_initialized = true
 	if newly_sleeping and not won:
 		var now_ms: int = Time.get_ticks_msec()
 		if now_ms - _last_cat_sleep_sfx_ms >= CAT_SLEEP_SFX_COOLDOWN_MS:
@@ -600,6 +697,7 @@ func _refresh_buttons() -> void:
 
 
 func _on_undo_pressed() -> void:
+	_hide_rule_tip()
 	if won or undo_stack == null:
 		return
 	if hint_controller != null:
@@ -615,6 +713,7 @@ func _on_undo_pressed() -> void:
 
 
 func _on_restart_pressed() -> void:
+	_hide_rule_tip()
 	if won or board_state == null or board_state.blankets.is_empty():
 		return
 	if hint_controller != null:
@@ -625,6 +724,7 @@ func _on_restart_pressed() -> void:
 
 
 func _on_hint_pressed() -> void:
+	_hide_rule_tip()
 	if won:
 		return
 	if (confirm_popup != null and confirm_popup.visible) \
@@ -639,6 +739,7 @@ func _on_hint_pressed() -> void:
 
 
 func _on_restart_confirmed() -> void:
+	_hide_rule_tip()
 	if confirm_popup.visible:
 		confirm_popup.close()
 	if hint_controller != null:
@@ -663,6 +764,7 @@ func _on_level_solved() -> void:
 	if won:
 		return
 	won = true
+	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
 	board_input.enabled = false
@@ -752,6 +854,7 @@ func _end_scene_sky_rect(to_end_local: Transform2D) -> Rect2:
 func _show_complete_overlay() -> void:
 	if not is_inside_tree() or _exiting:
 		return
+	_hide_rule_tip()
 	# Design 8.6: a room finale first shows the room owner's thank-you card.
 	if level != null and level.tag == "finale" and _played_level > 0 and not _owner_card_done and owner_card != null:
 		owner_card.open(Rooms.room_index(_played_level))
@@ -970,6 +1073,7 @@ func _on_theme_changed(_is_night: bool) -> void:
 
 
 func _on_back_pressed() -> void:
+	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
@@ -981,6 +1085,7 @@ func _on_menu_pressed() -> void:
 
 
 func _on_debug_complete_pressed() -> void:
+	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
