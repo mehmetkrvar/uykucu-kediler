@@ -50,6 +50,15 @@ var _daily_date: String = ""
 var _daily_events: Array[Vector2i] = []   # (ms, +1 placed / -1 removed) for DailyPuzzle.flow_squares
 var _daily_result: Dictionary = {}        # DailyPuzzle.on_solved result
 var _last_route: String = ""              # last Router key this screen asked for (tests)
+# Day 19: Bedtime Routine mode. _routine true = this board is board _routine_index of the night _routine_night:
+# its board lives under the "routine" save key; no journey save, progress, rewards, help, tutorial or cards.
+var _routine: bool = false
+var _routine_night: String = ""
+var _routine_index: int = 0
+var _routine_after: int = -1              # SleepRoutine.on_board_solved result (next index) after the win
+var _soft_mode_on: bool = false           # this screen turned Audio soft mode on
+var good_night_scene: GoodNightScene = null   # routine only, created when the night's last board is solved
+var night_sky: NightSky = null            # Day 19: calm star sky behind the board (visible at night only)
 var owner_card: RoomOwnerCard = null
 var _owner_card_done: bool = false
 var signature_card: SignatureCard = null   # Day 16: the room's signature cat joins the album (finale)
@@ -86,10 +95,15 @@ func _ready() -> void:
 	# Day 18: take the daily date once; the next journey Play is never daily.
 	_daily_date = GameState.daily_date
 	GameState.daily_date = ""
+	# Day 19: take the routine flag once (a daily date wins if both were set).
+	_routine = GameState.routine_active and _daily_date.is_empty()
+	GameState.routine_active = false
 
 	_build_ui()
 	_connect_signals()
 	_load_level()
+	if is_routine():
+		_set_soft_mode(true)   # quieter sound for the whole routine board (off again when leaving)
 	refresh()
 	_update_session_running()
 	var level_num: int = _played_level if _played_level > 0 else GameState.current_level
@@ -103,6 +117,9 @@ func _exit_tree() -> void:
 		hint_controller.cancel()
 	_update_session_running()   # pauses and saves the time when leaving mid-level
 	_disconnect_signals()
+	# Day 19: soft sound ends with the routine; stays on when the next routine board opens right after.
+	if _soft_mode_on and not GameState.routine_active:
+		_set_soft_mode(false)
 
 
 func _notification(what: int) -> void:
@@ -133,6 +150,13 @@ func _build_ui() -> void:
 	_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
+
+	# Day 19: calm star sky behind the board area in every mode (NightSky draws nothing in the day theme).
+	night_sky = NightSky.new()
+	night_sky.name = "NightSky"
+	night_sky.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	night_sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(night_sky)
 
 	safe_area_container = SafeAreaContainerScript.new()
 	safe_area_container.name = "SafeAreaContainer"
@@ -234,7 +258,7 @@ func _build_ui() -> void:
 	debug_complete_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	debug_complete_button.add_theme_font_size_override("font_size", DEBUG_FONT_SIZE)
 	debug_complete_button.pressed.connect(_on_debug_complete_pressed)
-	debug_complete_button.visible = OS.is_debug_build() and not is_daily()
+	debug_complete_button.visible = OS.is_debug_build() and not is_daily() and not is_routine()
 	bottom_section.add_child(debug_complete_button)
 
 	undo_button.pressed.connect(_on_undo_pressed)
@@ -347,8 +371,12 @@ func _load_level() -> void:
 		level_end_scene.clear()
 	_daily_events.clear()
 	_daily_result = {}
+	_routine_after = -1
 	if is_daily():
 		_load_daily_level()
+		return
+	if is_routine():
+		_load_routine_level()
 		return
 	_played_level = GameState.current_level
 	# Day 13: the level is (number, help level). A board in progress keeps the help level it was built with.
@@ -413,8 +441,33 @@ func _load_daily_level() -> void:
 	_finish_level_setup()
 
 
-## Board view, input, hints and cat states for the loaded level (journey and daily).
+## Day 19: tonight's next Bedtime Routine board (deterministic per night and index). Its board in progress
+## lives under the "routine" save key (SleepRoutine.save_board / load_board), never in board_in_progress or
+## the daily board. A finished routine replays its last board (the menu does not offer it then).
+func _load_routine_level() -> void:
+	_played_level = 0
+	_help = 0
+	_routine_night = SleepRoutine.night_key()
+	_routine_index = clampi(SleepRoutine.current_index(_routine_night), 0, SleepRoutine.BOARDS - 1)
+	level = SleepRoutine.load_level(_routine_night, _routine_index)
+	if level == null:
+		push_error("GameScreen: no routine level for %s #%d" % [_routine_night, _routine_index])
+		return
+	board_state = BoardState.new(level)
+	session = null
+	var saved: Dictionary = SleepRoutine.load_board(_routine_night)
+	if not saved.is_empty() and str(saved.get("level_id", "")) == level.id:
+		board_state.load_dict(saved)
+		session = _restore_session(saved.get("session", null))
+	if session == null:
+		session = LevelSession.new(0, level.id)
+	_finish_level_setup()
+
+
+## Board view, input, hints and cat states for the loaded level (journey, daily and routine).
 func _finish_level_setup() -> void:
+	if night_sky != null and level != null:
+		night_sky.seed = LevelPlan.fnv1a_32(level.id)
 	undo_stack = UndoStack.new(board_state)
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
@@ -447,6 +500,11 @@ func _finish_level_setup() -> void:
 ## Day 18: true while this screen plays a daily puzzle.
 func is_daily() -> bool:
 	return not _daily_date.is_empty()
+
+
+## Day 19: true while this screen plays a Bedtime Routine board.
+func is_routine() -> bool:
+	return _routine
 
 
 ## Day 18: (ms, +1) for a placed blanket, (ms, -1) for a removed / undone one (daily mode only).
@@ -622,6 +680,13 @@ func _save_board() -> void:
 			dd["session"] = session.to_dict()
 		dd["events"] = _events_to_save()
 		DailyPuzzle.save_board(_daily_date, dd)
+		return
+	if is_routine():
+		var rd: Dictionary = board_state.to_dict()
+		rd["level_id"] = level.id
+		if session != null:
+			rd["session"] = session.to_dict()
+		SleepRoutine.save_board(rd, _routine_night)
 		return
 	if _played_level <= 0:
 		return
@@ -895,6 +960,8 @@ func _on_level_solved() -> void:
 		session.pause()
 	if is_daily():
 		_solve_daily()
+	elif is_routine():
+		_solve_routine()
 	elif _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
@@ -950,6 +1017,17 @@ func _solve_daily() -> void:
 		"fish_before": int(_daily_result.get("fish_before", GameState.fish)),
 		"granted": bool(_daily_result.get("granted", false)),
 	}
+
+
+## Day 19: a routine board only moves the night's routine on (no fish, streak, progress or help).
+func _solve_routine() -> void:
+	_routine_after = SleepRoutine.on_board_solved(_routine_night)   # also clears the routine board
+	_reward = {}
+
+
+## Day 19: the night's last routine board was just solved (the good-night scene follows, no result card).
+func is_routine_finished() -> bool:
+	return is_routine() and _routine_after >= SleepRoutine.BOARDS
 
 
 func _sorted_cats() -> Array[CatData]:
@@ -1017,6 +1095,9 @@ func _show_complete_overlay() -> void:
 	if is_daily():
 		_show_daily_overlay()
 		return
+	if is_routine():
+		_show_routine_end()
+		return
 	var tag: String = level.tag if level != null else ""
 	if tag == "big_bed":
 		complete_overlay.set_headline("BIG_BED_DONE")
@@ -1054,6 +1135,33 @@ func _show_daily_overlay() -> void:
 	complete_overlay.open(0, _level_title(), session.elapsed_ms if session != null else -1)
 
 
+## Day 19: boards 1-2 of the routine get a quiet result card (no reward, "Next puzzle"); after the last
+## board the good-night scene opens instead and never proposes another level.
+func _show_routine_end() -> void:
+	if is_routine_finished():
+		_open_good_night()
+		return
+	complete_overlay.set_headline("RESULT_ALL_ASLEEP")
+	complete_overlay.set_reward({})
+	complete_overlay.set_extra(PackedStringArray())
+	complete_overlay.set_next_key("ROUTINE_NEXT")
+	complete_overlay.open(0, _level_title(), session.elapsed_ms if session != null else -1)
+
+
+func _open_good_night() -> void:
+	if good_night_scene == null:
+		good_night_scene = GoodNightScene.new()
+		good_night_scene.name = "GoodNightScene"
+		good_night_scene.finished.connect(_on_good_night_finished)
+		add_child(good_night_scene)   # last child: above the board, cards and popups
+	if not good_night_scene.is_open():
+		good_night_scene.open(Rooms.room_index(GameState.current_level))
+
+
+func _on_good_night_finished() -> void:
+	_route_to("main_menu")
+
+
 func _on_owner_card_closed() -> void:
 	_owner_card_done = true
 	_show_complete_overlay()
@@ -1065,6 +1173,10 @@ func _on_signature_card_closed() -> void:
 
 
 func _on_next_pressed() -> void:
+	if is_routine():
+		GameState.routine_active = true   # the next screen plays the routine's next board
+		_route_to("game")
+		return
 	_route_to("daily" if is_daily() else "game")
 
 
@@ -1081,11 +1193,18 @@ func _top_title() -> String:
 	return _level_title()
 
 
+## Day 19: "Bedtime 2/3".
+func _routine_title() -> String:
+	return _format_tr("ROUTINE_TITLE_N", _routine_index + 1)
+
+
 func _level_title() -> String:
 	if is_daily():
 		# Day 18: "Daily Puzzle #N  ·  Monday".
 		return _format_tr("DAILY_TITLE_N", DailyPuzzle.puzzle_number(_daily_date)) + "  ·  " \
 				+ tr("WEEKDAY_%d" % clampi(DailyPuzzle.weekday(_daily_date), 1, 7))
+	if is_routine():
+		return _routine_title()
 	var title: String = _format_tr("LEVEL_N", _played_level if _played_level > 0 else GameState.current_level)
 	if level != null:
 		# Day 13: special boards show their name instead of the tier (keeps the title one short line);
@@ -1294,8 +1413,8 @@ func _on_menu_pressed() -> void:
 
 
 func _on_debug_complete_pressed() -> void:
-	if is_daily():
-		return   # Day 18: the debug skip is for journey levels only (hidden in daily mode)
+	if is_daily() or is_routine():
+		return   # Day 18/19: the debug skip is for journey levels only (hidden in daily and routine mode)
 	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
@@ -1321,6 +1440,16 @@ func _play_sfx(id: StringName, pitch_step: int = -1) -> void:
 			audio.call("play_sfx", id, pitch_step)
 		else:
 			audio.call("play_sfx", id)
+
+
+## Day 19: Audio soft mode (about 6 dB quieter) for the Bedtime Routine. Found via the tree root so it also
+## works from _exit_tree; a missing Audio or method is skipped quietly.
+func _set_soft_mode(on: bool) -> void:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	var audio: Node = tree.root.get_node_or_null(^"Audio") if tree != null and tree.root != null else null
+	if audio != null and audio.has_method("set_soft_mode"):
+		audio.call("set_soft_mode", on)
+	_soft_mode_on = on
 
 
 func _start_music(room_index: int, is_night: bool) -> void:

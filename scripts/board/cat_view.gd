@@ -34,6 +34,20 @@ const ZZZ_LIFETIME_SEC: float = 1.6
 const ZZZ_MAX_AUTO: int = 2
 const ZZZ_MAX_TOTAL: int = 4
 
+# Day 19 night look (Palette.is_night()): waiting cats are sleepier. Day look is unchanged.
+const NIGHT_BLINK_MIN_SEC: float = 5.0
+const NIGHT_BLINK_MAX_SEC: float = 9.0
+const NIGHT_BLINK_DURATION_SEC: float = 0.55
+## Eye close amount of a slow night blink (heavy, half-closed lids).
+const NIGHT_BLINK_EYE_CLOSE: float = 0.50
+## Eye close amount of a waiting cat's resting eyes at night (slightly drooping lids).
+const NIGHT_REST_EYE_CLOSE: float = 0.22
+const NIGHT_YAWN_MIN_SEC: float = 12.0
+const NIGHT_YAWN_MAX_SEC: float = 25.0
+const NIGHT_YAWN_DURATION_SEC: float = 1.2
+## How far a waiting cat's tail relaxes toward the curled pose at night (0 = day pose).
+const NIGHT_TAIL_RELAX: float = 0.32
+
 const FUR_PALETTE: Array[Color] = [
 	Color("#FFF6E5"), # warm cream
 	Color("#F7BE84"), # marmalade ginger
@@ -175,10 +189,15 @@ var _zzz_items: Array[_ZzzItem] = []
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
+## Night yawns: one-shot timer driven by the cat's own seeded rng (see _seed_yawn_rng).
+var _yawn_timer: Timer = null
+var _yawn_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rng.randomize()
+	_seed_yawn_rng()
 	set_process(false)
 
 
@@ -213,12 +232,19 @@ func _ready() -> void:
 	_zzz_timer.timeout.connect(_on_zzz_timeout)
 	add_child(_zzz_timer)
 
+	_yawn_timer = Timer.new()
+	_yawn_timer.name = "NightYawnTimer"
+	_yawn_timer.one_shot = true
+	_yawn_timer.timeout.connect(_on_night_yawn_timeout)
+	add_child(_yawn_timer)
+
 	if _reaction != _Reaction.NONE:
 		var dur: float = YAWN_DURATION_SEC if _reaction == _Reaction.YAWN else LOOK_UP_DURATION_SEC
 		_start_reaction(_reaction, dur)
 
 	_sync_state_animations()
 	_schedule_next_blink(true)
+	_sync_night_yawn()
 	_update_processing()
 	queue_redraw()
 
@@ -305,8 +331,15 @@ static func pair_color_for(group: int) -> Color:
 
 func setup(c: CatDataScript) -> void:
 	cat = c
+	_seed_yawn_rng()
+	_sync_night_yawn()
 	_update_processing()
 	queue_redraw()
+
+
+## Night yawn scheduling (Day 19): true while a sleepy yawn is queued for this waiting cat.
+func is_night_yawn_scheduled() -> bool:
+	return _yawn_timer != null and not _yawn_timer.is_stopped()
 
 
 func set_state(s: State) -> void:
@@ -360,6 +393,7 @@ func set_state(s: State) -> void:
 			_stretch_from_curl = 0.0
 
 	_sync_state_animations()
+	_sync_night_yawn()
 	queue_redraw()
 
 
@@ -716,7 +750,68 @@ func _on_reaction_timeout() -> void:
 
 
 func _on_theme_changed(_is_night: bool) -> void:
+	_sync_night_yawn()
 	queue_redraw()
+
+
+# ---------------------------------------------------------------------------
+# Day 19: sleepier waiting cats at night
+# ---------------------------------------------------------------------------
+
+func _seed_yawn_rng() -> void:
+	var key: String = "cat_yawn"
+	if cat != null:
+		key = "cat_yawn|%d|%d|%d|%d" % [cat.pos.x, cat.pos.y, cat.number, int(cat.kind)]
+	_yawn_rng.seed = hash(key)
+
+
+func _night_yawn_allowed() -> bool:
+	return (
+		cat != null
+		and is_inside_tree()
+		and state == State.WAITING
+		and _is_night_mode()
+		and not _should_reduce_motion()
+	)
+
+
+## Starts (or stops) the night yawn timer to match the current state and theme.
+func _sync_night_yawn() -> void:
+	if _yawn_timer == null:
+		return
+	if not _night_yawn_allowed():
+		_yawn_timer.stop()
+		return
+	if _yawn_timer.is_stopped():
+		_yawn_timer.start(_yawn_rng.randf_range(NIGHT_YAWN_MIN_SEC, NIGHT_YAWN_MAX_SEC))
+
+
+func _on_night_yawn_timeout() -> void:
+	if not _night_yawn_allowed():
+		return
+	if _reaction == _Reaction.NONE and not _stretch_active and not _shake_active:
+		_start_reaction(_Reaction.YAWN, NIGHT_YAWN_DURATION_SEC)
+	_yawn_timer.start(_yawn_rng.randf_range(NIGHT_YAWN_MIN_SEC, NIGHT_YAWN_MAX_SEC))
+
+
+## Night: how far an awake (non-restless) cat's tail relaxes toward the curled pose; 0 by day.
+func _night_tail_relax(use_restless: bool, perk: float, stretch_amt: float) -> float:
+	if use_restless or not _is_night_mode():
+		return 0.0
+	return NIGHT_TAIL_RELAX * (1.0 - clampf(perk, 0.0, 1.0)) * (1.0 - clampf(stretch_amt, 0.0, 1.0))
+
+
+## Night waiting cats rest with slightly drooping lids (not restless, grumpy or reacting cats).
+func _night_rest_droop(look_amt: float, stretch_amt: float) -> bool:
+	return (
+		state == State.WAITING
+		and look_amt <= 0.01
+		and stretch_amt <= 0.01
+		and cat != null
+		and cat.kind != CatDataScript.Kind.GRUMPY
+		and not _has_signature_look()
+		and _is_night_mode()
+	)
 
 
 func _on_blink_timeout() -> void:
@@ -736,7 +831,8 @@ func _on_blink_timeout() -> void:
 		_is_blinking = true
 		queue_redraw()
 		if _blink_timer != null:
-			_blink_timer.start(BLINK_DURATION_SEC)
+			# Night: a slow, heavy-lidded blink that rests half-closed a little longer.
+			_blink_timer.start(NIGHT_BLINK_DURATION_SEC if _is_night_mode() else BLINK_DURATION_SEC)
 	else:
 		_schedule_next_blink(false)
 
@@ -744,8 +840,10 @@ func _on_blink_timeout() -> void:
 func _schedule_next_blink(initial: bool) -> void:
 	if _blink_timer == null or not is_inside_tree():
 		return
-	var min_wait: float = 1.5 if initial else BLINK_MIN_SEC
-	_blink_timer.start(_rng.randf_range(min_wait, BLINK_MAX_SEC))
+	var night: bool = _is_night_mode()
+	var max_wait: float = NIGHT_BLINK_MAX_SEC if night else BLINK_MAX_SEC
+	var min_wait: float = 1.5 if initial else (NIGHT_BLINK_MIN_SEC if night else BLINK_MIN_SEC)
+	_blink_timer.start(_rng.randf_range(min_wait, max_wait))
 
 
 func _should_reduce_motion() -> bool:
@@ -1057,6 +1155,12 @@ func _draw_tail(
 	var c3: Vector2 = Vector2(cx + s * 0.16 * body_scale, top_y + s * 0.910)
 
 	var use_restless: bool = (state == State.RESTLESS) or (_curl_active and _curl_from_restless)
+	var tail_relax: float = _night_tail_relax(use_restless, perk, stretch_amt)
+	if tail_relax > 0.0:
+		# Night: the waiting tail rests lower and lazier, partway toward the curled pose.
+		w1 = w1.lerp(c1, tail_relax)
+		w2 = w2.lerp(c2, tail_relax)
+		w3 = w3.lerp(c3, tail_relax)
 	var a0: Vector2 = r0 if use_restless else w0
 	var a1: Vector2 = r1 if use_restless else w1
 	var a2: Vector2 = r2 if use_restless else w2
@@ -1481,6 +1585,9 @@ func _draw_head_and_face(
 				Vector2(outer_x, ec.y + sq_h),
 			])
 			draw_polyline(squint_pts, outline, lw * 0.98, true)
+	elif _is_blinking and _is_night_mode():
+		# Night: slow sleepy blink, the lids rest half-closed.
+		_draw_closing_eyes(hc, eye_dx, eye_y, eye_r, NIGHT_BLINK_EYE_CLOSE, outline, lw)
 	elif _is_blinking:
 		# Happy gentle blink arcs.
 		for side: float in [-1.0, 1.0]:
@@ -1492,7 +1599,11 @@ func _draw_head_and_face(
 		# Open bright eyes with warm cream highlight sparkle (widen & double-sparkle on look_up).
 		var glint_col: Color = _badge_fill_color()
 		var eff_eye_r: float = eye_r * (1.0 + 0.36 * look_amt + 0.12 * stretch_amt)
-		for side: float in [-1.0, 1.0]:
+		var night_droop: bool = _night_rest_droop(look_amt, stretch_amt)
+		if night_droop:
+			# Night: resting eyes with softly drooping lids.
+			_draw_closing_eyes(hc, eye_dx, eye_y, eye_r, NIGHT_REST_EYE_CLOSE, outline, lw)
+		for side: float in ([] if night_droop else [-1.0, 1.0]):
 			var ec: Vector2 = Vector2(hc.x + side * eye_dx, eye_y)
 			draw_circle(ec, eff_eye_r, outline)
 			if _has_signature_look():
@@ -2103,6 +2214,12 @@ func _draw_long_tail(
 	var c3: Vector2 = Vector2(body_x + long_rx * 0.28, top_y + s * 0.895)
 
 	var use_restless: bool = (state == State.RESTLESS) or (_curl_active and _curl_from_restless)
+	var tail_relax: float = _night_tail_relax(use_restless, perk, stretch_amt)
+	if tail_relax > 0.0:
+		# Night: the waiting tail rests lower and lazier, partway toward the curled pose.
+		w1 = w1.lerp(c1, tail_relax)
+		w2 = w2.lerp(c2, tail_relax)
+		w3 = w3.lerp(c3, tail_relax)
 	var a0: Vector2 = r0 if use_restless else w0
 	var a1: Vector2 = r1 if use_restless else w1
 	var a2: Vector2 = r2 if use_restless else w2

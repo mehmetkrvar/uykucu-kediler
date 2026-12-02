@@ -12,6 +12,9 @@ var hints: int = 3
 ## Day 18: date (YYYY-MM-DD) of the daily puzzle the next GameScreen opens; "" = journey level. Not saved.
 ## GameScreen copies it in _ready and clears it, so the next journey Play is never daily.
 var daily_date: String = ""
+## Day 19: true = the next GameScreen plays the Bedtime Routine's next board. Not saved.
+## GameScreen copies it in _ready and clears it (like daily_date).
+var routine_active: bool = false
 
 
 func _ready() -> void:

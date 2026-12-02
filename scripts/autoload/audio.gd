@@ -29,6 +29,9 @@ const DEFAULT_AMBIENT_VOLUME: float = 0.7
 const MUTE_THRESHOLD: float = 0.0001
 const MUTE_DB: float = -80.0
 const NIGHT_SFX_OFFSET_DB: float = -3.0
+# Day 19 soft mode (Bedtime Routine): music, SFX and ambience buses quieter, smooth ramp.
+const SOFT_MODE_DB: float = -6.0
+const SOFT_MODE_RAMP_SEC: float = 1.0
 
 const SFX_PITCH_JITTER: float = 0.03
 const SFX_VOLUME_JITTER_DB: float = 1.5
@@ -212,6 +215,10 @@ var _ambience_playing: bool = false
 
 var _players_built: bool = false
 
+var _soft_mode: bool = false
+var _soft_db: float = 0.0                       # current soft-mode offset (0 .. SOFT_MODE_DB)
+var _soft_tween: Tween = null
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -387,9 +394,32 @@ func apply_settings() -> void:
 	var ambient_vol: float = _read_setting_float("ambient", DEFAULT_AMBIENT_VOLUME)
 	var sfx_offset_db: float = NIGHT_SFX_OFFSET_DB if _is_palette_night() else 0.0
 
-	_apply_bus_volume(BUS_MUSIC, music_vol, 0.0)
-	_apply_bus_volume(BUS_SFX, sfx_vol, sfx_offset_db)
-	_apply_bus_volume(BUS_AMBIENT, ambient_vol, 0.0)
+	_apply_bus_volume(BUS_MUSIC, music_vol, _soft_db)
+	_apply_bus_volume(BUS_SFX, sfx_vol, sfx_offset_db + _soft_db)
+	_apply_bus_volume(BUS_AMBIENT, ambient_vol, _soft_db)
+
+
+## Day 19: soft mode (Bedtime Routine) lowers the Music, SFX and Ambient buses by about 6 dB with a
+## smooth 1 s ramp (instant outside the tree). Muted buses stay muted; haptics are unaffected.
+func set_soft_mode(on: bool) -> void:
+	_soft_mode = on
+	var target: float = SOFT_MODE_DB if on else 0.0
+	_kill_soft_tween()
+	if is_equal_approx(_soft_db, target):
+		_set_soft_db(target)
+		return
+	if not is_inside_tree():
+		_set_soft_db(target)
+		return
+	_soft_tween = create_tween()
+	_soft_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	var ramp_sec: float = SOFT_MODE_RAMP_SEC * absf(target - _soft_db) / absf(SOFT_MODE_DB)
+	_soft_tween.tween_method(_set_soft_db, _soft_db, target, maxf(ramp_sec, 0.01))
+	_soft_tween.tween_callback(_on_soft_ramp_finished)
+
+
+func is_soft_mode() -> bool:
+	return _soft_mode
 
 
 # ---------------------------------------------------------------------------
@@ -537,6 +567,21 @@ func _apply_bus_volume(bus_name: StringName, linear_vol: float, offset_db: float
 	else:
 		AudioServer.set_bus_mute(idx, false)
 		AudioServer.set_bus_volume_db(idx, linear_to_db(clamped) + offset_db)
+
+
+func _set_soft_db(value: float) -> void:
+	_soft_db = clampf(value, SOFT_MODE_DB, 0.0)
+	apply_settings()
+
+
+func _on_soft_ramp_finished() -> void:
+	_soft_tween = null
+
+
+func _kill_soft_tween() -> void:
+	if _soft_tween != null and _soft_tween.is_valid():
+		_soft_tween.kill()
+	_soft_tween = null
 
 
 func _read_setting_float(setting_key: String, default_value: float) -> float:

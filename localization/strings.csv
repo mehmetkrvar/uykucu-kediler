@@ -222,3 +222,15 @@ WEEKDAY_SHORT_4,T,Pe
 WEEKDAY_SHORT_5,F,Cu
 WEEKDAY_SHORT_6,S,Ct
 WEEKDAY_SHORT_7,S,Pz
+ROUTINE_TITLE,Bedtime Routine,Uyku Rutini
+ROUTINE_SUB,3 gentle puzzles before sleep,Uyumadan önce 3 yumuşak bulmaca
+ROUTINE_START,Start,Başla
+ROUTINE_CONTINUE,Continue,Devam et
+ROUTINE_PROGRESS,%d / 3,%d / 3
+ROUTINE_TITLE_N,Bedtime %d/3,Uyku Rutini %d/3
+ROUTINE_NEXT,Next puzzle,Sıradaki bulmaca
+ROUTINE_GOOD_NIGHT,Good night. See you tomorrow.,İyi geceler. Yarın görüşürüz.
+ROUTINE_BREATHE_IN,Breathe in,Nefes al
+ROUTINE_BREATHE_OUT,Breathe out,Nefes ver
+ROUTINE_SKIP,Skip,Geç
+ROUTINE_SLEEP_WELL,Sleep well. The cats are asleep too.,İyi uykular. Kediler de uyudu.

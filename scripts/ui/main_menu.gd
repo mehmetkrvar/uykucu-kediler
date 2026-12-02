@@ -34,6 +34,13 @@ const DAILY_CAPTION_FONT_SIZE: int = 22
 const DAILY_BADGE_FONT_SIZE: int = 20
 const DAILY_DOT_SIZE: float = 18.0
 const DAILY_BADGE_BLANKET_INDEX: int = 5
+const VIGNETTE_MIN_HEIGHT: float = 220.0
+const ROUTINE_VIGNETTE_MIN_HEIGHT: float = 160.0   # the vignette gives a little room to the routine card
+const ROUTINE_TITLE_FONT_SIZE: int = 28
+const ROUTINE_SUB_FONT_SIZE: int = 22
+const ROUTINE_MOON_SIZE: float = 56.0
+const ROUTINE_BUTTON_MIN_WIDTH: float = 190.0
+const ROUTINE_BUTTON_BLANKET_INDEX: int = 2
 
 var safe_area_container: SafeAreaContainerScript
 var fish_label: Label
@@ -57,6 +64,16 @@ var daily_dot: Control              # small dot while today's daily puzzle is no
 ## True when the daily puzzle is open for the current level (Day 18).
 var daily_unlocked: bool = false
 var album_button: Button
+## Day 19: Bedtime Routine card (only 21:00-06:00), last row of the bottom section.
+var routine_card: PanelContainer
+var routine_row: HBoxContainer
+var routine_moon: Control
+var routine_title_label: Label
+var routine_sub_label: Label        # ROUTINE_SUB, ROUTINE_PROGRESS or ROUTINE_SLEEP_WELL
+var routine_button: Button          # ROUTINE_START / ROUTINE_CONTINUE; hidden when done tonight
+## True while the routine card is shown; routine_done when tonight's 3 boards are finished.
+var routine_visible: bool = false
+var routine_done: bool = false
 
 ## True when PLAY resumes an unfinished board of the current level.
 var is_continue: bool = false
@@ -96,11 +113,12 @@ func _notification(what: int) -> void:
 		_refresh_texts()
 	elif what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
 		_refresh_daily()   # the day may have changed while the app was away
+		_refresh_routine()
 
 
 func refresh() -> void:
 	_refresh_daily()
-	_refresh_texts()
+	_refresh_texts()   # also refreshes the Bedtime Routine card
 	_refresh_room()
 	_refresh_tier_chip()
 	_apply_left_handed_layout()
@@ -134,6 +152,35 @@ func _place_daily_marks() -> void:
 	if daily_dot != null:
 		daily_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
 		daily_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
+
+
+## Day 19: the Bedtime Routine card is shown only 21:00-06:00 (SleepRoutine.is_available(), any theme).
+## Start / Continue with the night's progress, or a calm "sleep well" line (no button) once the three
+## boards are done tonight. The vignette shrinks a little while the card is shown so nothing overlaps.
+func _refresh_routine() -> void:
+	if routine_card == null:
+		return
+	var show_card: bool = SleepRoutine.is_available()
+	routine_visible = show_card
+	routine_card.visible = show_card
+	if room_placeholder != null:
+		room_placeholder.custom_minimum_size.y = ROUTINE_VIGNETTE_MIN_HEIGHT if show_card else VIGNETTE_MIN_HEIGHT
+	if not show_card:
+		routine_done = false
+		return
+	var index: int = SleepRoutine.current_index()
+	routine_done = SleepRoutine.is_done_tonight()
+	routine_title_label.text = tr("ROUTINE_TITLE")
+	if routine_done:
+		routine_sub_label.text = tr("ROUTINE_SLEEP_WELL")
+		routine_button.visible = false
+	else:
+		var started: bool = index > 0 or not SleepRoutine.load_board().is_empty()
+		routine_sub_label.text = _format_tr("ROUTINE_PROGRESS", index) if index > 0 else tr("ROUTINE_SUB")
+		routine_button.text = tr("ROUTINE_CONTINUE" if started else "ROUTINE_START")
+		routine_button.visible = true
+	if routine_moon != null:
+		routine_moon.queue_redraw()
 
 
 func _build_ui() -> void:
@@ -247,7 +294,7 @@ func _build_center(content: VBoxContainer) -> void:
 	room_placeholder.name = "RoomPlaceholder"
 	room_placeholder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	room_placeholder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	room_placeholder.custom_minimum_size = Vector2(0.0, 220.0)
+	room_placeholder.custom_minimum_size = Vector2(0.0, VIGNETTE_MIN_HEIGHT)
 	room_placeholder.clip_contents = true
 	room_placeholder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_box.add_child(room_placeholder)
@@ -389,6 +436,63 @@ func _build_bottom(content: VBoxContainer) -> void:
 	album_button.pressed.connect(_on_album_pressed)
 	bottom_row.add_child(album_button)
 
+	_build_routine_card(bottom_section)
+
+
+## Day 19: calm Bedtime Routine card under the daily / album row (hidden outside 21:00-06:00):
+## drawn moon, title + subtitle (or progress / sleep well), and a Start / Continue button.
+func _build_routine_card(bottom_section: VBoxContainer) -> void:
+	routine_card = PanelContainer.new()
+	routine_card.name = "RoutineCard"
+	routine_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	routine_card.mouse_filter = Control.MOUSE_FILTER_PASS
+	routine_card.visible = false
+	bottom_section.add_child(routine_card)
+
+	routine_row = HBoxContainer.new()
+	routine_row.name = "RoutineRow"
+	routine_row.add_theme_constant_override("separation", 16)
+	routine_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_card.add_child(routine_row)
+
+	var moon: _RoutineMoon = _RoutineMoon.new()
+	moon.name = "RoutineMoon"
+	moon.custom_minimum_size = Vector2(ROUTINE_MOON_SIZE, ROUTINE_MOON_SIZE)
+	moon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	moon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_row.add_child(moon)
+	routine_moon = moon
+
+	var text_box: VBoxContainer = VBoxContainer.new()
+	text_box.name = "RoutineTextBox"
+	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	text_box.add_theme_constant_override("separation", 2)
+	text_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_row.add_child(text_box)
+
+	routine_title_label = Label.new()
+	routine_title_label.name = "RoutineTitleLabel"
+	routine_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	routine_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_title_label.add_theme_font_size_override("font_size", ROUTINE_TITLE_FONT_SIZE)
+	text_box.add_child(routine_title_label)
+
+	routine_sub_label = Label.new()
+	routine_sub_label.name = "RoutineSubLabel"
+	routine_sub_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	routine_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_sub_label.add_theme_font_size_override("font_size", ROUTINE_SUB_FONT_SIZE)
+	text_box.add_child(routine_sub_label)
+
+	routine_button = Button.new()
+	routine_button.name = "RoutineButton"
+	routine_button.custom_minimum_size = Vector2(ROUTINE_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
+	routine_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	routine_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	routine_button.pressed.connect(_on_routine_pressed)
+	routine_row.add_child(routine_button)
+
 
 func _connect_signals() -> void:
 	if not GameState.fish_changed.is_connected(_on_fish_changed):
@@ -399,6 +503,9 @@ func _connect_signals() -> void:
 		Palette.theme_changed.connect(_on_theme_changed)
 	if not SaveManager.saved.is_connected(_on_save_updated):
 		SaveManager.saved.connect(_on_save_updated)
+	# Day 19: the routine card appears at 21:00 and leaves at 06:00 (Palette's time-of-day phase).
+	if Palette.has_signal("phase_changed") and not Palette.is_connected("phase_changed", _on_phase_changed):
+		Palette.connect("phase_changed", _on_phase_changed)
 
 
 func _disconnect_signals() -> void:
@@ -410,6 +517,8 @@ func _disconnect_signals() -> void:
 		Palette.theme_changed.disconnect(_on_theme_changed)
 	if SaveManager.saved.is_connected(_on_save_updated):
 		SaveManager.saved.disconnect(_on_save_updated)
+	if Palette.has_signal("phase_changed") and Palette.is_connected("phase_changed", _on_phase_changed):
+		Palette.disconnect("phase_changed", _on_phase_changed)
 
 
 func _refresh_texts() -> void:
@@ -427,6 +536,7 @@ func _refresh_texts() -> void:
 	room_name_label.text = tr(Rooms.room_name_key(Rooms.room_index(level_number)))
 	room_progress_label.text = _format_tr2("ROOM_PROGRESS", Rooms.level_in_room(level_number), Rooms.ROOM_LENGTH)
 	tier_label.text = tr("TIER_%d" % shown_tier) if shown_tier > 0 else ""
+	_refresh_routine()
 
 
 ## True when the saved unfinished board belongs to `level_number` and has at least one blanket the
@@ -507,6 +617,9 @@ func _apply_left_handed_layout() -> void:
 	else:
 		bottom_row.move_child(daily_column, 0)
 		bottom_row.move_child(album_button, 1)
+	# Day 19: the routine button sits on the thumb's side (left for left-handed players).
+	if routine_row != null and routine_button != null:
+		routine_row.move_child(routine_button, 0 if _is_left_handed() else routine_row.get_child_count() - 1)
 
 
 func _is_left_handed() -> bool:
@@ -594,6 +707,34 @@ func _apply_palette() -> void:
 			_clear_button_overrides(btn)
 
 	_apply_daily_palette(is_night, bg_col, text_col)
+	_apply_routine_palette(is_night, bg_col, text_col, grid_col, border_col, shadow_col)
+
+
+func _apply_routine_palette(is_night: bool, bg_col: Color, text_col: Color, grid_col: Color, border_col: Color,
+		shadow_col: Color) -> void:
+	if routine_card == null:
+		return
+	var lamp_col: Color = Palette.color("lamp")
+	# A quiet, slightly deeper card than the room card, with a faint warm lamp rim.
+	var fill: Color = grid_col.lerp(bg_col, 0.45) if is_night else grid_col.lerp(Palette.blanket_color(2), 0.18)
+	var rim: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.38) if is_night else border_col
+	var card_style: StyleBoxFlat = _make_rounded_box(fill, PANEL_CORNER_RADIUS, rim, 2, shadow_col, 8, Vector2(0.0, 3.0))
+	card_style.content_margin_left = 20.0
+	card_style.content_margin_right = 14.0
+	card_style.content_margin_top = 12.0
+	card_style.content_margin_bottom = 12.0
+	routine_card.add_theme_stylebox_override("panel", card_style)
+	routine_title_label.add_theme_color_override("font_color", text_col)
+	routine_sub_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.74))
+	var moon: _RoutineMoon = routine_moon as _RoutineMoon
+	if moon != null:
+		moon.moon_color = lamp_col if is_night else lamp_col.darkened(0.12)
+		moon.cut_color = fill
+		moon.ink = Color(text_col.r, text_col.g, text_col.b, 0.35)
+		moon.queue_redraw()
+	var btn_fill: Color = Palette.blanket_color(ROUTINE_BUTTON_BLANKET_INDEX)
+	_apply_button_palette(routine_button, btn_fill, btn_fill.darkened(0.12), bg_col if is_night else text_col,
+		shadow_col, 24.0)
 
 
 func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> void:
@@ -733,12 +874,18 @@ func _on_level_changed(_level: int) -> void:
 
 
 func _on_theme_changed(_is_night: bool) -> void:
+	_refresh_routine()
 	_apply_palette()
+
+
+func _on_phase_changed(_phase: int) -> void:
+	_refresh_routine()
 
 
 func _on_save_updated() -> void:
 	_apply_left_handed_layout()
 	_refresh_daily()
+	_refresh_routine()
 	var was_continue: bool = is_continue
 	if has_board_in_progress(GameState.current_level) != was_continue:
 		_refresh_texts()
@@ -754,6 +901,9 @@ func _on_tier_poll() -> void:
 
 func _on_play_pressed() -> void:
 	_play_sfx(&"ui_tap")
+	# A daily / routine flag left over from a skipped scene change must never turn the journey board into one.
+	GameState.daily_date = ""
+	GameState.routine_active = false
 	Router.go_to("game")
 
 
@@ -800,6 +950,16 @@ func _on_album_pressed() -> void:
 	_play_sfx(&"ui_tap")
 
 
+## Day 19: start or continue tonight's Bedtime Routine (the game screen reads and clears the flag).
+func _on_routine_pressed() -> void:
+	if not SleepRoutine.is_available() or SleepRoutine.is_done_tonight():
+		_refresh_routine()
+		return
+	_play_sfx(&"ui_tap")
+	GameState.routine_active = true
+	Router.go_to("game")
+
+
 func _get_audio() -> Node:
 	if not is_inside_tree():
 		return null
@@ -827,6 +987,32 @@ class _DailyDot extends Control:
 		var r: float = minf(size.x, size.y) * 0.5
 		draw_circle(size * 0.5, r, rim)
 		draw_circle(size * 0.5, r - 3.0, color)
+
+
+## Day 19: small crescent moon with two tiny stars on the Bedtime Routine card (drawn, no text).
+class _RoutineMoon extends Control:
+	var moon_color: Color = Color(1.0, 0.85, 0.56)
+	var cut_color: Color = Color(0.23, 0.19, 0.33)
+	var ink: Color = Color(1.0, 1.0, 1.0, 0.3)
+
+	func _draw() -> void:
+		var side: float = minf(size.x, size.y)
+		if side < 4.0:
+			return
+		var c: Vector2 = size * 0.5 + Vector2(-side * 0.04, side * 0.04)
+		var r: float = side * 0.34
+		draw_circle(c, r * 1.35, Color(moon_color.r, moon_color.g, moon_color.b, 0.12))
+		draw_circle(c, r, moon_color)
+		draw_circle(c + Vector2(r * 0.48, -r * 0.34), r * 0.86, cut_color)
+		for st: Vector3 in [Vector3(0.80, 0.22, 0.07), Vector3(0.66, 0.70, 0.05)]:
+			_star(Vector2(size.x * st.x, size.y * st.y), side * st.z, moon_color)
+
+	func _star(p: Vector2, r: float, col: Color) -> void:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in range(8):
+			var ang: float = float(i) * PI * 0.25 - PI * 0.5
+			pts.append(p + Vector2(cos(ang), sin(ang)) * (r if i % 2 == 0 else r * 0.32))
+		draw_colored_polygon(pts, col)
 
 
 ## Rounded "12 / 50" room progress bar (Palette bg track, Palette positive fill).

@@ -1724,3 +1724,128 @@ Control`), new `res://scenes/daily.tscn`, `res://scripts/autoload/router.gd` (SC
   title keeps the weekday. Back from a daily board goes to the Daily screen.
 - The main menu New badge sits inside the daily button's top-right corner (above it, it covered the tier pill).
 - Buying a streak freeze is one tap without a confirm popup (200 fish); revisit with the settings/shop day.
+
+---
+
+# Day 19 — Night theme, time of day and the Bedtime Routine
+
+Goal (design 8.3, 11.6, 17.5, 19.1, EK F): the night theme follows the saved setting (Auto / On / Off), the
+rooms get a time-of-day light (morning cool, noon neutral, evening warm, night warm blue-light filter), the theme
+flip at 21:00 / 06:00 cross-fades instead of snapping, cats are sleepier at night with a calm star sky behind the
+board, and after 21:00 the main menu offers the Bedtime Routine: 3 gentle boards, quieter sound, then a good-night
+scene with an optional breathing exercise that never proposes another level. No notifications, no bedtime
+reminder (later days), no settings screen (Day 23: only the saved values are read).
+
+## Strings (chef, written) — `res://localization/strings.csv`
+ROUTINE_TITLE, ROUTINE_SUB, ROUTINE_START, ROUTINE_CONTINUE, ROUTINE_PROGRESS (%d / 3), ROUTINE_TITLE_N
+(Bedtime %d/3), ROUTINE_NEXT, ROUTINE_GOOD_NIGHT, ROUTINE_BREATHE_IN, ROUTINE_BREATHE_OUT, ROUTINE_SKIP,
+ROUTINE_SLEEP_WELL. Do not add keys; report needs.
+
+## Palette + light (agent: night19light) — `res://scripts/autoload/palette.gd`, new
+`res://scripts/ui/daylight_layer.gd` (`class_name DaylightLayer extends CanvasLayer`), `res://scripts/tools/screenshot.gd`
+Keep every existing Palette API, colour and the theme_changed signal exactly.
+- Settings: Palette applies the saved settings once SaveManager exists (autoload order is Palette, SaveManager, ...:
+  use call_deferred from _ready). `apply_saved_settings() -> void` reads settings.night_mode (0 Auto, 1 On, 2 Off =
+  NightMode values) and settings.warm_night (bool, default true). Other code may call it after changing settings.
+- Hour: `var hour_override: int = -1` (tests / screenshots), `current_hour() -> int` (override or local hour). AUTO
+  night uses current_hour().
+- `enum Phase { MORNING, NOON, EVENING, NIGHT }` (06-11, 11-17, 17-21, 21-06 by current_hour()); `phase() -> Phase`;
+  `signal phase_changed(phase: int)` (checked with the existing timer and on resume, like theme_changed).
+- `light_tint() -> Color`: multiply colour for the whole screen. Night theme on -> WARM_NIGHT_TINT (about
+  1.0, 0.93, 0.82) when warm_night is on, else white. Day theme -> MORNING (about 0.97, 0.99, 1.0), NOON white,
+  EVENING (about 1.0, 0.95, 0.88), NIGHT phase with the night theme turned Off -> the EVENING tint. Constants named,
+  subtle: text and blanket colours must stay clearly readable; numbers on badges keep their contrast.
+- DaylightLayer: created by Palette in _ready as its child (layer 90, below Router's fade layer 100), process mode
+  always. A full-rect ColorRect, mouse ignored, CanvasItemMaterial blend MUL, colour light_tint(); on theme or
+  phase change it tweens to the new tint over 3 s (reduce_motion: at once). Cross-fade: just before Palette emits
+  theme_changed it calls `DaylightLayer.capture_before_flip()`, which grabs the current viewport image into a
+  full-rect TextureRect on its own CanvasLayer (layer 95) and fades it 1 -> 0 over 0.8 s, then frees it
+  (reduce_motion, headless or a null image: skip quietly). `tint_rect: ColorRect` and `is_fading() -> bool` for tests.
+- screenshot.gd: new args `hour=H` (sets Palette.hour_override before the scene loads) and keeps night / day.
+- tests/test_daylight.gd: settings wiring for 0/1/2 and warm_night, phase per hour (5, 6, 10, 11, 16, 17, 20, 21,
+  23), light_tint per phase and theme, phase_changed / theme_changed emitted once on a change, the layer exists
+  under Palette with the MUL material, tint tween reaches the target, capture_before_flip is safe headless. Temp
+  save path, never the player's save; restore hour_override and night_mode at the end.
+
+## Night ambience (agent: night19ambience) — `res://scripts/board/cat_view.gd`, new `res://scripts/board/night_sky.gd`
+(`class_name NightSky extends Control`), `res://scripts/autoload/audio.gd`
+- CatView at night (Palette.is_night()): waiting cats are sleepier — eyes rest half-closed more often (longer blink
+  closes, slower blink rhythm), an occasional yawn (every 12-25 s, random per cat with the cat's own seeded rng,
+  never more than one cat yawning at a time is not required), slower tail. Day look and every existing state,
+  kind, badge, reaction and reduce_motion rule unchanged (reduce_motion: no extra yawns).
+- NightSky: full-rect, mouse ignored, drawn behind the board (the game screen adds it). At night: a calm field of
+  25-40 small stars (deterministic positions from a seed property), soft twinkle (alpha 0.35-0.9, 3-6 s cycles), one
+  faint large moon glow in a top corner; nothing in the day theme (alpha 0, no processing). Fades in / out over 1 s
+  on Palette.theme_changed. reduce_motion: static stars, no processing. `seed: int`, `star_count() -> int`.
+- Audio: `set_soft_mode(on: bool) -> void` and `is_soft_mode() -> bool`: music, SFX and ambience buses about 6 dB
+  quieter while on (smooth 1 s volume ramp), used by the Bedtime Routine. Haptics stay as they are. Keep every
+  existing id, behaviour and test.
+- tests/test_night_ambience.gd: CatView night/day draws and yawn scheduling (night only, not under reduce_motion),
+  NightSky stars count, day = invisible / not processing, theme flip fades, Audio soft mode on/off bus volumes.
+  Never the player's save.
+
+## Bedtime Routine game (agent: night19routine) — new `res://scripts/core/sleep_routine.gd` (`class_name
+SleepRoutine`, static), `res://scripts/ui/game_screen.gd`, `res://scripts/autoload/game_state.gd`
+- SleepRoutine: `BOARDS := 3`, `START_HOUR := 21`, `END_HOUR := 6`; `is_available() -> bool` (Palette
+  current_hour() >= 21 or < 6, any theme); `night_key() -> String` (the evening's date: before 06:00 it is the
+  previous date; uses DailyPuzzle date helpers); `spec(index) -> Dictionary` (0: 6x6 T2, 1: 6x7 T2, 2: 7x7 T3);
+  `params(night, index, attempt) -> GenParams` (seed LevelPlan.fnv1a_32 of routine:<night>:<index>:<attempt>, no
+  kinds, no obstacles); `build(night, index) -> LevelData` (up to 12 attempts: generated, solvable, BoringFilter
+  clean, closest to Difficulty.score_for_tier_q(4 * tier); id routine_<night>_<index>, tag routine;
+  deterministic). Save key "routine": {"night": night key, "index": next board 0..3, "board": in-progress board
+  dict or null, "completed": total routines finished}. `state()`, `current_index() -> int` (0 when the saved night
+  is not tonight), `is_done_tonight() -> bool`, `save_board(d)`, `load_board() -> Dictionary`, `clear_board()`,
+  `on_board_solved() -> int` (index + 1, saved; completed + 1 when it reaches 3; returns the new index),
+  `completed_count() -> int`. No fish, no streak, no journey effect.
+- GameState: `var routine_active: bool = false` (not saved). GameScreen._ready copies it into `_routine` and clears
+  it (like daily_date).
+- GameScreen routine mode: `_played_level = 0`; level = SleepRoutine.build(night, index); resume from
+  SleepRoutine.load_board() when level_id matches; _save_board -> SleepRoutine.save_board (never board_in_progress
+  or the daily board); title tr(ROUTINE_TITLE_N) % (index + 1); room look of the current journey room; Audio
+  set_soft_mode(true) while the screen is in routine mode (false again on exit); no tutorial, intro card,
+  signature guest, invisible help, progress, rewards, prebuild, complete_level; debug complete hidden; hints work.
+  On solve: SleepRoutine.on_board_solved(); boards 1-2: the result card with set_headline(RESULT_ALL_ASLEEP),
+  no reward (set_reward({})), set_next_key(ROUTINE_NEXT), next -> GameState.routine_active = true and
+  Router.go_to(game), menu -> main_menu; board 3: no result card, open GoodNightScene (night19routineui) with the
+  room index; its finished signal -> Router.go_to(main_menu). Back -> main_menu (the board stays saved).
+- GameScreen also adds a NightSky (night19ambience) full-rect behind the board area in every mode (journey, daily,
+  routine) with seed from the level id hash.
+- tests/test_routine_game.gd: availability by hour (Palette.hour_override), night_key before and after midnight,
+  determinism and sizes of the 3 boards, routine mode loads board index, saves / resumes under routine.board,
+  journey board_in_progress and daily untouched, solve advances index, after board 3 the good-night scene opens
+  (or its call path), soft mode on in routine and off after, GameState flags cleared, NightSky present. Temp save.
+
+## Bedtime Routine UI (agent: night19routineui) — new `res://scripts/ui/good_night_scene.gd` (`class_name
+GoodNightScene extends Control`), `res://scripts/ui/main_menu.gd`
+- GoodNightScene: full-rect overlay, mouse stop. `open(room_index: int)`, `close()`, `signal finished`,
+  `is_open() -> bool`, `phase_name() -> String` for tests. Timeline: the screen dims to a deep warm night, the room
+  lamp (a drawn soft glow) goes out, stars appear, Pamuk (draw a simple sleepy white cat like PamukView or reuse
+  PamukView if it fits) yawns and curls up; then the breathing exercise: a soft circle grows for 4 s with
+  tr(ROUTINE_BREATHE_IN) and shrinks for 6 s with tr(ROUTINE_BREATHE_OUT), 3 times, a small tr(ROUTINE_SKIP) button
+  (min height 96) always visible; then tr(ROUTINE_GOOD_NIGHT) in a calm large line for 3 s, then finished. A tap on
+  Skip jumps to the good-night line. reduce_motion: no growing circle (text alternates only), no lamp animation.
+  Very quiet: no sound except one soft cat_sleep at the start (Audio safe if missing). Android back = Skip.
+- MainMenu: when SleepRoutine.is_available(): a calm Bedtime Routine card/button below the play button area
+  (moon drawn in code, tr(ROUTINE_TITLE), tr(ROUTINE_SUB) or tr(ROUTINE_PROGRESS) with current_index(), button
+  tr(ROUTINE_START) / tr(ROUTINE_CONTINUE), min height 96). Pressing: GameState.routine_active = true,
+  Router.go_to(game). When is_done_tonight(): the card shows tr(ROUTINE_SLEEP_WELL) instead of a button (no push
+  to play more). Hidden outside 21:00-06:00. Must fit at 720x1280 with the room vignette, play button, daily and
+  album buttons (shrink the vignette a little in routine hours if needed; never overlap). Keep the daily button,
+  New badge, dot, fish counter, left-handed layout and vignette behaviour.
+- tests/test_good_night.gd: scene timeline (fast forward with timers), skip, reduce_motion, finished emitted once;
+  main menu routine card hidden at 14:00, shown at 22:00 with Start, Continue after 1 board, Sleep well when done,
+  press sets GameState.routine_active. Temp save; Palette.hour_override restored.
+
+## Tests
+- tests/test_daylight.gd, tests/test_night_ambience.gd, tests/test_routine_game.gd, tests/test_good_night.gd.
+
+### Day 19 implementation notes (chef)
+- Done by Claude subagents: night19light, night19ambience, night19routine, night19routineui.
+- SaveManager default settings gained "warm_night": true (Palette reads a missing key as true too).
+- MainMenu Play clears GameState.daily_date and routine_active before going to the game, so a flag left by a
+  skipped scene change can never turn the journey board into a daily or routine board.
+- NightSky is a full-screen child of GameScreen above the background (its moon glow sits in a screen corner).
+- CatView had no tail animation; at night the tail rests lower instead (an idle waiting cat must not process).
+- The good-night scene runs about 39 s (3 breaths of 4 + 6 s); Skip / Android back jump to the good-night line.
+- Haptics are not softened in the routine yet (design 11.6 asks for it); revisit with the settings day.
+- screenshot.gd takes hour=H (Palette.hour_override) for time-of-day shots.

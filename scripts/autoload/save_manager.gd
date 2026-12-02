@@ -178,6 +178,7 @@ func _default_data() -> Dictionary:
 			"night_mode": 0,
 			"left_handed": false,
 			"reduce_motion": false,
+			"warm_night": true,
 			"language": "",
 		},
 		"board_in_progress": null,
