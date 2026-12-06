@@ -1951,3 +1951,62 @@ fun fact, friendship level, and optional Golden Fur variant). Secret cats appear
 - `tests/test_album_screen.gd`: `CatView` custom_look / silhouette / golden_aura drawing day & night, `SignatureCard.open_cat`,
   `AlbumScreen` grid counts, rarity filter switching, locked/secret/unlocked detail modal, golden shard craft button,
   `MainMenu` `AlbumButton` enabled & unseen dot, `GameScreen` Big Bed unlock + Golden Guest wiring. Temp save path.
+
+---
+
+# Day 21 — Cat House (Living Room & Bedroom)
+
+Goal (design 10.1–10.5, 9.6): the player's own cozy home where fish buy furniture and unlocked album cats live,
+nap, bond, and grow friendship. v1.0 ships the first two rooms (Living Room and Bedroom), each with 10 furniture
+slots × 4 style options (80 items total, 150–2500 fish), up to 6 hosted cats per room, time-of-day window light
+and night sleeping mode, Photo Mode with filters/Polaroid frame, and a personal Comfort Score with daily bonuses.
+
+## `res://scripts/core/cat_house_catalog.gd` — `class_name CatHouseCatalog extends RefCounted` (static data)
+- Rooms: `ROOM_LIVING := "living_room"` (unlocked by default), `ROOM_BEDROOM := "bedroom"` (unlocks automatically
+  at Comfort >= 30 or `GameState.current_level >= 25`, or early for `BEDROOM_UNLOCK_PRICE := 250` fish).
+- 10 slots per room (`SLOTS`): `sofa` (Bed in bedroom), `rug`, `lamp`, `curtain`, `plant`, `cat_bed`, `scratcher`,
+  `shelf`, `painting`, `toy`.
+- 4 styles per slot (`0..3`: Classic, Pastel, Nordic, Starry Velvet) = 40 items per room (80 total).
+- Starter pieces (price 0, pre-owned in Living Room): `living_room_sofa_0`, `living_room_rug_0`, `living_room_lamp_0`;
+  Bedroom grants `bedroom_sofa_0` when unlocked. Buyable items range from 150 to 2500 fish.
+- API: `rooms()`, `room_name_key(room_id)`, `slot_name_key(room_id, slot)`, `style_name_key(style)`,
+  `items_for_room(room_id)`, `items_for_slot(room_id, slot)`, `get_item(item_id)`, `has_item(item_id)`,
+  `starter_owned()`, `starter_equipped(room_id)`.
+
+## `res://scripts/core/cat_house.gd` — `class_name CatHouse extends RefCounted` (static)
+- Save key `"cat_house"` on `SaveManager`: `unlocked_rooms`, `owned`, `equipped`, `cats`, `last_visit_date`,
+  `pair_days`, `last_bonus_date`, `last_hint_week`, `photos`.
+- Constants: `MAX_CATS_PER_ROOM := 6`, `BOND_DAYS_TARGET := 2`, `PHOTOS_DIR := "user://cat_house_photos/"`,
+  comfort thresholds `[30, 80, 150, 250]` -> daily fish `[5, 10, 15, 20]` (+ 1 weekly free hint at 250+).
+- API: `state()`, `is_room_unlocked(room_id)`, `can_buy_bedroom()`, `buy_bedroom()`, `is_owned(item_id)`,
+  `equipped_item(room_id, slot)`, `equipped_for_room(room_id)`, `buy_item(item_id)`, `equip_item(item_id)`,
+  `unequip_slot(room_id, slot)`, `room_cats(room_id)`, `cat_room(cat_id)`, `place_cat(room_id, cat_id)`,
+  `remove_cat(cat_id)`, `on_daily_visit(today)`, `pair_days(a, b)`, `are_bonded(a, b)`,
+  `room_harmony_bonus(room_id)`, `room_comfort(room_id)`, `comfort_score()`, `daily_bonus_fish(comfort)`,
+  `weekly_bonus_hint_eligible(comfort)`, `can_claim_daily_bonus(today)`, `claim_daily_bonus(today)`,
+  `record_photo(file, room_id, filter, date)`, `saved_photos()`.
+
+## `res://scripts/ui/cat_house_room_view.gd` — `class_name CatHouseRoomView extends Control`
+- Procedural flat vector renderer for Living Room & Bedroom with time-of-day window sky (`Palette.phase()`),
+  warm night lamp glow (`Palette.is_night()`), all 10 furniture slots drawn per style palette, live `CatView`
+  hosted cats perched on furniture spots, periodic gentle wandering (skipped under `reduce_motion`), night sleeping
+  pose for all cats, tap-to-pet heart bursts, bonded pair snuggle hearts, and Photo Mode filters (`normal`, `warm`,
+  `polaroid`, `bw`, `night`) + optional Polaroid frame.
+
+## `res://scenes/cat_house.tscn` & `res://scripts/ui/cat_house_screen.gd` — `class_name CatHouseScreen extends Control`
+- Registered in `Router.SCENES["cat_house"] = "res://scenes/cat_house.tscn"`.
+- Top bar: Back button (`main_menu`), Comfort Score pill (opens Comfort Bonus modal), Fish counter pill, Photo Mode button.
+- Room switcher tabs (Living Room / Bedroom; locked Bedroom shows unlock bar/card).
+- Interactive `CatHouseRoomView` centerpiece.
+- Bottom panel toggled between Furniture (10 slot chips + 4 style cards with buy/equip) and Cats (unlocked album cats
+  picker, max 6 per room, friendship hearts, move/remove).
+- Photo Mode hides chrome, exposes filter chips + Snap button (saves PNG under `user://cat_house_photos/`).
+- `MainMenu` adds `house_button` (`Kedi Evi` / `Cat House`) + `house_dot` (when daily comfort bonus is ready) in `TopBar`.
+
+## Tests
+- `tests/test_cat_house.gd`: 80-item catalog integrity, EN/TR localization, fish buying & equip, bedroom unlock
+  (comfort, level, and fish purchase), cat hosting (max 6, moving across rooms, locked rejection), daily visit
+  friendship growth & pair bonding, comfort score + style harmony + daily bonus & weekly hint claim. Temp save path.
+- `tests/test_cat_house_screen.gd`: `CatHouseRoomView` drawing both rooms day/night with all 10 slots & hosted cats,
+  petting interaction, photo filter modes, `CatHouseScreen` room switching, furniture buy/equip UI, cat placement UI,
+  comfort bonus modal, photo mode toggle, `MainMenu.house_button` & dot. Temp save path.

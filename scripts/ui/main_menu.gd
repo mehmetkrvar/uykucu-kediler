@@ -44,6 +44,9 @@ const ROUTINE_BUTTON_BLANKET_INDEX: int = 2
 
 var safe_area_container: SafeAreaContainerScript
 var fish_label: Label
+## Day 21: Cat House button in TopBar with daily comfort bonus dot.
+var house_button: Button
+var house_dot: Control
 var settings_button: Button
 var title_label: Label
 var room_card: PanelContainer
@@ -116,12 +119,14 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
 		_refresh_daily()   # the day may have changed while the app was away
 		_refresh_album()
+		_refresh_house()
 		_refresh_routine()
 
 
 func refresh() -> void:
 	_refresh_daily()
 	_refresh_album()
+	_refresh_house()
 	_refresh_texts()   # also refreshes the Bedtime Routine card
 	_refresh_room()
 	_refresh_tier_chip()
@@ -174,6 +179,23 @@ func _place_album_mark() -> void:
 	var w: float = album_button.size.x
 	album_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
 	album_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
+
+
+## Day 21: Cat House button dot while a daily Comfort Bonus is ready to claim.
+func _refresh_house() -> void:
+	if house_button == null:
+		return
+	if house_dot != null:
+		house_dot.visible = CatHouse.can_claim_daily_bonus()
+		_place_house_mark()
+
+
+func _place_house_mark() -> void:
+	if house_button == null or house_dot == null:
+		return
+	var w: float = house_button.size.x
+	house_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
+	house_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 12.0), 10.0)
 
 
 ## Day 19: the Bedtime Routine card is shown only 21:00-06:00 (SleepRoutine.is_available(), any theme).
@@ -273,6 +295,21 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_bar.add_child(top_spacer)
+
+	house_button = Button.new()
+	house_button.name = "HouseButton"
+	house_button.custom_minimum_size = Vector2(172.0, MIN_BUTTON_HEIGHT)
+	house_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	house_button.pressed.connect(_on_house_pressed)
+	top_bar.add_child(house_button)
+
+	var h_dot: _DailyDot = _DailyDot.new()
+	h_dot.name = "HouseDot"
+	h_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h_dot.visible = false
+	house_button.add_child(h_dot)
+	house_dot = h_dot
+	house_button.resized.connect(_place_house_mark)
 
 	settings_button = Button.new()
 	settings_button.name = "SettingsButton"
@@ -554,6 +591,8 @@ func _disconnect_signals() -> void:
 func _refresh_texts() -> void:
 	var level_number: int = GameState.current_level
 	fish_label.text = _format_tr("FISH_COUNT", GameState.fish)
+	if house_button != null:
+		house_button.text = tr("CAT_HOUSE")
 	settings_button.text = tr("SETTINGS")
 	title_label.text = tr("TITLE")
 	is_continue = has_board_in_progress(level_number)
@@ -729,7 +768,7 @@ func _apply_palette() -> void:
 	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), play_text_col, shadow_col, 28.0)
 
 	var use_custom_button_style: bool = is_night or theme == null
-	var secondary_buttons: Array[Button] = [settings_button, daily_puzzle_button, album_button]
+	var secondary_buttons: Array[Button] = [house_button, settings_button, daily_puzzle_button, album_button]
 	for btn: Button in secondary_buttons:
 		if use_custom_button_style:
 			_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, 24.0)
@@ -790,6 +829,11 @@ func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> voi
 		a_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
 		a_dot.rim = bg_col
 		a_dot.queue_redraw()
+	var h_dot: _DailyDot = house_dot as _DailyDot
+	if h_dot != null:
+		h_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
+		h_dot.rim = bg_col
+		h_dot.queue_redraw()
 
 
 func _apply_button_palette(
@@ -921,6 +965,7 @@ func _on_save_updated() -> void:
 	_apply_left_handed_layout()
 	_refresh_daily()
 	_refresh_album()
+	_refresh_house()
 	_refresh_routine()
 	var was_continue: bool = is_continue
 	if has_board_in_progress(GameState.current_level) != was_continue:
@@ -985,6 +1030,11 @@ func _on_daily_puzzle_pressed() -> void:
 func _on_album_pressed() -> void:
 	_play_sfx(&"ui_tap")
 	Router.go_to("album")
+
+
+func _on_house_pressed() -> void:
+	_play_sfx(&"ui_tap")
+	Router.go_to("cat_house")
 
 
 ## Day 19: start or continue tonight's Bedtime Routine (the game screen reads and clears the flag).

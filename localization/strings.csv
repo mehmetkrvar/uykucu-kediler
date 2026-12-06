@@ -395,3 +395,50 @@ CAT_LEGEND_01_FACT,Appears silently whenever a house settles into peaceful sleep
 CAT_LEGEND_02_FACT,Leaves a faint trail of golden dream dust behind its tail.,Kuyruğunun ardında hafif bir altın rüya tozu izi bırakır.
 CAT_SECRET_01_FACT,Only meets Keepers who have tucked in a thousand sleepy rooms.,Yalnızca bin bölümü huzurla uyutmuş Uyku Bekçileriyle tanışır.
 CAT_SECRET_02_FACT,Honours thirty unbroken nights of faithful daily care.,Kesintisiz otuz günlük sadık emeği taçlandırır.
+CAT_HOUSE,Cat House,Kedi Evi
+HOUSE_ROOM_LIVING,Living Room,Salon
+HOUSE_ROOM_BEDROOM,Bedroom,Yatak Odası
+HOUSE_SLOT_SOFA,Sofa,Koltuk
+HOUSE_SLOT_BED,Bed,Yatak
+HOUSE_SLOT_RUG,Rug,Halı
+HOUSE_SLOT_LAMP,Lamp,Lamba
+HOUSE_SLOT_CURTAIN,Curtain,Perde
+HOUSE_SLOT_PLANT,Plant,Bitki
+HOUSE_SLOT_CAT_BED,Cat Bed,Kedi Yatağı
+HOUSE_SLOT_SCRATCHER,Scratcher,Tırmalama
+HOUSE_SLOT_SHELF,Shelf,Raf
+HOUSE_SLOT_PAINTING,Painting,Tablo
+HOUSE_SLOT_TOY,Toy,Oyuncak
+HOUSE_STYLE_0,Cozy Classic,Sıcak Klasik
+HOUSE_STYLE_1,Pastel Meadow,Pastel Çayır
+HOUSE_STYLE_2,Nordic Wood,İskandinav Ahşap
+HOUSE_STYLE_3,Starry Velvet,Yıldızlı Kadife
+HOUSE_COMFORT_PILL,Comfort %d,Konfor %d
+HOUSE_COMFORT_TITLE,House Comfort,Ev Konforu
+HOUSE_HARMONY,Harmony,Uyum
+HOUSE_ITEM_COMFORT,+%d comfort,+%d konfor
+HOUSE_BONUS_TIER,Comfort %d → +%d fish / day,Konfor %d → günde +%d balık
+HOUSE_BONUS_WEEKLY_HINT,1 weekly hint,haftada 1 ipucu
+HOUSE_CLAIM_BONUS,Claim +%d fish,Günlük +%d balık al
+HOUSE_NEED_COMFORT,Reach %d comfort for daily bonus,Günlük bonus için %d konfora ulaş
+HOUSE_CLAIMED_TODAY,Claimed today! Come back tomorrow.,Bugün alındı! Yarın tekrar gel.
+HOUSE_PHOTO,Photo,Fotoğraf
+HOUSE_SNAP,Take Photo,Fotoğraf Çek
+HOUSE_PHOTO_SAVED,Photo saved!,Fotoğraf kaydedildi!
+HOUSE_FILTER_NORMAL,Normal,Normal
+HOUSE_FILTER_WARM,Warm,Sıcak
+HOUSE_FILTER_POLAROID,Polaroid,Polaroid
+HOUSE_FILTER_BW,B&W,Siyah-Beyaz
+HOUSE_FILTER_NIGHT,Night,Gece
+HOUSE_LOCKED_SHORT,Locked,Kilitli
+HOUSE_BEDROOM_LOCK_TEXT,Reach %d comfort or level %d to open the Bedroom.,Yatak Odası'nı açmak için %d konfora veya %d. bölüme ulaş.
+HOUSE_UNLOCK_NOW,Unlock now (%d fish),Hemen aç (%d balık)
+HOUSE_TAB_FURNITURE,Furniture,Eşyalar
+HOUSE_TAB_CATS,Cats (%d / %d),Kediler (%d / %d)
+HOUSE_EQUIPPED,Placed,Yerleşti
+HOUSE_EQUIP,Place,Yerleştir
+HOUSE_NO_CATS,Unlock cats in your Album to invite them into your Cat House.,Kedi Evi'ne davet etmek için Albümünden kedi aç.
+HOUSE_OPEN_ALBUM,Open Album,Albümü Aç
+HOUSE_CAT_HERE,In this room,Bu odada
+HOUSE_CAT_FRIEND,Friendship %d,Dostluk %d
+HOUSE_ROOM_FULL,Room is full (max 6 cats),Oda dolu (en fazla 6 kedi)
