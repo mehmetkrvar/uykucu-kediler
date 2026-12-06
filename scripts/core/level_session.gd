@@ -14,6 +14,8 @@ var moves: int = 0             # blankets placed + removed by the player
 var undos: int = 0
 var restarts: int = 0
 var hints_used: int = 0
+## Day 27: LevelStats bits already counted for this attempt (LevelStats.FLAG_HINT / FLAG_EXIT).
+var stats_flags: int = 0
 var running: bool = false
 
 ## Optional clock for tests: returns milliseconds. Invalid Callable = Time.get_ticks_msec().
@@ -59,6 +61,7 @@ func to_dict() -> Dictionary:
 		"undos": undos,
 		"restarts": restarts,
 		"hints": hints_used,
+		"flags": stats_flags,
 	}
 
 
@@ -69,6 +72,7 @@ static func from_dict(d: Dictionary) -> LevelSession:
 	s.undos = maxi(0, int(d.get("undos", 0)))
 	s.restarts = maxi(0, int(d.get("restarts", 0)))
 	s.hints_used = maxi(0, int(d.get("hints", 0)))
+	s.stats_flags = maxi(0, int(d.get("flags", 0)))
 	return s
 
 

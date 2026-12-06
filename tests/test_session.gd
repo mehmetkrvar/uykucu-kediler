@@ -103,7 +103,7 @@ func _test_session_dict() -> void:
 	var d: Dictionary = s.to_dict()
 	_check(d.get("n") == 42 and d.get("id") == "lvl_42" and d.get("ms") == 83000 and d.get("moves") == 7 \
 			and d.get("undos") == 2 and d.get("restarts") == 1 and d.get("hints") == 3, "to_dict keys and values (running span included)")
-	_check(d.keys().size() == 7, "to_dict has exactly n,id,ms,moves,undos,restarts,hints")
+	_check(d.keys().size() == 8, "to_dict has exactly n,id,ms,moves,undos,restarts,hints,flags")
 	# Through JSON, as in the save file (numbers come back as floats).
 	var parsed: Variant = JSON.parse_string(JSON.stringify(d))
 	var r: LevelSession = LevelSession.from_dict(parsed as Dictionary)

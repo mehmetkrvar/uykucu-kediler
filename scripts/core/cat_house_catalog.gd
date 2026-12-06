@@ -59,17 +59,19 @@ const _BEDROOM_PALETTES: Array[Dictionary] = [
 ## Base price & comfort per slot across the 4 styles (0..3).
 ## Prices remain within GDD 10.2's 150-2500 fish window (starter 3 items in Living Room and
 ## bedroom starter bed are overridden to 0).
+## Day 27 balance: upper styles about 12 % / 22 % cheaper so a free player fills both rooms in about
+## 9 months (design 14.4, EconomyModel); still 150 - 2,500 fish (design 14.3).
 const _SLOT_SPECS: Dictionary = {
-	"sofa":      {"prices": [250, 550, 1100, 2500], "comfort": [8, 16, 24, 36]},
-	"rug":       {"prices": [150, 350, 750, 1600],  "comfort": [6, 12, 18, 28]},
-	"lamp":      {"prices": [150, 320, 700, 1500],  "comfort": [6, 12, 18, 28]},
-	"curtain":   {"prices": [180, 380, 800, 1700],  "comfort": [7, 13, 20, 30]},
-	"plant":     {"prices": [150, 300, 650, 1400],  "comfort": [7, 13, 19, 28]},
-	"cat_bed":   {"prices": [200, 450, 950, 2100],  "comfort": [10, 18, 26, 36]},
-	"scratcher": {"prices": [220, 480, 1000, 2200], "comfort": [9, 17, 25, 34]},
-	"shelf":     {"prices": [180, 400, 850, 1800],  "comfort": [7, 14, 21, 30]},
-	"painting":  {"prices": [160, 360, 780, 1650],  "comfort": [6, 13, 20, 29]},
-	"toy":       {"prices": [150, 280, 600, 1300],  "comfort": [8, 14, 20, 28]},
+	"sofa":      {"prices": [250, 550, 950, 1950], "comfort": [8, 16, 24, 36]},
+	"rug":       {"prices": [150, 350, 650, 1250],  "comfort": [6, 12, 18, 28]},
+	"lamp":      {"prices": [150, 320, 600, 1150],  "comfort": [6, 12, 18, 28]},
+	"curtain":   {"prices": [180, 380, 700, 1300],  "comfort": [7, 13, 20, 30]},
+	"plant":     {"prices": [150, 300, 580, 1100],  "comfort": [7, 13, 19, 28]},
+	"cat_bed":   {"prices": [200, 450, 850, 1650],  "comfort": [10, 18, 26, 36]},
+	"scratcher": {"prices": [220, 480, 880, 1700], "comfort": [9, 17, 25, 34]},
+	"shelf":     {"prices": [180, 400, 750, 1400],  "comfort": [7, 14, 21, 30]},
+	"painting":  {"prices": [160, 360, 690, 1300],  "comfort": [6, 13, 20, 29]},
+	"toy":       {"prices": [150, 280, 530, 1000],  "comfort": [8, 14, 20, 28]},
 }
 
 static var _items_by_id: Dictionary = {}

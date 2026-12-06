@@ -143,6 +143,8 @@ func _exit_tree() -> void:
 	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
+	if _is_journey_board() and not won:
+		LevelStats.record_left(_played_level, session)   # Day 27: saved with the board just below
 	_update_session_running()   # pauses and saves the time when leaving mid-level
 	_disconnect_signals()
 	# Day 19: soft sound ends with the routine; stays on when the next routine board opens right after.
@@ -518,6 +520,8 @@ func _load_level() -> void:
 		session = _restore_session((saved as Dictionary).get("session", null))
 	if session == null:
 		session = LevelSession.new(_played_level, level.id)
+		if _played_level > 0:
+			LevelStats.record_start(_played_level)   # Day 27: a fresh attempt (a resumed board is not)
 	if _played_level == 0:
 		board_state.clear()
 		if demo:
@@ -1024,7 +1028,14 @@ func _on_hint_action_started() -> void:
 
 
 func _on_hint_used(_paid: bool) -> void:
+	if _is_journey_board():
+		LevelStats.record_hint(_played_level, session)
 	_save_board()
+
+
+## Day 27: a journey level (LevelStats counts only these; never daily, routine, Pajama, Zen or debug files).
+func _is_journey_board() -> bool:
+	return _played_level > 0 and session != null and not (is_daily() or is_routine() or is_pajama() or is_zen())
 
 
 func _count_move() -> void:
@@ -1232,6 +1243,7 @@ func _on_level_solved() -> void:
 	elif _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
+		LevelStats.record_win(_played_level)
 		if level.tag == "finale" and not Rooms.is_bonus_night(_played_level):
 			var fin_room: int = Rooms.room_index(_played_level)
 			SignatureCats.mark_won(fin_room)   # Day 16: the signature cat joins the album

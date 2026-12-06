@@ -22,7 +22,7 @@ func _test_tags() -> void:
 		_check(LevelPlan.level_tag(n) == "", "tutorial level %d has no tag" % n)
 	var expect: Dictionary = {9: "peak", 10: "big_bed", 15: "breath", 19: "peak", 20: "big_bed", 50: "finale",
 		56: "intro", 57: "intro", 58: "intro", 59: "peak", 60: "big_bed", 100: "finale", 106: "intro",
-		500: "finale", 501: "", 1000: "finale", 1056: "intro"}
+		500: "finale", 501: "", 1000: "finale", 1056: ""}   # Day 27: v1.0 has no kind intros after 450
 	for n: int in expect.keys():
 		_check(LevelPlan.level_tag(n) == str(expect[n]), "level_tag(%d) == %s (got %s)" % [n, expect[n], LevelPlan.level_tag(n)])
 	var counts: Dictionary = {}

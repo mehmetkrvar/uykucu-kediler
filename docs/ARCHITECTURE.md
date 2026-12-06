@@ -2192,3 +2192,52 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
   orange cat under a patchwork blanket, crescent moon, "z" marks; adaptive layers keep the cat in the 66 % safe zone.
 - `tests/test_day26_export.gd`: version, icon sizes and transparency, splash, renderer, presets (package, version,
   icons, only VIBRATE, no stored release password, excluded folders).
+
+---
+
+# Day 27 — Balance
+
+## Economy (design 14, 22)
+- `scripts/tools/economy_model.gd` (`EconomyModel`, not shipped): a deterministic day-by-day free-player simulation
+  that uses the game's own constants (Rewards, LevelPlan tags, DailyPuzzle, DailyQuests, FeatureUnlocks, Cat House
+  comfort and catalog prices). `scripts/tools/economy_report.gd -- [days=] [house_share=] [levels_later=] ...` prints
+  it week by week.
+- Results (default profile: 12 / 8 / 5 levels a day in week 1 / month 1 / later): level 85 after a week, 269 after a
+  month; weeks 2-13 earn about 220 fish a day = 3.7 hints (design 3-4); a light player (5 / 4 / 3 levels) 3.0.
+- Cat House upper styles made cheaper (style 3 about 12 %, style 4 about 22 %): all 76 items now cost 52,480 fish
+  (was 62,380) and a player who puts 90 % of the fish into the house fills it on day ~277 (was 330), inside design
+  14.4's 8-10 months. Prices still 150-2,500. Comfort's daily bonus stays as it is (up to 20, design said 5-15:
+  noted, not changed).
+
+## v1.0 cat kinds (design 15, rule 3)
+- `LevelPlan.VERSION = 3` (cache folder, board-in-progress check) is now separate from `LevelPlan.SEED_VERSION = 2`
+  (seeds and `_mix`), so levels 1-450 build exactly as before.
+- `LevelPlan.limit_kinds_to_release` (true): `kinds()`, `_intro_distance()` and `intro_key()` only use kinds whose
+  intro level is within `Rooms.released_levels()`. Bonus Nights (451+) never bring Twin, Kitten or Mirror cats the
+  game has not taught. Tests switch the flag off to check the full 24-room table.
+
+## Difficulty audit (design 7)
+- `level_report.gd -- from=6 to=450 nocache` (LevelPlan v3, help 0): measured tier = target for 238 / 445 levels,
+  within one tier for 440 (98.9 %); the builder leans a little hard (+1: 156, -1: 46, average +0.3 per room).
+  Room averages rise every room (target 1.4 -> 7.0). Two tiers off: 30 (T1 -> T3), 75 (T3 -> T1), 199, 259, 379
+  (+2). Not changed: rebuilding them would change levels 1-450 (rule 3); LevelStats will show if players stall there.
+- Build time on the PC: average 0.8 s, 39 levels over 2 s, slowest 6.3 s (level 289). Phones are slower, but the
+  next level is always prebuilt on a worker thread while the current one is played (GameScreen / MainMenu
+  `LevelRepository.prebuild`), so the wait only shows on the very first open of a level after a help-level change.
+  Shipping pre-built levels was rejected: 450 levels x 8 help levels.
+
+## Local level stats (design 24)
+- `scripts/core/level_stats.gd` (`LevelStats`), save key `level_stats`: `{"<n>": [starts, wins, hinted, left]}` for
+  journey levels only. GameScreen counts a start when it makes a fresh LevelSession (a resumed board is the same
+  attempt), a hinted attempt at the first hint, a win in the journey branch of `_on_level_solved`, and a left attempt
+  in `_exit_tree` before the win. `LevelSession.stats_flags` (saved as `flags`) keeps hint / left to once per attempt.
+- `LevelStats.problem_levels(stats, min_starts = 3)`: hint rate over 40 % or leave rate over twice the neighbours'
+  (5 levels each side), as design 24 says. Nothing is sent anywhere (no internet permission); a playtester's save can
+  be read with it.
+
+## Tests
+- `tests/test_day27_balance.gd`: hint capacity 3-4 a day, light player 2.5+, house full on day 240-305, prices,
+  v1.0 kinds after 450, seed formula, LevelStats counts / flags / problem levels, GameScreen hooks (start, hint once,
+  leave once, resume, win, daily not counted).
+- `test_plan.gd` (v1.0 rules, then the full table with the limit off), `test_rhythm.gd` (1056 has no intro now),
+  `test_session.gd` (`flags` in the session dictionary), `test_cat_house.gd` (top sofa label).

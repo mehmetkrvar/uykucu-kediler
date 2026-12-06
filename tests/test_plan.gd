@@ -5,7 +5,7 @@ extends SceneTree
 
 const BUILD_TARGET_MS := 400 # average for n <= 300, headless
 const DETERMINISM_LEVELS: Array[int] = [6, 25, 57, 107, 207, 457]
-const INTRO_BUILDS: Array[int] = [106, 206, 306, 456]
+const INTRO_BUILDS: Array[int] = [106, 206, 306]
 
 ## Expected 6.1 sizes per range: [first, last, allowed sizes].
 const SIZE_TABLE: Array[Array] = [
@@ -45,7 +45,7 @@ func _test_seed() -> void:
 	_check(LevelPlan.fnv1a_32("") == 2166136261, "fnv1a_32(\"\") == 0x811C9DC5")
 	_check(LevelPlan.fnv1a_32("a") == 3826002220, "fnv1a_32(\"a\") == 0xE40C292C")
 	_check(LevelPlan.fnv1a_32("foobar") == 3214735720, "fnv1a_32(\"foobar\") == 0xBF9CF968")
-	# Values computed once with VERSION 2 (Day 13): a change here means every device gets other levels.
+	# Values computed once with SEED_VERSION 2 (Day 13): a change here means every device gets other levels.
 	var known: Array[Array] = [
 		[1, 0, 616737859],
 		[6, 0, 3869869298],
@@ -181,6 +181,22 @@ func _test_obstacles() -> void:
 
 
 func _test_kinds() -> void:
+	# Day 27: v1.0 only uses the kinds of its shipped rooms (1-450); Bonus Nights keep them.
+	var v10_ok: bool = true
+	for n: int in range(451, 2001):
+		for kind: Variant in LevelPlan.kinds(n).keys():
+			if not (str(kind) in ["mystery", "box", "long"]):
+				v10_ok = false
+	_check(v10_ok, "v1.0: levels 451..2000 only use mystery, box and long")
+	_check(LevelPlan.intro_key(456).is_empty() and LevelPlan.level_tag(456) != "intro", "v1.0: no twin intro at 456")
+	_check(LevelPlan.is_kind_released("long") and not LevelPlan.is_kind_released("twin"), "is_kind_released")
+	# The full table (later updates) is checked with the release limit switched off.
+	LevelPlan.limit_kinds_to_release = false
+	_test_kinds_full_table()
+	LevelPlan.limit_kinds_to_release = true
+
+
+func _test_kinds_full_table() -> void:
 	var intros: Dictionary = {
 		106: "mystery", 206: "box", 306: "long", 456: "twin", 556: "kitten",
 		656: "grumpy", 756: "social", 856: "window", 956: "sleepy", 1056: "mirror",

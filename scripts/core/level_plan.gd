@@ -11,7 +11,9 @@ extends RefCounted
 ## board_size / target_tier / obstacles / kinds are separate small functions; params()
 ## only assembles them.
 
-const VERSION := 2   # Day 13: rhythm, help levels, shaped finals
+const VERSION := 3   # Day 27: v1.0 kinds only (cache folder + board-in-progress check)
+## Seeds keep the Day 13 formula: levels whose plan did not change (1-450) stay the very same boards.
+const SEED_VERSION := 2
 
 const FNV_OFFSET_BASIS: int = 2166136261
 const FNV_PRIME: int = 16777619
@@ -96,6 +98,10 @@ const KIND_INTROS: Array[Array] = [
 	[1056, "mirror"],
 ]
 const KIND_ALONE_AFTER_INTRO: int = 2 # intro + the next two levels: only the new kind
+## Day 27 (design 23): a version only uses the kinds of its shipped rooms. v1.0 ships rooms 1-9 (levels
+## 1-450): normal, obstacle, mystery, box and long. Twin, kitten, ... arrive with the rooms of later updates,
+## so Bonus Nights (451+) keep the v1.0 kinds. Tests may set this to false to check the full table.
+static var limit_kinds_to_release: bool = true
 const MAX_SPECIAL_KINDS: int = 3
 const GRUMPY_SOCIAL_FROM: int = 900
 const NEW_KIND_WINDOW: int = 100 # levels after an intro where the newest kind is favoured
@@ -109,8 +115,8 @@ const DEFAULT_MAX_AREA: int = 9
 ## FNV-1a 32-bit over the UTF-8 bytes of "sleepycats|VERSION|n|attempt" (+ "|h<help>" when help != 0).
 static func seed_for(n: int, attempt: int, help: int = 0) -> int:
 	if help != 0:
-		return fnv1a_32("sleepycats|%d|%d|%d|h%d" % [VERSION, n, attempt, help])
-	return fnv1a_32("sleepycats|%d|%d|%d" % [VERSION, n, attempt])
+		return fnv1a_32("sleepycats|%d|%d|%d|h%d" % [SEED_VERSION, n, attempt, help])
+	return fnv1a_32("sleepycats|%d|%d|%d" % [SEED_VERSION, n, attempt])
 
 
 static func fnv1a_32(text: String) -> int:
@@ -206,7 +212,7 @@ static func kinds(n: int) -> Dictionary:
 	for intro: Array in KIND_INTROS:
 		var level: int = intro[0]
 		var kind: String = intro[1]
-		if n >= level:
+		if n >= level and is_kind_released(kind):
 			unlocked.append(kind)
 			newest = kind
 			newest_intro = level
@@ -388,11 +394,20 @@ static func _finale_kinds(n: int) -> Dictionary:
 	return out
 
 
+## True when the kind's intro level is inside the shipped rooms (always true with limit_kinds_to_release off).
+static func is_kind_released(kind: String) -> bool:
+	if not limit_kinds_to_release:
+		return true
+	var intro: int = intro_level(kind)
+	return intro > 0 and intro <= Rooms.released_levels()
+
+
 ## 0 for a kind intro level (and the obstacle intro), 1-2 for the two after it, -1 otherwise.
 static func _intro_distance(n: int) -> int:
 	var intros: Array[int] = [OBSTACLE_START]
 	for intro: Array in KIND_INTROS:
-		intros.append(int(intro[0]))
+		if is_kind_released(str(intro[1])):
+			intros.append(int(intro[0]))
 	for first: int in intros:
 		var d: int = n - first
 		if d >= 0 and d <= KIND_ALONE_AFTER_INTRO:
@@ -405,7 +420,7 @@ static func intro_key(n: int) -> String:
 	if n == OBSTACLE_START:
 		return "obstacle"
 	for intro: Array in KIND_INTROS:
-		if int(intro[0]) == n:
+		if int(intro[0]) == n and is_kind_released(str(intro[1])):
 			return str(intro[1])
 	return ""
 
@@ -419,4 +434,4 @@ static func intro_level(kind: String) -> int:
 
 
 static func _mix(tag: String, n: int) -> int:
-	return fnv1a_32("sleepycats|%d|%s|%d" % [VERSION, tag, n])
+	return fnv1a_32("sleepycats|%d|%s|%d" % [SEED_VERSION, tag, n])

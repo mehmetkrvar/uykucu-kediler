@@ -141,7 +141,7 @@ func _test_furniture_buy_and_equip() -> void:
 	_check(not CatHouseScript.buy_item("living_room_plant_0"), "Cannot buy the same item twice")
 
 	# Not enough fish -> fails safely.
-	_check(not CatHouseScript.buy_item("living_room_sofa_3"), "Cannot buy 2500-fish sofa with 350 fish")
+	_check(not CatHouseScript.buy_item("living_room_sofa_3"), "Cannot buy the top sofa (1950 fish) with 350 fish")
 	_check(int(_gs.get("fish")) == 350, "Failed purchase leaves fish unchanged")
 
 	# Buy style 1 plant (300 fish) and swap back to style 0.
