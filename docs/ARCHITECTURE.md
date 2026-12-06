@@ -2128,8 +2128,8 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
 - Controlled by `AppSettings.magnifier_mode()` (`0 = Auto` when `BoardLayout.needs_magnifier`, `1 = Always`, `2 = Off`, default `2`).
 
 ## Chain Draw & Settings
-- `BoardInput.chain_draw` (enabled from `AppSettings.is_chain_draw()`, default `true`): holding a `CORRECT` drag for `0.55 s` places the blanket and lets the player slide into the next empty cell without lifting their finger (lifting right after chain-place does not tap-remove).
-- `SettingsScreen` adds a **Controls** card (`smart_drag`, `chain_draw`, `last_cat_auto`, `magnifier_mode` 3-way selector), live-synced to `GameScreen`.
+- `smart_drag`, `chain_draw`, and `last_cat_auto` are disabled in gameplay and omitted from the Controls section of `SettingsScreen` (all three stay off).
+- `SettingsScreen` **Controls** card exposes `magnifier_mode` (3-way selector: Auto / Always / Off, default Off), live-synced to `GameScreen`.
 
 ## Tests
 - `tests/test_day24_core.gd`: Smart Drag snapping for normal/box/long cats, no-spoiler fairness, fallback on far drag; `LastCatAuto` detection on normal/special/non-rect/invalid boards; `BoardZoom` pinch math, pan clamping, and reset; Day 24 `AppSettings` persistence & clamping.

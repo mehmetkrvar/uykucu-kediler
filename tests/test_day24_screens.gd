@@ -304,8 +304,8 @@ func _test_game_screen_last_cat_auto_and_controls_settings() -> void:
 	var zoom_btn: Button = game.get("zoom_reset_button") as Button
 	var overlay: SettingsScreenScript = game.get("settings_overlay") as SettingsScreenScript
 
-	_check(bi.smart_drag and bi.chain_draw and bi.magnifier_mode == 2,
-		"GameScreen wires Smart Drag, Chain Draw, and Magnifier Off (default) from AppSettings")
+	_check(not bi.smart_drag and not bi.chain_draw and bi.magnifier_mode == 2,
+		"GameScreen keeps Smart Drag & Chain Draw disabled and Magnifier Off (default)")
 	_check(zoom_btn != null and not zoom_btn.visible, "ZoomResetButton starts hidden at 1x")
 
 	# Zoom in -> 1x Fit pill appears; tap pill -> resets back to 1x & hides!
@@ -314,44 +314,31 @@ func _test_game_screen_last_cat_auto_and_controls_settings() -> void:
 	zoom_btn.pressed.emit()
 	_check(not bi.is_zoomed() and not zoom_btn.visible, "1× Fit pill resets zoom and hides")
 
-	# SettingsScreen Controls card live-syncs to BoardInput
+	# SettingsScreen Controls card only exposes Magnifier (smart_drag/chain_draw/last_cat_auto removed)
 	(game.get("settings_button") as Button).pressed.emit()
 	await process_frame
-	overlay.smart_drag_toggle.pressed.emit()
-	overlay.chain_draw_toggle.pressed.emit()
+	_check(overlay.find_child("Toggle_smart_drag", true, false) == null \
+			and overlay.find_child("Toggle_chain_draw", true, false) == null \
+			and overlay.find_child("Toggle_last_cat_auto", true, false) == null,
+		"smart_drag, chain_draw, and last_cat_auto are removed from Settings Controls")
 	overlay.magnifier_buttons[1].pressed.emit()
 	await process_frame
 	_check(not bi.smart_drag and not bi.chain_draw and bi.magnifier_mode == 1,
-		"SettingsScreen Controls toggles live-sync to GameScreen.board_input")
-	overlay.smart_drag_toggle.pressed.emit()
-	overlay.chain_draw_toggle.pressed.emit()
-	overlay.magnifier_buttons[0].pressed.emit()
+		"SettingsScreen Magnifier live-syncs to GameScreen.board_input")
+	overlay.magnifier_buttons[2].pressed.emit()
 	overlay.back_button.pressed.emit()
 	await process_frame
 
-	# Last-Cat Auto on Level 6 (non-tutorial): place all solution blankets except the last!
+	# Last-Cat Auto stays disabled in gameplay even when only 1 awake cat remains!
 	var sol: Array[Rect2i] = lvl.solution if not lvl.solution.is_empty() else Solver.solve(lvl)
 	_check(sol.size() >= 2, "Level 6 has >= 2 solution rectangles (%d)" % sol.size())
 	if sol.size() >= 2:
-		# First test with last_cat_auto OFF -> does NOT schedule
-		AppSettingsScript.set_last_cat_auto(false)
 		for i: int in range(sol.size() - 1):
 			bs.place(sol[i])
-		_check(not bool(game.call("has_pending_last_cat_auto")), "last_cat_auto=false does not schedule auto-tuck")
-
-		# Now turn last_cat_auto ON, undo & re-place second-to-last -> schedules + Pamuk yawns!
-		AppSettingsScript.set_last_cat_auto(true)
-		var last_placed: Blanket = bs.blanket_at(sol[sol.size() - 2].position)
-		if last_placed != null:
-			bs.remove(last_placed)
-		bs.place(sol[sol.size() - 2])
-		_check(bool(game.call("has_pending_last_cat_auto")), "last_cat_auto schedules auto-tuck on final cat")
-		_check(pamuk != null and pamuk.is_yawning(), "Pamuk yawns toward the final awake cat")
-
-		# Fire timer -> final blanket placed & level solved!
-		game.call("_on_last_cat_auto_timeout")
-		_check(bool(game.get("won")) and RuleChecker.is_solved(bs),
-			"Last-Cat Auto tucks in final cat and solves the level")
+		_check(not bool(game.call("has_pending_last_cat_auto")),
+			"Last-Cat Auto stays disabled on GameScreen even with 1 awake cat left")
+		_check(pamuk != null and not pamuk.is_yawning(), "Pamuk does not auto-yawn while disabled")
+		_check(not bool(game.get("won")), "Final cat waits for player to place manually")
 
 	await _drop(holder)
 

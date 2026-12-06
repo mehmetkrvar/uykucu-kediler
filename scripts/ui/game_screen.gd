@@ -853,8 +853,8 @@ func _apply_help_settings() -> void:
 				if cv != null:
 					cv.queue_redraw()
 	if board_input != null:
-		board_input.smart_drag = AppSettingsScript.is_smart_drag()
-		board_input.chain_draw = AppSettingsScript.is_chain_draw()
+		board_input.smart_drag = false
+		board_input.chain_draw = false
 		board_input.magnifier_mode = AppSettingsScript.magnifier_mode()
 	_apply_left_handed_layout()
 	_refresh_reader_bar()

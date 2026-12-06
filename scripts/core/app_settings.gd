@@ -27,9 +27,9 @@ const DEFAULT_SHOW_MISTAKES: bool = false
 const DEFAULT_SURE_GLOW: bool = false
 const DEFAULT_BEDTIME_REMINDER: bool = false
 const DEFAULT_BEDTIME_HOUR: int = 22
-const DEFAULT_SMART_DRAG: bool = true
-const DEFAULT_CHAIN_DRAW: bool = true
-const DEFAULT_LAST_CAT_AUTO: bool = true
+const DEFAULT_SMART_DRAG: bool = false
+const DEFAULT_CHAIN_DRAW: bool = false
+const DEFAULT_LAST_CAT_AUTO: bool = false
 const DEFAULT_MAGNIFIER_MODE: int = 2   # 0 = Auto (large boards), 1 = Always, 2 = Off (default)
 const DEFAULT_LANGUAGE: String = ""
 
@@ -137,15 +137,15 @@ static func bedtime_hour() -> int:
 
 
 static func is_smart_drag() -> bool:
-	return _read_bool("smart_drag", DEFAULT_SMART_DRAG)
+	return false
 
 
 static func is_chain_draw() -> bool:
-	return _read_bool("chain_draw", DEFAULT_CHAIN_DRAW)
+	return false
 
 
 static func is_last_cat_auto() -> bool:
-	return _read_bool("last_cat_auto", DEFAULT_LAST_CAT_AUTO)
+	return false
 
 
 static func magnifier_mode() -> int:

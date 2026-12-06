@@ -63,10 +63,7 @@ var left_handed_toggle: Button
 var dyslexia_toggle: Button
 var screen_reader_toggle: Button
 
-# Controls (Day 24: Smart Drag, Chain Draw, Last-Cat Auto, Magnifier)
-var smart_drag_toggle: Button
-var chain_draw_toggle: Button
-var last_cat_auto_toggle: Button
+# Controls (Day 24: Magnifier — default Off)
 var magnifier_buttons: Array[Button] = []   # [Auto, Always, Off]
 
 # Puzzle Assist controls (GDD §15.3)
@@ -344,11 +341,8 @@ func _build_ui() -> void:
 	dyslexia_toggle = _make_toggle_row(acc_sec, "ACC_DYSLEXIA_FONT", "ACC_DYSLEXIA_FONT_DESC", "dyslexia_font", _on_dyslexia_toggled)
 	screen_reader_toggle = _make_toggle_row(acc_sec, "ACC_SCREEN_READER", "ACC_SCREEN_READER_DESC", "screen_reader", _on_screen_reader_toggled)
 
-	# 4b) Controls section (Day 24 — design 4.5)
+	# 4b) Controls section (Day 24: Magnifier)
 	var ctrl_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_CONTROLS")
-	smart_drag_toggle = _make_toggle_row(ctrl_sec, "CTRL_SMART_DRAG", "CTRL_SMART_DRAG_DESC", "smart_drag", _on_smart_drag_toggled)
-	chain_draw_toggle = _make_toggle_row(ctrl_sec, "CTRL_CHAIN_DRAW", "CTRL_CHAIN_DRAW_DESC", "chain_draw", _on_chain_draw_toggled)
-	last_cat_auto_toggle = _make_toggle_row(ctrl_sec, "CTRL_LAST_CAT_AUTO", "CTRL_LAST_CAT_AUTO_DESC", "last_cat_auto", _on_last_cat_auto_toggled)
 
 	var mag_lbl: Label = _make_label("MagnifierLabel", 22, HORIZONTAL_ALIGNMENT_LEFT)
 	_row_titles.append(mag_lbl)
@@ -588,9 +582,6 @@ func _toggle_states() -> Dictionary:
 		"left_handed": AppSettingsScript.is_left_handed(),
 		"dyslexia_font": AppSettingsScript.is_dyslexia_font(),
 		"screen_reader": AppSettingsScript.is_screen_reader(),
-		"smart_drag": AppSettingsScript.is_smart_drag(),
-		"chain_draw": AppSettingsScript.is_chain_draw(),
-		"last_cat_auto": AppSettingsScript.is_last_cat_auto(),
 		"show_mistakes": AppSettingsScript.is_show_mistakes(),
 		"sure_glow": AppSettingsScript.is_sure_glow(),
 	}
@@ -895,24 +886,6 @@ func _on_screen_reader_toggled() -> void:
 func _on_show_mistakes_toggled() -> void:
 	_play_sfx(&"ui_tap")
 	AppSettingsScript.set_show_mistakes(not AppSettingsScript.is_show_mistakes())
-	refresh()
-
-
-func _on_smart_drag_toggled() -> void:
-	_play_sfx(&"ui_tap")
-	AppSettingsScript.set_smart_drag(not AppSettingsScript.is_smart_drag())
-	refresh()
-
-
-func _on_chain_draw_toggled() -> void:
-	_play_sfx(&"ui_tap")
-	AppSettingsScript.set_chain_draw(not AppSettingsScript.is_chain_draw())
-	refresh()
-
-
-func _on_last_cat_auto_toggled() -> void:
-	_play_sfx(&"ui_tap")
-	AppSettingsScript.set_last_cat_auto(not AppSettingsScript.is_last_cat_auto())
 	refresh()
 
 
