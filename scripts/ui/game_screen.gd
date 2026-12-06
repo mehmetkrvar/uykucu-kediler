@@ -12,6 +12,7 @@ const RuleTipScript = preload("res://scripts/ui/rule_tip.gd")
 const RewardsScript = preload("res://scripts/core/rewards.gd")
 const SettingsScreenScript = preload("res://scripts/ui/settings_screen.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
+const LastCatAutoScript = preload("res://scripts/core/last_cat_auto.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -38,7 +39,11 @@ var sleep_progress: SleepProgress
 var reader_bar: PanelContainer
 var reader_label: Label
 var settings_overlay: SettingsScreenScript
+var zoom_reset_button: Button
 var _reader_cell: Vector2i = Vector2i(-1, -1)
+var _last_cat_timer: Timer = null
+var _pending_auto_rect: Rect2i = Rect2i()
+var _pending_auto_cat: CatData = null
 var board_view: BoardView
 var board_input: BoardInput
 var board_state: BoardState
@@ -134,6 +139,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_exiting = true
+	_cancel_last_cat_auto()
 	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
@@ -256,6 +262,7 @@ func _build_ui() -> void:
 	# Center: BoardArea fills the free space; BoardView fits any grid shape inside it.
 	board_area = Panel.new()
 	board_area.name = "BoardArea"
+	board_area.clip_contents = true
 	board_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_stretch_ratio = 2.6
@@ -272,6 +279,26 @@ func _build_ui() -> void:
 	board_input.name = "BoardInput"
 	board_input.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board_area.add_child(board_input)
+
+	# Day 24: subtle "1x" fit pill shown only while pinch-zoomed in.
+	zoom_reset_button = Button.new()
+	zoom_reset_button.name = "ZoomResetButton"
+	zoom_reset_button.custom_minimum_size = Vector2(96.0, 54.0)
+	zoom_reset_button.add_theme_font_size_override("font_size", 21)
+	zoom_reset_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	zoom_reset_button.offset_left = -108.0
+	zoom_reset_button.offset_right = -10.0
+	zoom_reset_button.offset_top = 10.0
+	zoom_reset_button.offset_bottom = 64.0
+	zoom_reset_button.visible = false
+	zoom_reset_button.pressed.connect(_on_zoom_reset_pressed)
+	board_area.add_child(zoom_reset_button)
+
+	_last_cat_timer = Timer.new()
+	_last_cat_timer.name = "LastCatAutoTimer"
+	_last_cat_timer.one_shot = true
+	_last_cat_timer.timeout.connect(_on_last_cat_auto_timeout)
+	add_child(_last_cat_timer)
 
 	# Day 23: live screen-reader cell narration strip (hidden unless settings.screen_reader is on).
 	reader_bar = PanelContainer.new()
@@ -436,6 +463,7 @@ static func _resume_matches(saved: Variant, n: int) -> bool:
 
 
 func _load_level() -> void:
+	_cancel_last_cat_auto()
 	_hide_rule_tip()
 	_reset_cat_moods()
 	_reward = {}
@@ -591,12 +619,17 @@ func _finish_level_setup() -> void:
 	_mark_signature_guest()
 	_apply_help_settings()
 	board_input.setup(board_view)
+	board_input.reset_zoom(false)
+	if zoom_reset_button != null:
+		zoom_reset_button.visible = false
 	board_input.blanket_placed.connect(_on_blanket_placed)
 	board_input.blanket_removed.connect(_on_blanket_removed)
 	board_input.drag_started.connect(_on_drag_started)
 	board_input.drag_cancelled.connect(_on_drag_cancelled)
 	board_input.cat_long_pressed.connect(_on_cat_long_pressed)
 	board_input.long_press_ended.connect(_on_long_press_ended)
+	if not board_input.zoom_changed.is_connected(_on_zoom_changed):
+		board_input.zoom_changed.connect(_on_zoom_changed)
 	if hint_controller != null:
 		hint_controller.setup(self, board_view, board_input, board_state, pamuk_view, hint_button, session)
 	_refresh_cat_states()
@@ -815,6 +848,10 @@ func _apply_help_settings() -> void:
 				var cv: CatView = board_view.cat_view_at(cat.pos)
 				if cv != null:
 					cv.queue_redraw()
+	if board_input != null:
+		board_input.smart_drag = AppSettingsScript.is_smart_drag()
+		board_input.chain_draw = AppSettingsScript.is_chain_draw()
+		board_input.magnifier_mode = AppSettingsScript.magnifier_mode()
 	_apply_left_handed_layout()
 	_refresh_reader_bar()
 
@@ -971,6 +1008,7 @@ func _on_long_press_ended() -> void:
 
 
 func _on_drag_started(_cell: Vector2i) -> void:
+	_cancel_last_cat_auto()
 	_hide_rule_tip()
 	_gesture_pending = true
 
@@ -1024,7 +1062,10 @@ func _on_board_changed() -> void:
 	_refresh_status()
 	_refresh_reader_bar()
 	if solved:
+		_cancel_last_cat_auto()
 		_on_level_solved()
+	else:
+		_schedule_last_cat_auto_if_ready()
 
 
 ## Cat looks follow the rules (design 3.5): sleeping when its blanket fits, restless when it shares a
@@ -1094,6 +1135,7 @@ func _refresh_buttons() -> void:
 
 
 func _on_undo_pressed() -> void:
+	_cancel_last_cat_auto()
 	_hide_rule_tip()
 	if won or undo_stack == null:
 		return
@@ -1137,6 +1179,7 @@ func _on_hint_pressed() -> void:
 
 
 func _on_restart_confirmed() -> void:
+	_cancel_last_cat_auto()
 	_hide_rule_tip()
 	if confirm_popup.visible:
 		confirm_popup.close()
@@ -1160,9 +1203,12 @@ func _on_restart_confirmed() -> void:
 ## Every cell covered and every blanket follows its cat's rule: the cats fall asleep in a wave
 ## from the top-left corner, progress is saved, the level-end scene plays, then the result card opens.
 func _on_level_solved() -> void:
+	_cancel_last_cat_auto()
 	if won:
 		return
 	won = true
+	if board_input != null and board_input.is_zoomed():
+		board_input.reset_zoom(true)
 	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()
@@ -1545,6 +1591,9 @@ func _refresh_texts() -> void:
 	restart_button.text = tr("RESTART")
 	hint_button.text = tr("HINT")
 	debug_complete_button.text = tr("DEBUG_COMPLETE")
+	if zoom_reset_button != null:
+		zoom_reset_button.text = tr("ZOOM_FIT")
+		AppSettingsScript.set_accessible_label(zoom_reset_button, zoom_reset_button.text)
 	AppSettingsScript.set_accessible_label(back_button, back_button.text)
 	AppSettingsScript.set_accessible_label(undo_button, undo_button.text)
 	AppSettingsScript.set_accessible_label(restart_button, restart_button.text)
@@ -1579,6 +1628,9 @@ func _apply_palette() -> void:
 		_set_box_margins(r_box, 16.0, 10.0)
 		reader_bar.add_theme_stylebox_override("panel", r_box)
 		reader_label.add_theme_color_override("font_color", text_col)
+
+	if zoom_reset_button != null:
+		_apply_button_palette(zoom_reset_button, grid_col, border_col, text_col, shadow_col, 12.0)
 
 	# Compact horizontal margins on the 3-button bottom bar keep Turkish labels
 	# comfortably inside 720 px portrait width while matching Palette day/night.
@@ -1755,6 +1807,84 @@ func _on_settings_changed(_key: String) -> void:
 	_refresh_texts()
 	_apply_palette()
 	AppSettingsScript.apply_accessibility_to_tree(self)
+
+
+# --- Day 24: Zoom Reset & Last-Cat Auto ----------------------------------------------------------
+
+func _on_zoom_changed(z: float) -> void:
+	if zoom_reset_button != null:
+		zoom_reset_button.visible = z > 1.05
+
+
+func _on_zoom_reset_pressed() -> void:
+	_play_sfx(&"ui_tap")
+	if board_input != null:
+		board_input.reset_zoom(not AppSettingsScript.is_reduce_motion())
+
+
+func has_pending_last_cat_auto() -> bool:
+	return _last_cat_timer != null and not _last_cat_timer.is_stopped() and _pending_auto_rect.size.x > 0
+
+
+func _cancel_last_cat_auto() -> void:
+	if _last_cat_timer != null:
+		_last_cat_timer.stop()
+	_pending_auto_rect = Rect2i()
+	_pending_auto_cat = null
+
+
+func _schedule_last_cat_auto_if_ready() -> void:
+	_cancel_last_cat_auto()
+	if won or board_state == null or level == null or tutorial != null:
+		return
+	if not AppSettingsScript.is_last_cat_auto():
+		return
+	var info: Dictionary = LastCatAutoScript.find_auto_rect(board_state)
+	if info.is_empty():
+		return
+	_pending_auto_rect = info["rect"] as Rect2i
+	_pending_auto_cat = info["cat"] as CatData
+	_pamuk_yawn_for_last_cat(_pending_auto_cat)
+	if _last_cat_timer != null and _last_cat_timer.is_inside_tree():
+		_last_cat_timer.start(0.18 if AppSettingsScript.is_reduce_motion() else 0.48)
+
+
+func _pamuk_yawn_for_last_cat(cat: CatData) -> void:
+	if pamuk_view == null or board_view == null or cat == null:
+		return
+	var cat_rect_global: Rect2 = _cat_anchor_global(cat.pos)
+	var xform_inv: Transform2D = pamuk_view.get_global_transform_with_canvas().affine_inverse()
+	var cat_center: Vector2 = xform_inv * cat_rect_global.get_center()
+	var bxform: Transform2D = board_view.get_global_transform_with_canvas()
+	var board_local: Rect2 = board_view.layout.board_rect() if board_view.layout != null else Rect2(Vector2.ZERO, board_view.size)
+	var b_top_left: Vector2 = xform_inv * (bxform * board_local.position)
+	var b_bot_right: Vector2 = xform_inv * (bxform * board_local.end)
+	var stand_x: float = b_bot_right.x - 44.0 if cat_center.x < (b_top_left.x + b_bot_right.x) * 0.5 else b_top_left.x + 44.0
+	var stand_y: float = clampf(b_top_left.y - 46.0, 215.0, maxf(215.0, pamuk_view.size.y - 160.0))
+	if board_view.layout != null:
+		pamuk_view.set_cell_size(board_view.layout.cell_size)
+	pamuk_view.yawn_at(Vector2(stand_x, stand_y), cat_center)
+
+
+func _on_last_cat_auto_timeout() -> void:
+	var target_rect: Rect2i = _pending_auto_rect
+	_pending_auto_rect = Rect2i()
+	_pending_auto_cat = null
+	if won or board_state == null or target_rect.size.x <= 0 or not AppSettingsScript.is_last_cat_auto():
+		return
+	var verify: Dictionary = LastCatAutoScript.find_auto_rect(board_state)
+	if verify.is_empty() or (verify["rect"] as Rect2i) != target_rect:
+		return
+	_play_sfx(&"blanket_place")
+	Haptics.thud()
+	_record_daily_event(1)
+	if not is_zen():
+		DailyQuests.record_blanket_placed(target_rect.size.x * target_rect.size.y)
+	_count_move()
+	var removed: Array[Blanket] = board_state.place(target_rect)
+	var placed: Blanket = board_state.blanket_at(target_rect.position)
+	if placed != null and undo_stack != null:
+		undo_stack.record_place(placed, removed)
 
 
 func _on_back_pressed() -> void:

@@ -27,6 +27,10 @@ const DEFAULT_SHOW_MISTAKES: bool = false
 const DEFAULT_SURE_GLOW: bool = false
 const DEFAULT_BEDTIME_REMINDER: bool = false
 const DEFAULT_BEDTIME_HOUR: int = 22
+const DEFAULT_SMART_DRAG: bool = true
+const DEFAULT_CHAIN_DRAW: bool = true
+const DEFAULT_LAST_CAT_AUTO: bool = true
+const DEFAULT_MAGNIFIER_MODE: int = 0   # 0 = Auto (large boards), 1 = Always, 2 = Off
 const DEFAULT_LANGUAGE: String = ""
 
 const LARGE_TEXT_SCALE: float = 1.20
@@ -60,6 +64,10 @@ static func defaults() -> Dictionary:
 		"sure_glow": DEFAULT_SURE_GLOW,
 		"bedtime_reminder": DEFAULT_BEDTIME_REMINDER,
 		"bedtime_hour": DEFAULT_BEDTIME_HOUR,
+		"smart_drag": DEFAULT_SMART_DRAG,
+		"chain_draw": DEFAULT_CHAIN_DRAW,
+		"last_cat_auto": DEFAULT_LAST_CAT_AUTO,
+		"magnifier_mode": DEFAULT_MAGNIFIER_MODE,
 		"language": DEFAULT_LANGUAGE,
 	}
 
@@ -126,6 +134,22 @@ static func is_bedtime_reminder() -> bool:
 
 static func bedtime_hour() -> int:
 	return clampi(_read_int("bedtime_hour", DEFAULT_BEDTIME_HOUR), MIN_BEDTIME_HOUR, MAX_BEDTIME_HOUR)
+
+
+static func is_smart_drag() -> bool:
+	return _read_bool("smart_drag", DEFAULT_SMART_DRAG)
+
+
+static func is_chain_draw() -> bool:
+	return _read_bool("chain_draw", DEFAULT_CHAIN_DRAW)
+
+
+static func is_last_cat_auto() -> bool:
+	return _read_bool("last_cat_auto", DEFAULT_LAST_CAT_AUTO)
+
+
+static func magnifier_mode() -> int:
+	return clampi(_read_int("magnifier_mode", DEFAULT_MAGNIFIER_MODE), 0, 2)
 
 
 static func saved_language() -> String:
@@ -239,6 +263,27 @@ static func set_bedtime_hour(hour: int) -> void:
 	var h: int = clampi(hour, MIN_BEDTIME_HOUR, MAX_BEDTIME_HOUR)
 	_write("bedtime_hour", h)
 	_notify("bedtime_hour")
+
+
+static func set_smart_drag(on: bool) -> void:
+	_write("smart_drag", on)
+	_notify("smart_drag")
+
+
+static func set_chain_draw(on: bool) -> void:
+	_write("chain_draw", on)
+	_notify("chain_draw")
+
+
+static func set_last_cat_auto(on: bool) -> void:
+	_write("last_cat_auto", on)
+	_notify("last_cat_auto")
+
+
+static func set_magnifier_mode(mode: int) -> void:
+	var m: int = clampi(mode, 0, 2)
+	_write("magnifier_mode", m)
+	_notify("magnifier_mode")
 
 
 ## Sets language to "tr", "en", or "" (device default) and switches TranslationServer immediately.

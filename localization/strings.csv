@@ -551,3 +551,14 @@ READER_STATE_WAITING,awake,uyanık
 READER_STATE_RESTLESS,restless,huzursuz
 READER_STATE_SLEEPING,asleep,uyuyor
 READER_BOARD_SIZE,%d by %d board,%d × %d tahta
+SETTINGS_SEC_CONTROLS,Controls,Kontroller
+CTRL_SMART_DRAG,Smart Drag,Akıllı Sürükleme
+CTRL_SMART_DRAG_DESC,"Dragging from a cat gently snaps to rectangles matching its size and shape.","Bir kediden sürüklerken sayısı ve şekline uyan en yakın dikdörtgene oturur."
+CTRL_CHAIN_DRAW,Chain Draw,Zincir Çizim
+CTRL_CHAIN_DRAW_DESC,"Hold briefly at the right size to place and keep drawing without lifting.","Doğru boyutta kısaca bekletince battaniye serilir; parmağı kaldırmadan devam edilir."
+CTRL_LAST_CAT_AUTO,Last-Cat Auto,Son Kedi Otomatiği
+CTRL_LAST_CAT_AUTO_DESC,"Automatically tucks in the final awake cat when only its exact rectangle remains.","Tek uyanık kedi ve yalnızca onun dikdörtgeni kaldığında kendiliğinden serer."
+CTRL_MAGNIFIER,Magnifier,Büyüteç
+CTRL_MAGNIFIER_DESC,"Zooms the cells under your finger on large boards (or always for easy reading).","Büyük tahtalarda (veya her zaman) parmağın altındaki kareleri büyütür."
+CTRL_MAGNIFIER_ALWAYS,Always,Her Zaman
+ZOOM_FIT,1× Fit,1× Sığdır

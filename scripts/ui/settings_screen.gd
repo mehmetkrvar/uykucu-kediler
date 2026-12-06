@@ -63,6 +63,12 @@ var left_handed_toggle: Button
 var dyslexia_toggle: Button
 var screen_reader_toggle: Button
 
+# Controls (Day 24: Smart Drag, Chain Draw, Last-Cat Auto, Magnifier)
+var smart_drag_toggle: Button
+var chain_draw_toggle: Button
+var last_cat_auto_toggle: Button
+var magnifier_buttons: Array[Button] = []   # [Auto, Always, Off]
+
 # Puzzle Assist controls (GDD §15.3)
 var assist_note_label: Label
 var show_mistakes_toggle: Button
@@ -338,6 +344,38 @@ func _build_ui() -> void:
 	dyslexia_toggle = _make_toggle_row(acc_sec, "ACC_DYSLEXIA_FONT", "ACC_DYSLEXIA_FONT_DESC", "dyslexia_font", _on_dyslexia_toggled)
 	screen_reader_toggle = _make_toggle_row(acc_sec, "ACC_SCREEN_READER", "ACC_SCREEN_READER_DESC", "screen_reader", _on_screen_reader_toggled)
 
+	# 4b) Controls section (Day 24 — design 4.5)
+	var ctrl_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_CONTROLS")
+	smart_drag_toggle = _make_toggle_row(ctrl_sec, "CTRL_SMART_DRAG", "CTRL_SMART_DRAG_DESC", "smart_drag", _on_smart_drag_toggled)
+	chain_draw_toggle = _make_toggle_row(ctrl_sec, "CTRL_CHAIN_DRAW", "CTRL_CHAIN_DRAW_DESC", "chain_draw", _on_chain_draw_toggled)
+	last_cat_auto_toggle = _make_toggle_row(ctrl_sec, "CTRL_LAST_CAT_AUTO", "CTRL_LAST_CAT_AUTO_DESC", "last_cat_auto", _on_last_cat_auto_toggled)
+
+	var mag_lbl: Label = _make_label("MagnifierLabel", 22, HORIZONTAL_ALIGNMENT_LEFT)
+	_row_titles.append(mag_lbl)
+	_row_title_keys[mag_lbl] = "CTRL_MAGNIFIER"
+	ctrl_sec.add_child(mag_lbl)
+
+	var mag_desc: Label = _make_label("MagnifierDesc", 18, HORIZONTAL_ALIGNMENT_LEFT)
+	mag_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_row_subs.append(mag_desc)
+	_row_sub_keys[mag_desc] = "CTRL_MAGNIFIER_DESC"
+	ctrl_sec.add_child(mag_desc)
+
+	var mag_row: HBoxContainer = HBoxContainer.new()
+	mag_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mag_row.add_theme_constant_override("separation", 10)
+	ctrl_sec.add_child(mag_row)
+	magnifier_buttons.clear()
+	for m_idx: int in range(3):
+		var mb: Button = Button.new()
+		mb.name = "MagnifierMode_%d" % m_idx
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.custom_minimum_size = Vector2(0.0, 56.0)
+		mb.add_theme_font_size_override("font_size", 20)
+		mb.pressed.connect(_on_magnifier_mode_pressed.bind(m_idx))
+		mag_row.add_child(mb)
+		magnifier_buttons.append(mb)
+
 	# 5) Puzzle Assists section (GDD §15.3)
 	var assist_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_ASSISTS")
 	assist_note_label = _make_label("AssistNote", 19, HORIZONTAL_ALIGNMENT_LEFT)
@@ -506,6 +544,11 @@ func _refresh_texts() -> void:
 		night_buttons[i].text = tr(night_keys[i])
 		AppSettingsScript.set_accessible_label(night_buttons[i], tr("NIGHT_THEME") + ": " + night_buttons[i].text)
 
+	var mag_keys: Array[String] = ["NIGHT_AUTO", "CTRL_MAGNIFIER_ALWAYS", "NIGHT_OFF"]
+	for i: int in range(mini(magnifier_buttons.size(), mag_keys.size())):
+		magnifier_buttons[i].text = tr(mag_keys[i])
+		AppSettingsScript.set_accessible_label(magnifier_buttons[i], tr("CTRL_MAGNIFIER") + ": " + magnifier_buttons[i].text)
+
 	bedtime_preview_label.text = tr("SETTINGS_BEDTIME_QUOTE")
 	reset_button.text = tr("SETTINGS_RESET")
 	version_label.text = "%s · v1.0" % tr("TITLE")
@@ -545,6 +588,9 @@ func _toggle_states() -> Dictionary:
 		"left_handed": AppSettingsScript.is_left_handed(),
 		"dyslexia_font": AppSettingsScript.is_dyslexia_font(),
 		"screen_reader": AppSettingsScript.is_screen_reader(),
+		"smart_drag": AppSettingsScript.is_smart_drag(),
+		"chain_draw": AppSettingsScript.is_chain_draw(),
+		"last_cat_auto": AppSettingsScript.is_last_cat_auto(),
 		"show_mistakes": AppSettingsScript.is_show_mistakes(),
 		"sure_glow": AppSettingsScript.is_sure_glow(),
 	}
@@ -620,6 +666,19 @@ func _apply_palette() -> void:
 			night_buttons[i],
 			lav if sel else idle_fill,
 			lav.darkened(0.16) if sel else card_border,
+			active_text if sel else text_col,
+			shadow,
+			18
+		)
+
+	# Magnifier Mode 3-way buttons
+	var cur_mag: int = AppSettingsScript.magnifier_mode()
+	for i: int in range(magnifier_buttons.size()):
+		var sel: bool = i == cur_mag
+		_style_button(
+			magnifier_buttons[i],
+			sky if sel else idle_fill,
+			sky.darkened(0.16) if sel else card_border,
 			active_text if sel else text_col,
 			shadow,
 			18
@@ -836,6 +895,30 @@ func _on_screen_reader_toggled() -> void:
 func _on_show_mistakes_toggled() -> void:
 	_play_sfx(&"ui_tap")
 	AppSettingsScript.set_show_mistakes(not AppSettingsScript.is_show_mistakes())
+	refresh()
+
+
+func _on_smart_drag_toggled() -> void:
+	_play_sfx(&"ui_tap")
+	AppSettingsScript.set_smart_drag(not AppSettingsScript.is_smart_drag())
+	refresh()
+
+
+func _on_chain_draw_toggled() -> void:
+	_play_sfx(&"ui_tap")
+	AppSettingsScript.set_chain_draw(not AppSettingsScript.is_chain_draw())
+	refresh()
+
+
+func _on_last_cat_auto_toggled() -> void:
+	_play_sfx(&"ui_tap")
+	AppSettingsScript.set_last_cat_auto(not AppSettingsScript.is_last_cat_auto())
+	refresh()
+
+
+func _on_magnifier_mode_pressed(mode_idx: int) -> void:
+	_play_sfx(&"ui_tap")
+	AppSettingsScript.set_magnifier_mode(mode_idx)
 	refresh()
 
 

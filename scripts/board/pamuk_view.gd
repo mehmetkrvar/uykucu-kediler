@@ -81,6 +81,11 @@ var _bubble_shown: bool = false
 var _bubble_alpha: float = 0.0
 var _paragraph: TextParagraph = TextParagraph.new()
 var _layout_width: float = -1.0
+## Day 24 (design 4.5c): cozy yawn animation when last-cat auto-tucks the final cat.
+var _yawning: bool = false
+var _yawn_elapsed: float = 0.0
+var _yawn_amount: float = 0.0
+const YAWN_DURATION_SEC: float = 0.95
 
 
 func _init() -> void:
@@ -225,9 +230,28 @@ func say(text: String) -> void:
 	queue_redraw()
 
 
+## Day 24 (design 4.5c): Pamuk peeks beside the last awake cat and lets out a cozy yawn.
+func yawn_at(target_local: Vector2, look_at_local: Vector2) -> void:
+	_speech_text = ""
+	_bubble_shown = false
+	_bubble_alpha = 0.0
+	_yawning = true
+	_yawn_elapsed = 0.0
+	_yawn_amount = 0.85 if _should_reduce_motion() else 0.01
+	walk_to(target_local, look_at_local)
+	_sync_processing()
+	queue_redraw()
+
+
+func is_yawning() -> bool:
+	return _yawning
+
+
 ## Hides Pamuk and its speech bubble (walks/fades out; instant with reduce_motion).
 ## Cancels any active walk so arrived is not emitted afterwards.
 func hide_pamuk() -> void:
+	_yawning = false
+	_yawn_amount = 0.0
 	_shown = false
 	_walking = false
 	_entering_reduce = false
@@ -367,6 +391,16 @@ func _process(delta: float) -> void:
 			_bubble_alpha = minf(1.0, _bubble_alpha + dt / BUBBLE_FADE_SEC)
 		dirty = true
 
+	if _yawning:
+		_yawn_elapsed += dt
+		if _yawn_elapsed >= YAWN_DURATION_SEC:
+			_yawning = false
+			_yawn_amount = 0.0
+		else:
+			var yu: float = clampf(_yawn_elapsed / YAWN_DURATION_SEC, 0.0, 1.0)
+			_yawn_amount = sin(yu * PI)
+		dirty = true
+
 	if dirty:
 		queue_redraw()
 	_sync_processing()
@@ -378,7 +412,7 @@ func _process(delta: float) -> void:
 func _should_process() -> bool:
 	if not is_inside_tree():
 		return false
-	if _walking or _entering_reduce or _hiding:
+	if _walking or _entering_reduce or _hiding or _yawning:
 		return true
 	if _shown:
 		if _alpha < 0.999:
@@ -808,16 +842,24 @@ func _draw_pamuk_head(
 	])
 	draw_colored_polygon(nose_pts, Color(0.92, 0.56, 0.63, a))
 
-	# Cozy gentle :3 kitty mouth.
+	# Cozy gentle :3 kitty mouth (or sleepy pink oval yawn during last-cat auto).
 	var mouth_r: float = nose_w * 0.96
 	var mouth_y: float = nose_y + nose_h * 0.64
 	var mouth_w: float = maxf(lw * 0.70, 1.4)
-	var left_m: PackedVector2Array = PackedVector2Array()
-	_append_ellipse_arc(left_m, Vector2(fc.x - mouth_r, mouth_y), mouth_r, mouth_r * 0.78, 0.15, PI - 0.2, 8)
-	var right_m: PackedVector2Array = PackedVector2Array()
-	_append_ellipse_arc(right_m, Vector2(fc.x + mouth_r, mouth_y), mouth_r, mouth_r * 0.78, 0.2, PI - 0.15, 8)
-	draw_polyline(left_m, out_col, mouth_w, true)
-	draw_polyline(right_m, out_col, mouth_w, true)
+	if _yawn_amount > 0.08:
+		var y_rx: float = maxf(nose_w * 0.95 * _yawn_amount, 2.2)
+		var y_ry: float = maxf(ry * 0.22 * _yawn_amount, 2.8)
+		var y_c: Vector2 = Vector2(fc.x, mouth_y + y_ry * 0.55)
+		var yawn_pts: PackedVector2Array = _ellipse_points(y_c, y_rx, y_ry, 16)
+		draw_colored_polygon(yawn_pts, Color(0.86, 0.45, 0.53, a))
+		draw_polyline(_close_polyline(yawn_pts), out_col, mouth_w, true)
+	else:
+		var left_m: PackedVector2Array = PackedVector2Array()
+		_append_ellipse_arc(left_m, Vector2(fc.x - mouth_r, mouth_y), mouth_r, mouth_r * 0.78, 0.15, PI - 0.2, 8)
+		var right_m: PackedVector2Array = PackedVector2Array()
+		_append_ellipse_arc(right_m, Vector2(fc.x + mouth_r, mouth_y), mouth_r, mouth_r * 0.78, 0.2, PI - 0.15, 8)
+		draw_polyline(left_m, out_col, mouth_w, true)
+		draw_polyline(right_m, out_col, mouth_w, true)
 
 
 func _draw_speech_bubble(s: float, is_night: bool, alpha: float) -> void:

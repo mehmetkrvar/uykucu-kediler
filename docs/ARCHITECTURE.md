@@ -2104,3 +2104,33 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
 ## Tests
 - `tests/test_day23_core.gd`: `AppSettings` persistence, clamping, live Audio/Palette/Locale sync, reset to defaults, idempotent tree accessibility scaling & dyslexia font, board cell narration TR/EN, `Haptics.amplitude_scale`, `LocaleUtil` helpers, and full `localization/strings.csv` EN/TR integrity audit.
 - `tests/test_day23_screens.gd`: `SettingsScreen` modal + standalone flows, live TR ↔ EN switching, live Night Mode, live Left-Handed mirroring on `MainMenu` & `GameScreen`, live `high_contrast_grid` / `show_mistakes` / `sure_glow` / `screen_reader` + cursor traversal on `GameScreen`, Android back closing modal, and zero layout overlap on `720x1280` (including with `large_text = true`).
+
+---
+
+# Day 24 — Smart Drag, Chain Draw, Last-Cat Auto, Magnifier & Pinch Zoom (Design 4.5–4.6)
+
+## `res://scripts/core/drag_logic.gd` — Smart Drag Magnet (Design 4.5a)
+- Opt-in `smart_drag: bool = false` (standalone default preserves raw-drag tests; `GameScreen` enables from `AppSettings.is_smart_drag()`, saved default `true`).
+- When dragging from a numbered non-mystery, non-sleepy cat (`number > 1`), precomputes legal candidate rectangles matching `KindRules.area_ok` + `KindRules.shape_ok` + `state.can_place` + single cat — never reads `level.solution`.
+- `update_with_bias(cell, pointer_bias)` magnetically snaps `rect()` (`snapped = true`) to the closest matching candidate in the drag direction, falling back to `raw_rect()` when dragged far away.
+
+## `res://scripts/core/last_cat_auto.gd` — `class_name LastCatAuto extends RefCounted` (Design 4.5c)
+- `static func find_auto_rect(state: BoardState) -> Dictionary`: returns `{"cat": CatData, "rect": Rect2i}` iff all placed blankets are valid (`Verdict.OK`), exactly 1 cat remains uncovered (`cats.size() >= 2`), all remaining uncovered playable cells form a single solid rectangle `R`, and placing `R` passes `RuleChecker.is_solved` (covering every special kind rule). Never reads `level.solution`.
+- `GameScreen` schedules a short cozy timer (`0.48 s`, `0.18 s` with `reduce_motion`, skipped on tutorial levels `1..5`), triggers `PamukView.yawn_at(...)` toward the last cat, and cancels cleanly if the player starts dragging, undoes, or restarts.
+
+## `res://scripts/core/board_zoom.gd` — `class_name BoardZoom extends RefCounted` (Design 4.5e)
+- Pinch-zoom (`MIN_ZOOM = 1.0` .. `MAX_ZOOM = 2.6`) + pan clamping (`apply_pinch`, `set_zoom_at`, `apply_pan_delta`, `reset`, `is_zoomed`).
+- `BoardView.set_camera(z, pan)` / `reset_camera(animated)` transform the board inside clipped `BoardArea` (`clip_contents = true`).
+- `BoardInput` tracks multi-touch `_touches`: second finger cancels active drag (`drag_cancelled`) and enters pinch/pan; double-tapping an empty cell or margin while zoomed resets smoothly to `1x`; `GameScreen` shows a compact `1× Fit` (`ZOOM_FIT`) pill while zoomed.
+
+## `res://scripts/board/board_magnifier.gd` — `class_name BoardMagnifier extends Control` (Design 4.5d, 4.6, 20)
+- Pure CanvasItem vector loupe (`196 × 196 px`, renders cells at `max(cell_size * 1.85, 84 px)` with crisp grid lines, obstacles, blankets, live drag preview, cats, and enlarged number badges) floating above the finger (auto-shifts near top/side edges).
+- Controlled by `AppSettings.magnifier_mode()` (`0 = Auto` when `BoardLayout.needs_magnifier`, `1 = Always`, `2 = Off`).
+
+## Chain Draw & Settings
+- `BoardInput.chain_draw` (enabled from `AppSettings.is_chain_draw()`, default `true`): holding a `CORRECT` drag for `0.55 s` places the blanket and lets the player slide into the next empty cell without lifting their finger (lifting right after chain-place does not tap-remove).
+- `SettingsScreen` adds a **Controls** card (`smart_drag`, `chain_draw`, `last_cat_auto`, `magnifier_mode` 3-way selector), live-synced to `GameScreen`.
+
+## Tests
+- `tests/test_day24_core.gd`: Smart Drag snapping for normal/box/long cats, no-spoiler fairness, fallback on far drag; `LastCatAuto` detection on normal/special/non-rect/invalid boards; `BoardZoom` pinch math, pan clamping, and reset; Day 24 `AppSettings` persistence & clamping.
+- `tests/test_day24_screens.gd`: `BoardInput` Smart Drag, Chain Draw hold-to-place & continuous slide, `BoardMagnifier` Auto (large vs small board) / Always / Off modes, two-finger pinch zoom & double-tap empty reset, `GameScreen` Last-Cat Auto + Pamuk yawn + `1× Fit` pill, and `SettingsScreen` Controls card live sync.

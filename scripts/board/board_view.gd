@@ -212,6 +212,8 @@ var _room_effects: RoomEffectsScript = null
 var _fx_effect: StringName = &""
 var _fx_rect: Rect2 = Rect2()
 var _fx_cell_size: float = 0.0
+var _camera_tween: Tween = null
+var _camera_active: bool = false
 
 
 func _init() -> void:
@@ -248,6 +250,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	set_process(false)
+	_kill_camera_tween()
 	if _mistake_timer != null:
 		_mistake_timer.stop()
 	if state != null and state.changed.is_connected(_on_state_changed):
@@ -523,6 +526,37 @@ func cell_center_local(c: Vector2i) -> Vector2:
 	if layout == null:
 		return Vector2.ZERO
 	return layout.cell_rect(c).get_center()
+
+
+## Day 24 (design 4.5e): applies pinch-zoom scale & pan offset cleanly inside BoardArea.
+func set_camera(z: float, pan: Vector2) -> void:
+	_kill_camera_tween()
+	_camera_active = z > 1.01
+	pivot_offset = Vector2.ZERO
+	scale = Vector2(z, z)
+	position = pan if _camera_active else Vector2.ZERO
+
+
+## Resets BoardView back to 1x fitted view (smoothly unless reduce_motion or animated=false).
+func reset_camera(animated: bool = true) -> void:
+	_kill_camera_tween()
+	_camera_active = false
+	pivot_offset = Vector2.ZERO
+	if not animated or _should_reduce_motion() or not is_inside_tree():
+		scale = Vector2.ONE
+		position = Vector2.ZERO
+		return
+	_camera_tween = create_tween()
+	_camera_tween.set_parallel(true)
+	_camera_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_camera_tween.tween_property(self, "scale", Vector2.ONE, 0.18)
+	_camera_tween.tween_property(self, "position", Vector2.ZERO, 0.18)
+
+
+func _kill_camera_tween() -> void:
+	if _camera_tween != null and _camera_tween.is_valid():
+		_camera_tween.kill()
+	_camera_tween = null
 
 
 func _on_resized() -> void:
