@@ -233,6 +233,18 @@ func _test_freezes() -> void:
 	_check(buy != null and not buy.disabled, "buy freeze enabled with 250 fish")
 	if buy != null:
 		buy.pressed.emit()
+	var confirm: ConfirmPopup = screen.get("freeze_confirm") as ConfirmPopup
+	_check(confirm != null and confirm.visible and int(_gs.get("fish")) == 250,
+		"buying a freeze asks first (nothing spent yet)")
+	if confirm != null:
+		confirm.cancelled.emit()
+		confirm.close()
+	_check(int(_gs.get("fish")) == 250 and DailyPuzzle.freezes_owned() == 2, "cancel keeps fish and freezes")
+	if buy != null:
+		buy.pressed.emit()
+	if confirm != null:
+		confirm.confirmed.emit()
+		confirm.close()
 	_check(int(_gs.get("fish")) == 50, "buying a freeze costs 200 fish (%d)" % int(_gs.get("fish")))
 	_check(DailyPuzzle.freezes_owned() == 3, "freezes owned 3 after buying")
 	_check(owned != null and owned.text == "Extra freezes: 3", "owned label refreshed (%s)" % (owned.text if owned else ""))

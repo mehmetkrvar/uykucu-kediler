@@ -2134,3 +2134,48 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
 ## Tests
 - `tests/test_day24_core.gd`: Smart Drag snapping for normal/box/long cats, no-spoiler fairness, fallback on far drag; `LastCatAuto` detection on normal/special/non-rect/invalid boards; `BoardZoom` pinch math, pan clamping, and reset; Day 24 `AppSettings` persistence & clamping.
 - `tests/test_day24_screens.gd`: `BoardInput` Smart Drag, Chain Draw hold-to-place & continuous slide, `BoardMagnifier` Auto (large vs small board) / Always / Off modes, two-finger pinch zoom & double-tap empty reset, `GameScreen` Last-Cat Auto + Pamuk yawn + `1× Fit` pill, and `SettingsScreen` Controls card live sync.
+
+---
+
+# Day 24 review fixes
+
+## `res://scripts/core/feature_unlocks.gd` — `class_name FeatureUnlocks` (design 22.2 - 22.4)
+- Menu features open level by level (GameState.current_level, the level behind PLAY): `QUESTS = 6`, `CAT_HOUSE = 41`,
+  `PAJAMA = 61` (Daily Puzzle 21 and Zen 31 keep their own constants). `is_unlocked(feature, level)`,
+  `unlock_level(feature)`, `finish_level(feature)` (= unlock - 1, for "Opens after level N").
+- MainMenu: locked Cat House / Quests / Pajama buttons stay visible at `LOCKED_ALPHA` (their dots hidden); a tap plays
+  ui_tap and shows the `LockToast` pill above Play with `FEATURE_LOCKED` ("Opens after level %d" / "%d. bölümü
+  bitirince açılır"), spoken when the screen reader is on. `last_lock_message` for tests.
+- `CatHouseCatalog.BEDROOM_UNLOCK_LEVEL` 25 -> 101 (the house itself opens at 41; the Comfort 30 path and the
+  250-fish purchase are unchanged).
+
+## Daily Quests
+- `pet_cat` / `buy_item` need `FeatureUnlocks.CAT_HOUSE`, `pajama_2` needs `FeatureUnlocks.PAJAMA`.
+- `routine_1` has `need_evening`: offered only when the day's quests are made between `ROUTINE_QUEST_FROM_HOUR`
+  (18:00) and 06:00 (`is_routine_quest_hour()`, SleepRoutine.current_hour, honours Palette.hour_override).
+
+## Pajama Party: only kinds the player has met
+- `feature_mask(player_level)` bits `FEATURE_OBSTACLES` (LevelPlan.OBSTACLE_START), `FEATURE_MYSTERY`, `FEATURE_BOX`,
+  `FEATURE_LONG` (LevelPlan.intro_level); `FULL_MASK = 15`; `current_feature_mask()`; `stage_spec_for(stage, mask)`.
+- `params / build / cache_path / level_id` take `mask` (default FULL_MASK = the old seed, id and file, unchanged). A
+  reduced mask adds `:f<mask>` to the seed and `_f<mask>` to the level id and cache file, so a saved board never
+  resumes on a different board. `load_level(week, stage, mask = -1)` uses the current player's mask.
+
+## Bonus Nights after the shipped rooms (design 23, v1.0)
+- `Rooms.RELEASED_ROOMS = 9`, `released_levels()` (450), `is_bonus_night(n)`, `bonus_night_number(n)`,
+  `display_index(n)` (Kyoto = 8 for Bonus Nights). `room_index(n)` is unchanged and still drives level generation,
+  so every level number is the same board on every device (rule 3); only the look changes.
+- GameScreen uses `display_index` for music, room look, signature guest look, intro card art and the good-night
+  scene. A Bonus Night finale (500, 550, ...) shows no owner or signature card, does not mark the unshipped room's
+  signature cat or album cat, titles "Level N · Bonus Night" and heads the result card with `BONUS_NIGHT_DONE`.
+  When an update ships the next room, raising RELEASED_ROOMS turns those levels into that room (its signature cats
+  can then be granted for finales already passed).
+- MainMenu room card: `BONUS_NIGHT_ROOM` ("Kyoto House · Bonus Night"), vignette Kyoto fully furnished.
+
+## Daily screen
+- Buying a streak freeze opens a `ConfirmPopup` (`freeze_confirm`, `DAILY_FREEZE_CONFIRM`); fish are spent only on Yes.
+  Android back while it is open cancels the popup instead of leaving the screen.
+
+## Tests
+- `tests/test_day24_fixes.gd`; `test_cat_house.gd` (bedroom level via the constant), `test_day22_core.gd` (cache path
+  with the current mask), `test_daily_screen.gd` (freeze confirm, cancel keeps fish).

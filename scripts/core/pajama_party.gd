@@ -17,6 +17,17 @@ const MAX_ATTEMPTS: int = 16
 
 static var cache_dir: String = "user://levels/pajama/"
 
+## Day 24 fix: stages only use what the player has already met in the journey (obstacles from level 56,
+## mystery 106, box 206, long 306). Bit set of allowed features; FULL_MASK = the stage as designed.
+## A reduced mask gets its own seed, level id and cache file, so a board in progress never meets a
+## different board after the player meets a new kind mid-week.
+const FEATURE_OBSTACLES: int = 1
+const FEATURE_MYSTERY: int = 2
+const FEATURE_BOX: int = 4
+const FEATURE_LONG: int = 8
+const FULL_MASK: int = 15
+const _KIND_BITS: Dictionary = {"mystery": FEATURE_MYSTERY, "box": FEATURE_BOX, "long": FEATURE_LONG}
+
 const _STAGE_SPECS: Array[Dictionary] = [
 	{"name_key": "PAJAMA_STAGE_1", "w": 6, "h": 6, "tier": 2, "obstacles": 1, "kinds": {}, "shape": ""},
 	{"name_key": "PAJAMA_STAGE_2", "w": 6, "h": 7, "tier": 3, "obstacles": 0, "kinds": {"box": 1}, "shape": ""},
@@ -40,6 +51,43 @@ static func current_week(today: String = "") -> String:
 	return DailyPuzzle.week_monday(date)
 
 
+## Allowed features for a player whose current_level is `player_level` (< 0: everything).
+static func feature_mask(player_level: int) -> int:
+	if player_level < 0:
+		return FULL_MASK
+	var mask: int = 0
+	if player_level >= LevelPlan.OBSTACLE_START:
+		mask |= FEATURE_OBSTACLES
+	for kind: String in _KIND_BITS.keys():
+		var intro: int = LevelPlan.intro_level(kind)
+		if intro > 0 and player_level >= intro:
+			mask |= int(_KIND_BITS[kind])
+	return mask
+
+
+## Mask for the player behind PLAY now (GameState.current_level).
+static func current_feature_mask() -> int:
+	var gs: Node = null
+	var loop: MainLoop = Engine.get_main_loop()
+	if loop is SceneTree and (loop as SceneTree).root != null:
+		gs = (loop as SceneTree).root.get_node_or_null(^"GameState")
+	return feature_mask(int(gs.get("current_level")) if gs != null else -1)
+
+
+## stage_spec with obstacles and kinds the mask does not allow removed.
+static func stage_spec_for(stage: int, mask: int) -> Dictionary:
+	var spec: Dictionary = stage_spec(stage)
+	if (mask & FEATURE_OBSTACLES) == 0:
+		spec["obstacles"] = 0
+	var kinds: Dictionary = {}
+	for k: Variant in (spec["kinds"] as Dictionary).keys():
+		var bit: int = int(_KIND_BITS.get(str(k), 0))
+		if bit == 0 or (mask & bit) != 0:
+			kinds[k] = (spec["kinds"] as Dictionary)[k]
+	spec["kinds"] = kinds
+	return spec
+
+
 static func stage_spec(stage: int) -> Dictionary:
 	var idx: int = clampi(stage, 0, STAGE_COUNT - 1)
 	var src: Dictionary = _STAGE_SPECS[idx]
@@ -58,8 +106,9 @@ static func stage_name_key(stage: int) -> String:
 	return str(stage_spec(stage)["name_key"])
 
 
-static func level_id(week: String, stage: int) -> String:
-	return "pajama_%s_%d" % [week, clampi(stage, 0, STAGE_COUNT - 1)]
+static func level_id(week: String, stage: int, mask: int = FULL_MASK) -> String:
+	var base: String = "pajama_%s_%d" % [week, clampi(stage, 0, STAGE_COUNT - 1)]
+	return base if mask == FULL_MASK else "%s_f%d" % [base, mask]
 
 
 static func pattern_for_week(week: String) -> String:
@@ -67,14 +116,17 @@ static func pattern_for_week(week: String) -> String:
 	return _WEEK_PATTERNS[posmod(h, _WEEK_PATTERNS.size())]
 
 
-static func params(week: String, stage: int, attempt: int = 0) -> GenParams:
-	var spec: Dictionary = stage_spec(stage)
+static func params(week: String, stage: int, attempt: int = 0, mask: int = FULL_MASK) -> GenParams:
+	var spec: Dictionary = stage_spec_for(stage, mask)
 	var p: GenParams = GenParams.new()
-	p.seed = LevelPlan.fnv1a_32("pajama:%s:%d:%d" % [week, stage, attempt])
+	var seed_key: String = "pajama:%s:%d:%d" % [week, stage, attempt]
+	if mask != FULL_MASK:
+		seed_key += ":f%d" % mask
+	p.seed = LevelPlan.fnv1a_32(seed_key)
 	p.width = int(spec["w"])
 	p.height = int(spec["h"])
 	p.tier = int(spec["tier"])
-	p.id = level_id(week, stage)
+	p.id = level_id(week, stage, mask)
 	p.obstacles = int(spec["obstacles"])
 	p.kinds = (spec["kinds"] as Dictionary).duplicate()
 	p.min_area = LevelPlan.DEFAULT_MIN_AREA
@@ -86,7 +138,7 @@ static func params(week: String, stage: int, attempt: int = 0) -> GenParams:
 
 
 ## Deterministically generates the weekly Pajama Party board for (week, stage).
-static func build(week: String, stage: int) -> LevelData:
+static func build(week: String, stage: int, mask: int = FULL_MASK) -> LevelData:
 	var idx: int = clampi(stage, 0, STAGE_COUNT - 1)
 	var spec: Dictionary = stage_spec(idx)
 	var target_score: float = Difficulty.score_for_tier_q(4 * int(spec["tier"]))
@@ -96,7 +148,7 @@ static func build(week: String, stage: int) -> LevelData:
 	var spare_dist: float = INF
 
 	for attempt: int in range(MAX_ATTEMPTS):
-		var p: GenParams = params(week, idx, attempt)
+		var p: GenParams = params(week, idx, attempt, mask)
 		if attempt >= MAX_ATTEMPTS - 4:
 			p.require_kind_relevance = false
 			p.max_attempts = 400
@@ -109,7 +161,7 @@ static func build(week: String, stage: int) -> LevelData:
 		var m: Dictionary = Difficulty.measure(lvl)
 		if not bool(m.get("solvable", false)):
 			continue
-		lvl.id = level_id(week, idx)
+		lvl.id = level_id(week, idx, mask)
 		lvl.tier = clampi(int(m.get("tier", 1)), 1, 10)
 		lvl.tag = "pajama"
 		var score: float = float(m.get("score", 0.0))
@@ -127,21 +179,24 @@ static func build(week: String, stage: int) -> LevelData:
 	return best if best != null else spare
 
 
-static func cache_path(week: String, stage: int) -> String:
-	return cache_dir.path_join("%s_%d.json" % [week, clampi(stage, 0, STAGE_COUNT - 1)])
+static func cache_path(week: String, stage: int, mask: int = FULL_MASK) -> String:
+	var suffix: String = "" if mask == FULL_MASK else "_f%d" % mask
+	return cache_dir.path_join("%s_%d%s.json" % [week, clampi(stage, 0, STAGE_COUNT - 1), suffix])
 
 
-static func load_level(week: String, stage: int) -> LevelData:
+## The week's stage for the current player (features they have met; mask < 0 = current_feature_mask()).
+static func load_level(week: String, stage: int, mask: int = -1) -> LevelData:
 	var w: String = week if not week.is_empty() else current_week()
 	var idx: int = clampi(stage, 0, STAGE_COUNT - 1)
+	var m: int = mask if mask >= 0 else current_feature_mask()
 	LevelRepository._build_mutex.lock()
-	var cached: LevelData = _load_cached(w, idx)
+	var cached: LevelData = _load_cached(w, idx, m)
 	if cached != null:
 		LevelRepository._build_mutex.unlock()
 		return cached
-	var built: LevelData = build(w, idx)
+	var built: LevelData = build(w, idx, m)
 	if built != null:
-		_write_cache(w, idx, built)
+		_write_cache(w, idx, built, m)
 	LevelRepository._build_mutex.unlock()
 	return built
 
@@ -299,8 +354,8 @@ static func clear_board(week: String = "") -> void:
 
 # --- Cache & internals ------------------------------------------------------------------------------
 
-static func _load_cached(week: String, stage: int) -> LevelData:
-	var path: String = cache_path(week, stage)
+static func _load_cached(week: String, stage: int, mask: int = FULL_MASK) -> LevelData:
+	var path: String = cache_path(week, stage, mask)
 	if not FileAccess.file_exists(path):
 		return null
 	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
@@ -312,14 +367,14 @@ static func _load_cached(week: String, stage: int) -> LevelData:
 	if json.parse(text) != OK or not (json.data is Dictionary):
 		return null
 	var lvl: LevelData = LevelData.from_dict(json.data as Dictionary)
-	if lvl == null or lvl.id != level_id(week, stage) or not lvl.validate().is_empty():
+	if lvl == null or lvl.id != level_id(week, stage, mask) or not lvl.validate().is_empty():
 		return null
 	return lvl
 
 
-static func _write_cache(week: String, stage: int, level: LevelData) -> void:
+static func _write_cache(week: String, stage: int, level: LevelData, mask: int = FULL_MASK) -> void:
 	DirAccess.make_dir_recursive_absolute(cache_dir)
-	var path: String = cache_path(week, stage)
+	var path: String = cache_path(week, stage, mask)
 	var tmp: String = path + ".tmp"
 	var f: FileAccess = FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:

@@ -66,6 +66,8 @@ var snowflake: Control
 var freeze_label: Label
 var freeze_owned_label: Label
 var freeze_buy_button: Button
+## Day 24 fix: buying a streak freeze (200 fish) asks first.
+var freeze_confirm: ConfirmPopup
 var freeze_buy_label: Label
 var freeze_price_label: Label
 var play_button: Button
@@ -174,6 +176,12 @@ func _build_ui() -> void:
 	_build_middle(content)
 	_build_bottom(content)
 	_build_toast()
+
+	freeze_confirm = ConfirmPopup.new()
+	freeze_confirm.name = "FreezeConfirm"
+	freeze_confirm.visible = false
+	freeze_confirm.confirmed.connect(_on_buy_freeze_confirmed)
+	add_child(freeze_confirm)
 
 	_day_timer = Timer.new()
 	_day_timer.name = "DayCheckTimer"
@@ -773,6 +781,8 @@ func _on_back_pressed() -> void:
 
 
 func _go_back() -> void:
+	if freeze_confirm != null and freeze_confirm.is_visible_in_tree():
+		return   # the popup handles back itself (cancel)
 	Router.go_to("main_menu")
 
 
@@ -797,6 +807,13 @@ func _cat_count(for_date: String) -> int:
 
 func _on_buy_freeze_pressed() -> void:
 	_play_sfx(&"ui_tap")
+	if GameState.fish < Rewards.FREEZE_PRICE:
+		_refresh_buy_button()
+		return
+	freeze_confirm.open(tr("DAILY_FREEZE_CONFIRM") % LocaleUtil.format_number(Rewards.FREEZE_PRICE), tr("YES"), tr("NO"))
+
+
+func _on_buy_freeze_confirmed() -> void:
 	if GameState.fish < Rewards.FREEZE_PRICE:
 		_refresh_buy_button()
 		return

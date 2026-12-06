@@ -134,7 +134,7 @@ func _ready() -> void:
 	refresh()
 	_update_session_running()
 	var level_num: int = _played_level if _played_level > 0 else GameState.current_level
-	_start_music(Rooms.room_index(level_num), Palette.is_night())
+	_start_music(Rooms.display_index(level_num), Palette.is_night())
 
 
 func _exit_tree() -> void:
@@ -615,7 +615,7 @@ func _finish_level_setup() -> void:
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
 	var room_level: int = _played_level if _played_level > 0 else GameState.current_level
-	board_view.room_index = _pajama_stage if is_pajama() else Rooms.room_index(room_level)
+	board_view.room_index = _pajama_stage if is_pajama() else Rooms.display_index(room_level)
 	_mark_signature_guest()
 	_apply_help_settings()
 	board_input.setup(board_view)
@@ -702,7 +702,7 @@ func _mark_signature_guest() -> void:
 	if idx >= 0 and idx < level.cats.size():
 		var cv: CatView = board_view.cat_view_at(level.cats[idx].pos)
 		if cv != null:
-			cv.signature_room = Rooms.room_index(_played_level)
+			cv.signature_room = Rooms.display_index(_played_level)
 	var g_idx: int = CatAlbum.golden_guest_index(level, _played_level, idx)
 	if g_idx >= 0 and g_idx < level.cats.size():
 		_golden_guest_idx = g_idx
@@ -730,7 +730,7 @@ func _maybe_open_intro() -> void:
 	if key.is_empty() or IntroCard.has_seen(key):
 		return
 	_hide_rule_tip()
-	intro_card.open(key, Rooms.room_index(_played_level))
+	intro_card.open(key, Rooms.display_index(_played_level))
 
 
 func _on_intro_card_closed() -> void:
@@ -1232,7 +1232,7 @@ func _on_level_solved() -> void:
 	elif _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
-		if level.tag == "finale":
+		if level.tag == "finale" and not Rooms.is_bonus_night(_played_level):
 			var fin_room: int = Rooms.room_index(_played_level)
 			SignatureCats.mark_won(fin_room)   # Day 16: the signature cat joins the album
 			CatAlbum.unlock_for_room(fin_room)
@@ -1388,13 +1388,15 @@ func _show_complete_overlay() -> void:
 		return
 	_hide_rule_tip()
 	# Design 8.6: a room finale first shows the room owner's thank-you card.
-	if level != null and level.tag == "finale" and _played_level > 0 and not _owner_card_done and owner_card != null:
+	# Bonus Nights (after the shipped rooms) have no owner or signature card: that room is not in this version.
+	var room_finale: bool = level != null and level.tag == "finale" and _played_level > 0 \
+			and not Rooms.is_bonus_night(_played_level)
+	if room_finale and not _owner_card_done and owner_card != null:
 		_play_sfx(&"room_final")
 		owner_card.open(Rooms.room_index(_played_level))
 		return
 	# Day 16: then the signature cat card flips over; the result card only after it flew away.
-	if level != null and level.tag == "finale" and _played_level > 0 and not _signature_card_done \
-			and signature_card != null:
+	if room_finale and not _signature_card_done and signature_card != null:
 		signature_card.open(Rooms.room_index(_played_level))
 		return
 	# Day 20: Big Bed, weekly chest or milestone unlocks reveal their new album cat before the result card.
@@ -1417,8 +1419,11 @@ func _show_complete_overlay() -> void:
 	if tag == "big_bed":
 		complete_overlay.set_headline("BIG_BED_DONE")
 	elif tag == "finale":
-		var room: int = Rooms.room_index(_played_level if _played_level > 0 else GameState.current_level)
-		complete_overlay.set_headline("RESULT_ROOM_ASLEEP", tr(Rooms.room_name_key(room)))
+		var fin_level: int = _played_level if _played_level > 0 else GameState.current_level
+		if Rooms.is_bonus_night(fin_level):
+			complete_overlay.set_headline("BONUS_NIGHT_DONE")
+		else:
+			complete_overlay.set_headline("RESULT_ROOM_ASLEEP", tr(Rooms.room_name_key(Rooms.room_index(fin_level))))
 	else:
 		complete_overlay.set_headline("")
 	complete_overlay.set_reward(_reward)
@@ -1501,7 +1506,7 @@ func _open_good_night() -> void:
 		good_night_scene.finished.connect(_on_good_night_finished)
 		add_child(good_night_scene)   # last child: above the board, cards and popups
 	if not good_night_scene.is_open():
-		good_night_scene.open(Rooms.room_index(GameState.current_level))
+		good_night_scene.open(Rooms.display_index(GameState.current_level))
 
 
 func _on_good_night_finished() -> void:
@@ -1574,7 +1579,7 @@ func _level_title() -> String:
 		if level.tag == "big_bed":
 			title += "  ·  " + tr("BIG_BED")
 		elif level.tag == "finale":
-			title += "  ·  " + tr("ROOM_FINALE")
+			title += "  ·  " + tr("BONUS_NIGHT" if Rooms.is_bonus_night(_played_level) else "ROOM_FINALE")
 		else:
 			title += "  ·  " + tr("TIER_%d" % clampi(level.tier, 1, 10))
 	return title

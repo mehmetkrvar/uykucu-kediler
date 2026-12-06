@@ -562,3 +562,8 @@ CTRL_MAGNIFIER,Magnifier,Büyüteç
 CTRL_MAGNIFIER_DESC,"Zooms the cells under your finger on large boards (or always for easy reading).","Büyük tahtalarda (veya her zaman) parmağın altındaki kareleri büyütür."
 CTRL_MAGNIFIER_ALWAYS,Always,Her Zaman
 ZOOM_FIT,1× Fit,1× Sığdır
+FEATURE_LOCKED,Opens after level %d,%d. bölümü bitirince açılır
+BONUS_NIGHT,Bonus Night,Bonus Gece
+BONUS_NIGHT_ROOM,%s · Bonus Night,%s · Bonus Gece
+BONUS_NIGHT_DONE,A whole Bonus Night asleep!,Koca bir Bonus Gece uyudu!
+DAILY_FREEZE_CONFIRM,Buy 1 streak freeze for %s fish?,1 seri dondurucu %s balığa alınsın mı?

@@ -200,7 +200,7 @@ func _test_cat_house_screen_flows() -> void:
 
 
 func _test_main_menu_house_button() -> void:
-	_reset_save(500, 1)
+	_reset_save(500, FeatureUnlocks.CAT_HOUSE)
 	var menu_script: GDScript = load(MAIN_MENU_PATH) as GDScript
 	var menu: Control = menu_script.new() as Control
 	root.add_child(menu)

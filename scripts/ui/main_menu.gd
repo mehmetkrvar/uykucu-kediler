@@ -12,6 +12,7 @@ const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const SettingsScreenScript = preload("res://scripts/ui/settings_screen.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
+const FeatureUnlocksScript = preload("res://scripts/core/feature_unlocks.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -43,6 +44,9 @@ const ROUTINE_SUB_FONT_SIZE: int = 22
 const ROUTINE_MOON_SIZE: float = 56.0
 const ROUTINE_BUTTON_MIN_WIDTH: float = 190.0
 const ROUTINE_BUTTON_BLANKET_INDEX: int = 2
+const LOCKED_ALPHA: float = 0.55          # locked feature buttons (Cat House, Quests, Pajama) look quiet
+const LOCK_TOAST_SEC: float = 2.2
+const LOCK_TOAST_FONT_SIZE: int = 24
 
 var safe_area_container: SafeAreaContainerScript
 var fish_label: Label
@@ -57,6 +61,11 @@ var quests_button: Button
 var quests_dot: Control
 var pajama_button: Button
 var zen_button: Button
+## Day 24 fix: short "opens after level N" note when a locked feature button is pressed.
+var lock_toast: PanelContainer
+var lock_toast_label: Label
+var last_lock_message: String = ""
+var _lock_toast_tween: Tween
 var room_card: PanelContainer
 var room_placeholder: Panel        # frame of the room vignette inside the room card
 var room_name_label: Label
@@ -111,7 +120,7 @@ func _ready() -> void:
 	_build_ui()
 	_connect_signals()
 	refresh()
-	_start_music(Rooms.room_index(GameState.current_level), Palette.is_night())
+	_start_music(Rooms.display_index(GameState.current_level), Palette.is_night())
 	# Build the level behind PLAY while the player looks at the menu (worker thread).
 	LevelRepository.prebuild(GameState.current_level, current_help())
 	# Day 18: build today's daily puzzle in the background so it is ready when opened.
@@ -203,7 +212,7 @@ func _refresh_house() -> void:
 	if house_button == null:
 		return
 	if house_dot != null:
-		house_dot.visible = CatHouse.can_claim_daily_bonus()
+		house_dot.visible = is_feature_unlocked(FeatureUnlocksScript.FEATURE_CAT_HOUSE) and CatHouse.can_claim_daily_bonus()
 		_place_house_mark()
 
 
@@ -220,7 +229,7 @@ func _refresh_activities() -> void:
 	if quests_button == null:
 		return
 	if quests_dot != null:
-		quests_dot.visible = DailyQuests.has_claimable()
+		quests_dot.visible = is_feature_unlocked(FeatureUnlocksScript.FEATURE_QUESTS) and DailyQuests.has_claimable()
 		_place_quests_mark()
 	if pajama_button != null:
 		var done_n: int = PajamaParty.completed_count()
@@ -294,6 +303,8 @@ func _build_ui() -> void:
 	_tier_timer.one_shot = false
 	_tier_timer.timeout.connect(_on_tier_poll)
 	add_child(_tier_timer)
+
+	_build_lock_toast()
 
 	settings_overlay = SettingsScreenScript.new()
 	settings_overlay.name = "SettingsOverlay"
@@ -706,7 +717,10 @@ func _refresh_texts() -> void:
 		AppSettingsScript.set_accessible_label(pajama_button, tr("PAJAMA_TITLE"))
 	if zen_button != null:
 		AppSettingsScript.set_accessible_label(zen_button, tr("ZEN_TITLE"))
-	room_name_label.text = tr(Rooms.room_name_key(Rooms.room_index(level_number)))
+	if Rooms.is_bonus_night(level_number):
+		room_name_label.text = tr("BONUS_NIGHT_ROOM") % tr(Rooms.room_name_key(Rooms.display_index(level_number)))
+	else:
+		room_name_label.text = tr(Rooms.room_name_key(Rooms.room_index(level_number)))
 	room_progress_label.text = _format_tr2("ROOM_PROGRESS", Rooms.level_in_room(level_number), Rooms.ROOM_LENGTH)
 	tier_label.text = tr("TIER_%d" % shown_tier) if shown_tier > 0 else ""
 	_refresh_routine()
@@ -745,12 +759,13 @@ static func has_board_in_progress(level_number: int) -> bool:
 func _refresh_room() -> void:
 	var level_number: int = GameState.current_level
 	var in_room: int = Rooms.level_in_room(level_number)
+	var bonus: bool = Rooms.is_bonus_night(level_number)
 	var bar: _RoomBar = room_progress_bar as _RoomBar
 	if bar != null:
 		bar.ratio = float(in_room) / float(Rooms.ROOM_LENGTH)
 	if _room_art != null:
-		_room_art.room_index = Rooms.room_index(level_number)
-		_room_art.level_in_room = in_room
+		_room_art.room_index = Rooms.display_index(level_number)
+		_room_art.level_in_room = Rooms.ROOM_LENGTH if bonus else in_room   # Bonus Nights: Kyoto fully furnished
 		_room_art.queue_redraw()
 
 
@@ -881,6 +896,16 @@ func _apply_palette() -> void:
 	if quests_button != null:
 		_apply_button_palette(quests_button, Palette.blanket_color(4).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
 		_apply_button_palette(pajama_button, Palette.blanket_color(2).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
+	_apply_locked_looks()
+	if lock_toast != null:
+		var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
+			shadow_col, 8, Vector2(0.0, 3.0))
+		toast_box.content_margin_left = 28.0
+		toast_box.content_margin_right = 28.0
+		toast_box.content_margin_top = 14.0
+		toast_box.content_margin_bottom = 14.0
+		lock_toast.add_theme_stylebox_override("panel", toast_box)
+		lock_toast_label.add_theme_color_override("font_color", text_col)
 		var zen_on: bool = ZenMode.is_unlocked(GameState.current_level)
 		_apply_button_palette(zen_button, Palette.blanket_color(1).lerp(grid_col, 0.35) if zen_on else grid_col,
 			border_col, text_col if zen_on else Color(text_col.r, text_col.g, text_col.b, 0.58), shadow_col, 12.0)
@@ -1166,17 +1191,90 @@ func _on_album_pressed() -> void:
 
 func _on_house_pressed() -> void:
 	_play_sfx(&"ui_tap")
+	if not is_feature_unlocked(FeatureUnlocksScript.FEATURE_CAT_HOUSE):
+		show_lock_toast(FeatureUnlocksScript.FEATURE_CAT_HOUSE)
+		return
 	Router.go_to("cat_house")
 
 
 func _on_quests_pressed() -> void:
 	_play_sfx(&"ui_tap")
+	if not is_feature_unlocked(FeatureUnlocksScript.FEATURE_QUESTS):
+		show_lock_toast(FeatureUnlocksScript.FEATURE_QUESTS)
+		return
 	Router.go_to("quests")
 
 
 func _on_pajama_pressed() -> void:
 	_play_sfx(&"ui_tap")
+	if not is_feature_unlocked(FeatureUnlocksScript.FEATURE_PAJAMA):
+		show_lock_toast(FeatureUnlocksScript.FEATURE_PAJAMA)
+		return
 	Router.go_to("pajama")
+
+
+## Day 24 fix: Cat House, Daily Quests and Pajama Party open level by level (FeatureUnlocks).
+static func is_feature_unlocked(feature: StringName) -> bool:
+	return FeatureUnlocksScript.is_unlocked(feature, GameState.current_level)
+
+
+## Locked buttons stay visible but quiet (like Zen Mode before level 31); a tap explains when they open.
+func _apply_locked_looks() -> void:
+	var pairs: Array = [
+		[house_button, FeatureUnlocksScript.FEATURE_CAT_HOUSE],
+		[quests_button, FeatureUnlocksScript.FEATURE_QUESTS],
+		[pajama_button, FeatureUnlocksScript.FEATURE_PAJAMA],
+	]
+	for pair: Array in pairs:
+		var btn: Button = pair[0] as Button
+		if btn != null:
+			btn.modulate.a = 1.0 if is_feature_unlocked(pair[1] as StringName) else LOCKED_ALPHA
+
+
+func _build_lock_toast() -> void:
+	lock_toast = PanelContainer.new()
+	lock_toast.name = "LockToast"
+	lock_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lock_toast.visible = false
+	add_child(lock_toast)
+	lock_toast_label = Label.new()
+	lock_toast_label.name = "LockToastLabel"
+	lock_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lock_toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lock_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lock_toast_label.add_theme_font_size_override("font_size", LOCK_TOAST_FONT_SIZE)
+	lock_toast.add_child(lock_toast_label)
+
+
+## "Opens after level N" for a locked feature; fades in and out (instant with reduce_motion).
+func show_lock_toast(feature: StringName) -> void:
+	if lock_toast == null:
+		return
+	last_lock_message = _format_tr("FEATURE_LOCKED", FeatureUnlocksScript.finish_level(feature))
+	lock_toast_label.text = last_lock_message
+	lock_toast.visible = true
+	lock_toast.reset_size()
+	var pill: Vector2 = lock_toast.get_combined_minimum_size()
+	lock_toast.size = pill
+	var anchor_y: float = size.y * 0.62
+	if play_button != null and play_button.is_inside_tree() and play_button.size.y > 0.0:
+		anchor_y = play_button.global_position.y - global_position.y
+	lock_toast.position = Vector2(roundf((size.x - pill.x) * 0.5), roundf(maxf(0.0, anchor_y - pill.y - 18.0)))
+	AppSettingsScript.speak(last_lock_message)
+	if _lock_toast_tween != null and _lock_toast_tween.is_valid():
+		_lock_toast_tween.kill()
+	if not is_inside_tree():
+		return
+	_lock_toast_tween = create_tween()
+	if _reduce_motion():
+		lock_toast.modulate.a = 1.0
+		_lock_toast_tween.tween_interval(LOCK_TOAST_SEC)
+	else:
+		lock_toast.modulate.a = 0.0
+		_lock_toast_tween.tween_property(lock_toast, "modulate:a", 1.0, 0.15)
+		_lock_toast_tween.tween_interval(LOCK_TOAST_SEC - 0.4)
+		_lock_toast_tween.tween_property(lock_toast, "modulate:a", 0.0, 0.25)
+	_lock_toast_tween.tween_callback(func() -> void: lock_toast.visible = false)
 
 
 func _on_zen_pressed() -> void:

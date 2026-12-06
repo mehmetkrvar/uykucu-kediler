@@ -32,7 +32,7 @@ const STYLE_KEYS: Array[String] = [
 ]
 
 const BEDROOM_UNLOCK_COMFORT: int = 30
-const BEDROOM_UNLOCK_LEVEL: int = 25
+const BEDROOM_UNLOCK_LEVEL: int = 101   # Day 24 fix: the Cat House itself opens at level 41 (FeatureUnlocks)
 const BEDROOM_UNLOCK_PRICE: int = 250
 
 const _STARTER_OWNED: PackedStringArray = [

@@ -59,10 +59,10 @@ func _run() -> void:
 			_check(int(room_art.get("room_index")) == 1, "_refresh_room sets room_index 1 for level 75")
 			_check(int(room_art.get("level_in_room")) == 25, "_refresh_room sets level_in_room 25 for level 75")
 
-			# Confirm season-tour wrap (level 1251 -> room 1) and room 2 (level 101 -> room 2).
+			# Day 24 fix: levels after the shipped rooms are Kyoto Bonus Nights (level 1251 -> room 8, full).
 			gs.set("current_level", 1251)
 			menu.call("_refresh_room")
-			_check(int(room_art.get("room_index")) == 1, "_refresh_room sets room_index 1 for level 1251")
+			_check(int(room_art.get("room_index")) == Rooms.RELEASED_ROOMS - 1, "_refresh_room shows Kyoto for Bonus Night level 1251")
 			gs.set("current_level", 101)
 			menu.call("_refresh_room")
 			_check(int(room_art.get("room_index")) == 2, "_refresh_room sets room_index 2 for level 101")

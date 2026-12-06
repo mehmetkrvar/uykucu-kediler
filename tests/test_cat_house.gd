@@ -170,9 +170,11 @@ func _test_bedroom_unlock_paths() -> void:
 	_check(CatHouseScript.equipped_item(CatalogScript.ROOM_BEDROOM, "sofa") == "bedroom_sofa_0",
 		"Unlocking Bedroom grants starter bed")
 
-	# Path 3: unlock organically by reaching level 25.
-	_reset_save(100, 25)
-	_check(CatHouseScript.is_room_unlocked(CatalogScript.ROOM_BEDROOM), "Bedroom unlocks automatically at level 25")
+	# Path 3: unlock organically by reaching BEDROOM_UNLOCK_LEVEL.
+	_reset_save(100, CatalogScript.BEDROOM_UNLOCK_LEVEL - 1)
+	_check(not CatHouseScript.is_room_unlocked(CatalogScript.ROOM_BEDROOM), "Bedroom still locked one level before BEDROOM_UNLOCK_LEVEL")
+	_reset_save(100, CatalogScript.BEDROOM_UNLOCK_LEVEL)
+	_check(CatHouseScript.is_room_unlocked(CatalogScript.ROOM_BEDROOM), "Bedroom unlocks automatically at BEDROOM_UNLOCK_LEVEL")
 
 	# Path 4: unlock organically by reaching Comfort >= 30 in Living Room.
 	_reset_save(500, 1)
@@ -181,7 +183,7 @@ func _test_bedroom_unlock_paths() -> void:
 
 
 func _test_cat_hosting_friendship_and_bonding() -> void:
-	_reset_save(500, 25)
+	_reset_save(500, CatalogScript.BEDROOM_UNLOCK_LEVEL)
 	# Locked cat cannot be placed.
 	_check(not CatHouseScript.place_cat(CatalogScript.ROOM_LIVING, "common_01"), "Locked album cat cannot be placed")
 
@@ -218,7 +220,7 @@ func _test_cat_hosting_friendship_and_bonding() -> void:
 
 
 func _test_comfort_harmony_and_daily_bonus() -> void:
-	_reset_save(50000, 25, 3)
+	_reset_save(50000, CatalogScript.BEDROOM_UNLOCK_LEVEL, 3)
 	_check(CatHouseScript.room_harmony_bonus(CatalogScript.ROOM_LIVING) == 0, "3 starter items have 0 harmony bonus")
 	CatHouseScript.buy_item("living_room_plant_0")
 	_check(CatHouseScript.room_harmony_bonus(CatalogScript.ROOM_LIVING) == CatHouseScript.HARMONY_TIER1_BONUS,

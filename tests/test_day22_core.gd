@@ -184,7 +184,7 @@ func _test_pajama_party() -> void:
 	_check(s0_a != null and s0_a.validate().is_empty() and s0_a.tag == "pajama",
 		"PajamaParty stage 0 validates cleanly with tag='pajama'")
 	var cached: LevelData = PajamaPartyScript.load_level(week, 1)
-	_check(cached != null and cached.validate().is_empty() and FileAccess.file_exists(PajamaPartyScript.cache_path(week, 1)),
+	_check(cached != null and cached.validate().is_empty() and FileAccess.file_exists(PajamaPartyScript.cache_path(week, 1, PajamaPartyScript.current_feature_mask())),
 		"PajamaParty.load_level builds and caches stage 1")
 
 	# Solve stages 0..5 -> 20 fish each, no grand prize yet.

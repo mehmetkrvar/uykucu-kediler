@@ -13,6 +13,9 @@ const MEDIUM_FISH: int = 25
 const HARD_FISH: int = 40
 const ALL_BONUS_FISH: int = 50
 const FAST_LEVEL_MS: int = 180000   # 3 minutes
+## Day 24 fix: the Bedtime Routine quest is only offered when the day's quests are made in the evening
+## or at night (18:00-06:00): the routine opens at 21:00, a daytime player could never finish it.
+const ROUTINE_QUEST_FROM_HOUR: int = 18
 
 enum Tier { EASY, MEDIUM, HARD }
 
@@ -22,14 +25,14 @@ const _POOL: Array[Dictionary] = [
 	{"id": "drag_5", "tier": Tier.EASY, "cat": "blankets", "target": 5, "reward": EASY_FISH, "min_level": 1},
 	{"id": "daily_1", "tier": Tier.EASY, "cat": "daily", "target": 1, "reward": EASY_FISH, "min_level": 21},
 	{"id": "big_bed_1", "tier": Tier.EASY, "cat": "big_bed", "target": 1, "reward": EASY_FISH, "min_level": 6},
-	{"id": "pet_cat", "tier": Tier.EASY, "cat": "house", "target": 1, "reward": EASY_FISH, "min_level": 1, "need_hosted_cat": true},
+	{"id": "pet_cat", "tier": Tier.EASY, "cat": "house", "target": 1, "reward": EASY_FISH, "min_level": FeatureUnlocks.CAT_HOUSE, "need_hosted_cat": true},
 
 	# Medium (25 fish)
 	{"id": "solve_3", "tier": Tier.MEDIUM, "cat": "levels", "target": 3, "reward": MEDIUM_FISH, "min_level": 1},
 	{"id": "hintless_1", "tier": Tier.MEDIUM, "cat": "perfect", "target": 1, "reward": MEDIUM_FISH, "min_level": 1},
 	{"id": "fast_level", "tier": Tier.MEDIUM, "cat": "speed", "target": 1, "reward": MEDIUM_FISH, "min_level": 1},
-	{"id": "buy_item", "tier": Tier.MEDIUM, "cat": "house", "target": 1, "reward": MEDIUM_FISH, "min_level": 1},
-	{"id": "routine_1", "tier": Tier.MEDIUM, "cat": "routine", "target": 1, "reward": MEDIUM_FISH, "min_level": 1},
+	{"id": "buy_item", "tier": Tier.MEDIUM, "cat": "house", "target": 1, "reward": MEDIUM_FISH, "min_level": FeatureUnlocks.CAT_HOUSE},
+	{"id": "routine_1", "tier": Tier.MEDIUM, "cat": "routine", "target": 1, "reward": MEDIUM_FISH, "min_level": 1, "need_evening": true},
 	{"id": "mystery_1", "tier": Tier.MEDIUM, "cat": "kind", "target": 1, "reward": MEDIUM_FISH, "min_level": 106},
 	{"id": "box_long_1", "tier": Tier.MEDIUM, "cat": "kind", "target": 1, "reward": MEDIUM_FISH, "min_level": 206},
 
@@ -37,7 +40,7 @@ const _POOL: Array[Dictionary] = [
 	{"id": "solve_5", "tier": Tier.HARD, "cat": "levels", "target": 5, "reward": HARD_FISH, "min_level": 1},
 	{"id": "hintless_streak_2", "tier": Tier.HARD, "cat": "perfect", "target": 2, "reward": HARD_FISH, "min_level": 1},
 	{"id": "peak_hintless", "tier": Tier.HARD, "cat": "peak", "target": 1, "reward": HARD_FISH, "min_level": 6},
-	{"id": "pajama_2", "tier": Tier.HARD, "cat": "pajama", "target": 2, "reward": HARD_FISH, "min_level": 1},
+	{"id": "pajama_2", "tier": Tier.HARD, "cat": "pajama", "target": 2, "reward": HARD_FISH, "min_level": FeatureUnlocks.PAJAMA},
 ]
 
 
@@ -246,6 +249,7 @@ static func has_claimable(date: String = "") -> bool:
 static func _generate_for_date(today: String) -> Dictionary:
 	var lvl: int = _current_level()
 	var has_hosted: bool = _has_hosted_house_cat()
+	var evening: bool = is_routine_quest_hour()
 	var chosen: Array = []
 	var used_cats: Dictionary = {}
 	var tiers: Array[int] = [Tier.EASY, Tier.MEDIUM, Tier.HARD]
@@ -259,6 +263,8 @@ static func _generate_for_date(today: String) -> Dictionary:
 			if lvl < int(spec.get("min_level", 1)):
 				continue
 			if bool(spec.get("need_hosted_cat", false)) and not has_hosted:
+				continue
+			if bool(spec.get("need_evening", false)) and not evening:
 				continue
 			fallback.append(spec)
 			if not used_cats.has(str(spec["cat"])):
@@ -303,6 +309,12 @@ static func _normalize(raw: Dictionary) -> Dictionary:
 		"bonus_claimed": bool(raw.get("bonus_claimed", false)),
 		"hintless_streak": maxi(0, _as_int(raw.get("hintless_streak", 0))),
 	}
+
+
+## True from 18:00 to 06:00 (SleepRoutine.current_hour(), honours Palette.hour_override).
+static func is_routine_quest_hour() -> bool:
+	var h: int = SleepRoutine.current_hour()
+	return h >= ROUTINE_QUEST_FROM_HOUR or h < SleepRoutine.END_HOUR
 
 
 static func _level_has_kind(level: LevelData, kind: int) -> bool:
