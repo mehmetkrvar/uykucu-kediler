@@ -190,7 +190,7 @@ func _default_data() -> Dictionary:
 			"smart_drag": true,
 			"chain_draw": true,
 			"last_cat_auto": true,
-			"magnifier_mode": 0,
+			"magnifier_mode": 2,
 			"language": "",
 		},
 		"board_in_progress": null,

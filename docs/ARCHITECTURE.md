@@ -2125,7 +2125,7 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
 
 ## `res://scripts/board/board_magnifier.gd` — `class_name BoardMagnifier extends Control` (Design 4.5d, 4.6, 20)
 - Pure CanvasItem vector loupe (`196 × 196 px`, renders cells at `max(cell_size * 1.85, 84 px)` with crisp grid lines, obstacles, blankets, live drag preview, cats, and enlarged number badges) floating above the finger (auto-shifts near top/side edges).
-- Controlled by `AppSettings.magnifier_mode()` (`0 = Auto` when `BoardLayout.needs_magnifier`, `1 = Always`, `2 = Off`).
+- Controlled by `AppSettings.magnifier_mode()` (`0 = Auto` when `BoardLayout.needs_magnifier`, `1 = Always`, `2 = Off`, default `2`).
 
 ## Chain Draw & Settings
 - `BoardInput.chain_draw` (enabled from `AppSettings.is_chain_draw()`, default `true`): holding a `CORRECT` drag for `0.55 s` places the blanket and lets the player slide into the next empty cell without lifting their finger (lifting right after chain-place does not tap-remove).

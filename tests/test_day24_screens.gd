@@ -304,8 +304,8 @@ func _test_game_screen_last_cat_auto_and_controls_settings() -> void:
 	var zoom_btn: Button = game.get("zoom_reset_button") as Button
 	var overlay: SettingsScreenScript = game.get("settings_overlay") as SettingsScreenScript
 
-	_check(bi.smart_drag and bi.chain_draw and bi.magnifier_mode == 0,
-		"GameScreen wires Smart Drag, Chain Draw, and Magnifier Auto from AppSettings")
+	_check(bi.smart_drag and bi.chain_draw and bi.magnifier_mode == 2,
+		"GameScreen wires Smart Drag, Chain Draw, and Magnifier Off (default) from AppSettings")
 	_check(zoom_btn != null and not zoom_btn.visible, "ZoomResetButton starts hidden at 1x")
 
 	# Zoom in -> 1x Fit pill appears; tap pill -> resets back to 1x & hides!

@@ -229,21 +229,23 @@ func _test_day24_settings() -> void:
 	_check(AppSettingsScript.is_smart_drag(), "default smart_drag = true")
 	_check(AppSettingsScript.is_chain_draw(), "default chain_draw = true")
 	_check(AppSettingsScript.is_last_cat_auto(), "default last_cat_auto = true")
-	_check(AppSettingsScript.magnifier_mode() == 0, "default magnifier_mode = AUTO (0)")
+	_check(AppSettingsScript.magnifier_mode() == 2, "default magnifier_mode = OFF (2)")
 
 	AppSettingsScript.set_smart_drag(false)
 	AppSettingsScript.set_chain_draw(false)
 	AppSettingsScript.set_last_cat_auto(false)
-	AppSettingsScript.set_magnifier_mode(99)
+	AppSettingsScript.set_magnifier_mode(-5)
 	_check(not AppSettingsScript.is_smart_drag(), "smart_drag persists false")
 	_check(not AppSettingsScript.is_chain_draw(), "chain_draw persists false")
 	_check(not AppSettingsScript.is_last_cat_auto(), "last_cat_auto persists false")
-	_check(AppSettingsScript.magnifier_mode() == 2, "magnifier_mode clamps to 2")
+	_check(AppSettingsScript.magnifier_mode() == 0, "magnifier_mode clamps lower bound to 0")
+	AppSettingsScript.set_magnifier_mode(99)
+	_check(AppSettingsScript.magnifier_mode() == 2, "magnifier_mode clamps upper bound to 2")
 
 	AppSettingsScript.reset_to_defaults()
 	_check(AppSettingsScript.is_smart_drag() and AppSettingsScript.is_chain_draw() \
-			and AppSettingsScript.is_last_cat_auto() and AppSettingsScript.magnifier_mode() == 0,
-		"reset_to_defaults restores all Day 24 settings")
+			and AppSettingsScript.is_last_cat_auto() and AppSettingsScript.magnifier_mode() == 2,
+		"reset_to_defaults restores all Day 24 settings (magnifier_mode=OFF)")
 
 
 func _delete_test_files() -> void:

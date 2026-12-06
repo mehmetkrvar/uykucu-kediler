@@ -30,7 +30,7 @@ const DEFAULT_BEDTIME_HOUR: int = 22
 const DEFAULT_SMART_DRAG: bool = true
 const DEFAULT_CHAIN_DRAW: bool = true
 const DEFAULT_LAST_CAT_AUTO: bool = true
-const DEFAULT_MAGNIFIER_MODE: int = 0   # 0 = Auto (large boards), 1 = Always, 2 = Off
+const DEFAULT_MAGNIFIER_MODE: int = 2   # 0 = Auto (large boards), 1 = Always, 2 = Off (default)
 const DEFAULT_LANGUAGE: String = ""
 
 const LARGE_TEXT_SCALE: float = 1.20

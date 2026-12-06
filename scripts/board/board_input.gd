@@ -43,7 +43,7 @@ var enabled: bool = true:
 ## GameScreen wires them from AppSettings).
 var smart_drag: bool = false
 var chain_draw: bool = false
-var magnifier_mode: int = 0   # 0 = Auto (when layout.needs_magnifier), 1 = Always, 2 = Off
+var magnifier_mode: int = 2   # 0 = Auto (when layout.needs_magnifier), 1 = Always, 2 = Off (default)
 var zoom_enabled: bool = true
 
 var _drag: DragLogicScript = null
