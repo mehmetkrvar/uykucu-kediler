@@ -2179,3 +2179,16 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
 ## Tests
 - `tests/test_day24_fixes.gd`; `test_cat_house.gd` (bedroom level via the constant), `test_day22_core.gd` (cache path
   with the current mask), `test_daily_screen.gd` (freeze confirm, cancel keeps fish).
+
+---
+
+# Day 26 — Export and release setup
+- See `docs/RELEASE.md` for the build steps, keystores and the Play Store (AAB) checklist.
+- `project.godot`: version 1.0.0, icon `res://assets/icon/icon.svg`, boot splash `res://assets/icon/splash.png`
+  (cream background), `rendering/renderer/rendering_method.mobile = "gl_compatibility"`.
+- `export_presets.cfg`: preset 0 Android (`com.sleepycats.game`), preset 1 Windows Desktop. No passwords inside.
+- Icon pipeline: `python scripts/tools/make_icon_svgs.py` then
+  `godot --headless --path . --script res://scripts/tools/render_icons.gd`. The icon has no text (rule 11): a sleepy
+  orange cat under a patchwork blanket, crescent moon, "z" marks; adaptive layers keep the cat in the 66 % safe zone.
+- `tests/test_day26_export.gd`: version, icon sizes and transparency, splash, renderer, presets (package, version,
+  icons, only VIBRATE, no stored release password, excluded folders).
