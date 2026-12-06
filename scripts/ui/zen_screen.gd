@@ -73,7 +73,7 @@ func refresh() -> void:
 		return
 	var unlocked: bool = ZenModeScript.is_unlocked(_current_level())
 	back_button.text = tr("BACK")
-	solved_label.text = _format_tr("ZEN_SOLVED_PILL", ZenModeScript.solved_count())
+	solved_label.text = LocaleUtil.format_count(ZenModeScript.solved_count(), "ZEN_SOLVED_PILL_ONE", "ZEN_SOLVED_PILL")
 	title_label.text = tr("ZEN_TITLE")
 	sub_label.text = tr("ZEN_SUB")
 
@@ -85,6 +85,7 @@ func refresh() -> void:
 	else:
 		_refresh_controls()
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func select_size(sz: Vector2i) -> void:

@@ -10,6 +10,8 @@ const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd
 const LevelEndSceneScript = preload("res://scripts/ui/level_end_scene.gd")
 const RuleTipScript = preload("res://scripts/ui/rule_tip.gd")
 const RewardsScript = preload("res://scripts/core/rewards.gd")
+const SettingsScreenScript = preload("res://scripts/ui/settings_screen.gd")
+const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -24,13 +26,19 @@ const DEBUG_FONT_SIZE: int = 26
 
 var safe_area_container: SafeAreaContainerScript
 var back_button: Button
+var settings_button: Button
 var level_label: Label
 var board_area: Panel
+var bottom_bar: HBoxContainer
 var undo_button: Button
 var restart_button: Button
 var hint_button: Button
 var debug_complete_button: Button
 var sleep_progress: SleepProgress
+var reader_bar: PanelContainer
+var reader_label: Label
+var settings_overlay: SettingsScreenScript
+var _reader_cell: Vector2i = Vector2i(-1, -1)
 var board_view: BoardView
 var board_input: BoardInput
 var board_state: BoardState
@@ -139,6 +147,11 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		_refresh_texts()
+		_refresh_reader_bar()
+		AppSettingsScript.apply_accessibility_to_tree(self)
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
+		if settings_overlay != null and settings_overlay.is_open():
+			settings_overlay.close()
 	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT \
 			or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_app_paused = true
@@ -152,10 +165,28 @@ func _notification(what: int) -> void:
 			_update_session_running()
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if not AppSettingsScript.is_screen_reader() or level == null or _has_blocking_overlay():
+		return
+	if event.is_action_pressed("ui_left"):
+		move_reader_focus(Vector2i(-1, 0))
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ui_right"):
+		move_reader_focus(Vector2i(1, 0))
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ui_up"):
+		move_reader_focus(Vector2i(0, -1))
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ui_down"):
+		move_reader_focus(Vector2i(0, 1))
+		get_viewport().set_input_as_handled()
+
+
 func refresh() -> void:
 	_refresh_texts()
 	_apply_palette()
 	_apply_help_settings()
+	AppSettingsScript.apply_accessibility_to_tree(self)
 
 
 func _build_ui() -> void:
@@ -209,11 +240,12 @@ func _build_ui() -> void:
 	level_label.add_theme_font_size_override("font_size", LEVEL_FONT_SIZE)
 	top_bar.add_child(level_label)
 
-	var right_spacer: Control = Control.new()
-	right_spacer.name = "TopRightSpacer"
-	right_spacer.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, 0.0)
-	right_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_child(right_spacer)
+	settings_button = Button.new()
+	settings_button.name = "SettingsButton"
+	settings_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
+	settings_button.add_theme_font_size_override("font_size", 24)
+	settings_button.pressed.connect(_on_settings_pressed)
+	top_bar.add_child(settings_button)
 
 	# Progress line: how many cats are still waiting.
 	sleep_progress = SleepProgress.new()
@@ -241,6 +273,21 @@ func _build_ui() -> void:
 	board_input.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	board_area.add_child(board_input)
 
+	# Day 23: live screen-reader cell narration strip (hidden unless settings.screen_reader is on).
+	reader_bar = PanelContainer.new()
+	reader_bar.name = "ReaderBar"
+	reader_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reader_bar.visible = false
+	content.add_child(reader_bar)
+
+	reader_label = Label.new()
+	reader_label.name = "ReaderLabel"
+	reader_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	reader_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	reader_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reader_label.add_theme_font_size_override("font_size", 20)
+	reader_bar.add_child(reader_label)
+
 	# Bottom third: action row (undo, restart, hint) + debug complete button.
 	var bottom_section: VBoxContainer = VBoxContainer.new()
 	bottom_section.name = "BottomSection"
@@ -251,7 +298,7 @@ func _build_ui() -> void:
 	bottom_section.add_theme_constant_override("separation", 16)
 	content.add_child(bottom_section)
 
-	var bottom_bar: HBoxContainer = HBoxContainer.new()
+	bottom_bar = HBoxContainer.new()
 	bottom_bar.name = "BottomBar"
 	bottom_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom_bar.add_theme_constant_override("separation", 12)
@@ -342,6 +389,14 @@ func _build_ui() -> void:
 	signature_card.visibility_changed.connect(_on_overlay_visibility_changed)
 	add_child(signature_card)
 
+	# Day 23: live settings & accessibility overlay (pauses play timer while open).
+	settings_overlay = SettingsScreenScript.new()
+	settings_overlay.name = "SettingsOverlay"
+	settings_overlay.modal_mode = true
+	settings_overlay.closed.connect(_on_settings_closed)
+	settings_overlay.visibility_changed.connect(_on_overlay_visibility_changed)
+	add_child(settings_overlay)
+
 
 func _make_action_button(node_name: String) -> Button:
 	var btn: Button = Button.new()
@@ -357,6 +412,8 @@ func _connect_signals() -> void:
 		GameState.level_changed.connect(_on_level_changed)
 	if not Palette.theme_changed.is_connected(_on_theme_changed):
 		Palette.theme_changed.connect(_on_theme_changed)
+	if GameState.has_signal("settings_changed") and not GameState.is_connected("settings_changed", _on_settings_changed):
+		GameState.connect("settings_changed", _on_settings_changed)
 
 
 func _disconnect_signals() -> void:
@@ -364,6 +421,8 @@ func _disconnect_signals() -> void:
 		GameState.level_changed.disconnect(_on_level_changed)
 	if Palette.theme_changed.is_connected(_on_theme_changed):
 		Palette.theme_changed.disconnect(_on_theme_changed)
+	if GameState.has_signal("settings_changed") and GameState.is_connected("settings_changed", _on_settings_changed):
+		GameState.disconnect("settings_changed", _on_settings_changed)
 
 
 ## A saved board belongs to level n only if it was made by the current level mapping (handmade 1-5 never change).
@@ -713,6 +772,8 @@ func _session_should_run() -> bool:
 		return false
 	if signature_card != null and signature_card.is_open():
 		return false
+	if settings_overlay != null and settings_overlay.is_open():
+		return false
 	if hint_controller != null and hint_controller.is_popup_open():
 		return false
 	return true
@@ -745,10 +806,69 @@ func _on_overlay_visibility_changed() -> void:
 
 
 func _apply_help_settings() -> void:
-	if board_view == null:
+	if board_view != null:
+		board_view.show_mistakes = AppSettingsScript.is_show_mistakes()
+		board_view.sure_glow = AppSettingsScript.is_sure_glow()
+		board_view.high_contrast_grid = AppSettingsScript.is_high_contrast_grid()
+		if level != null:
+			for cat: CatData in level.cats:
+				var cv: CatView = board_view.cat_view_at(cat.pos)
+				if cv != null:
+					cv.queue_redraw()
+	_apply_left_handed_layout()
+	_refresh_reader_bar()
+
+
+func _apply_left_handed_layout() -> void:
+	if bottom_bar == null or undo_button == null or restart_button == null or hint_button == null:
 		return
-	board_view.show_mistakes = bool(SaveManager.get_value("settings.show_mistakes", false))
-	board_view.sure_glow = bool(SaveManager.get_value("settings.sure_glow", false))
+	if AppSettingsScript.is_left_handed():
+		bottom_bar.move_child(hint_button, 0)
+		bottom_bar.move_child(restart_button, 1)
+		bottom_bar.move_child(undo_button, 2)
+	else:
+		bottom_bar.move_child(undo_button, 0)
+		bottom_bar.move_child(restart_button, 1)
+		bottom_bar.move_child(hint_button, 2)
+
+
+## Moves the screen-reader cell cursor by delta and announces the new cell.
+func move_reader_focus(delta: Vector2i) -> String:
+	if level == null or board_view == null:
+		return ""
+	if not level.in_bounds(_reader_cell):
+		_reader_cell = level.cats[0].pos if not level.cats.is_empty() else Vector2i.ZERO
+	else:
+		_reader_cell = Vector2i(
+			clampi(_reader_cell.x + delta.x, 0, maxi(level.width - 1, 0)),
+			clampi(_reader_cell.y + delta.y, 0, maxi(level.height - 1, 0))
+		)
+	board_view.focused_cell = _reader_cell
+	var text: String = AppSettingsScript.describe_cell(level, board_state, _reader_cell)
+	if reader_label != null:
+		reader_label.text = text
+	AppSettingsScript.speak(text)
+	return text
+
+
+func _refresh_reader_bar() -> void:
+	if reader_bar == null or reader_label == null:
+		return
+	var on: bool = AppSettingsScript.is_screen_reader()
+	reader_bar.visible = on
+	if not on:
+		_reader_cell = Vector2i(-1, -1)
+		if board_view != null:
+			board_view.focused_cell = Vector2i(-1, -1)
+		return
+	if level != null:
+		if not level.in_bounds(_reader_cell):
+			_reader_cell = level.cats[0].pos if not level.cats.is_empty() else Vector2i.ZERO
+		if board_view != null:
+			board_view.focused_cell = _reader_cell
+		reader_label.text = AppSettingsScript.describe_cell(level, board_state, _reader_cell)
+	else:
+		reader_label.text = ""
 
 
 ## Writes board + session into board_in_progress (never for debug level files or after the win).
@@ -812,6 +932,8 @@ func _has_blocking_overlay() -> bool:
 	if owner_card != null and owner_card.is_open():
 		return true
 	if signature_card != null and signature_card.is_open():
+		return true
+	if settings_overlay != null and settings_overlay.is_open():
 		return true
 	if hint_controller != null and hint_controller.is_popup_open():
 		return true
@@ -900,6 +1022,7 @@ func _on_board_changed() -> void:
 	var solved: bool = RuleChecker.is_solved(board_state)
 	_refresh_cat_states(not solved)
 	_refresh_status()
+	_refresh_reader_bar()
 	if solved:
 		_on_level_solved()
 
@@ -1413,12 +1536,19 @@ func _level_title() -> String:
 
 func _refresh_texts() -> void:
 	back_button.text = tr("BACK")
+	if settings_button != null:
+		settings_button.text = tr("SETTINGS")
+		AppSettingsScript.set_accessible_label(settings_button, settings_button.text)
 	level_label.text = _top_title()
 	_refresh_status()
 	undo_button.text = tr("UNDO")
 	restart_button.text = tr("RESTART")
 	hint_button.text = tr("HINT")
 	debug_complete_button.text = tr("DEBUG_COMPLETE")
+	AppSettingsScript.set_accessible_label(back_button, back_button.text)
+	AppSettingsScript.set_accessible_label(undo_button, undo_button.text)
+	AppSettingsScript.set_accessible_label(restart_button, restart_button.text)
+	AppSettingsScript.set_accessible_label(hint_button, hint_button.text)
 
 
 func _apply_palette() -> void:
@@ -1435,8 +1565,20 @@ func _apply_palette() -> void:
 
 	if is_night or theme == null:
 		_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
+		if settings_button != null:
+			_apply_button_palette(settings_button, grid_col, border_col, text_col, shadow_col, 16.0)
 	else:
 		_clear_button_overrides(back_button)
+		if settings_button != null:
+			_clear_button_overrides(settings_button)
+
+	if reader_bar != null and reader_label != null:
+		var r_box: StyleBoxFlat = _make_rounded_box(
+			grid_col, 18, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0)
+		)
+		_set_box_margins(r_box, 16.0, 10.0)
+		reader_bar.add_theme_stylebox_override("panel", r_box)
+		reader_label.add_theme_color_override("font_color", text_col)
 
 	# Compact horizontal margins on the 3-button bottom bar keep Turkish labels
 	# comfortably inside 720 px portrait width while matching Palette day/night.
@@ -1590,6 +1732,29 @@ func _on_level_changed(_level: int) -> void:
 
 func _on_theme_changed(_is_night: bool) -> void:
 	_apply_palette()
+
+
+func _on_settings_pressed() -> void:
+	if _has_blocking_overlay():
+		return
+	_hide_rule_tip()
+	_play_sfx(&"ui_tap")
+	if settings_overlay != null:
+		settings_overlay.open()
+
+
+func _on_settings_closed() -> void:
+	refresh()
+	_update_session_running()
+
+
+func _on_settings_changed(_key: String) -> void:
+	if not is_node_ready():
+		return
+	_apply_help_settings()
+	_refresh_texts()
+	_apply_palette()
+	AppSettingsScript.apply_accessibility_to_tree(self)
 
 
 func _on_back_pressed() -> void:

@@ -135,6 +135,7 @@ func refresh() -> void:
 	if _comfort_open:
 		_refresh_comfort_modal()
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func set_room(room_id: String) -> void:
@@ -675,7 +676,7 @@ func _refresh_top_bar() -> void:
 	if comfort_dot != null:
 		comfort_dot.visible = CatHouseScript.can_claim_daily_bonus()
 		_place_comfort_dot()
-	fish_label.text = _format_tr("FISH_COUNT", _current_fish())
+	fish_label.text = LocaleUtil.format_number(_current_fish())
 	photo_button.text = tr("HOUSE_PHOTO")
 
 

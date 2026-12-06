@@ -511,3 +511,43 @@ ZEN_SHAPE_HOUSE,House,Ev
 ZEN_SHAPE_STAR,Star,Yıldız
 ZEN_SHAPE_CLOUD,Cloud,Bulut
 ZEN_SHAPE_LEAF,Leaf,Yaprak
+CATS_WAITING_ONE,1 cat is waiting to nap,1 kedi uyumayı bekliyor
+ZEN_SOLVED_PILL_ONE,1 peaceful board,1 sakin bulmaca
+SETTINGS_SEC_AUDIO,Sound & Haptics,Ses ve Titreşim
+SETTINGS_HAPTICS_DESC,Gentle tactile taps and cat purr vibration.,Yumuşak dokunma ve kedi mırlaması titreşimi.
+SETTINGS_SEC_THEME,Theme & Sleep,Tema ve Uyku
+SETTINGS_WARM_NIGHT,Warm Night Light,Sıcak Gece Işığı
+SETTINGS_WARM_NIGHT_DESC,Soft amber tint at night to reduce blue light.,Geceleri mavi ışığı azaltan sıcak amber tonu.
+SETTINGS_BEDTIME_REMINDER,Bedtime Reminder,Yatma Saati Hatırlatıcısı
+SETTINGS_BEDTIME_DESC,Optional evening nudge toward Bedtime Routine.,Uyku Rutini için isteğe bağlı akşam hatırlatması.
+SETTINGS_BEDTIME_QUOTE,"The cats are ready for sleep — are you?","Kediler uyumaya hazır, sen de hazır mısın?"
+SETTINGS_SEC_ACCESSIBILITY,Accessibility,Erişilebilirlik
+ACC_LARGE_TEXT,Large Text (+20%),Büyük Yazı (+%20)
+ACC_LARGE_TEXT_DESC,Increases text and number badge size across screens.,Ekranlardaki yazı ve kedi sayı boyutunu büyütür.
+ACC_HIGH_CONTRAST,High Contrast Grid,Yüksek Kontrast Izgara
+ACC_HIGH_CONTRAST_DESC,Sharper grid lines and edges on every board.,Tüm tahtalarda daha belirgin ızgara çizgileri.
+ACC_REDUCE_MOTION_DESC,Shortens or disables large animations and screen fades.,Büyük animasyonları ve geçişleri kısaltır veya kapatır.
+ACC_LEFT_HANDED_DESC,Mirrors bottom action rows for left-thumb comfort.,Alt buton dizilimini sol el için aynalar.
+ACC_DYSLEXIA_FONT,Dyslexia-Friendly Font,Disleksi Dostu Yazı
+ACC_DYSLEXIA_FONT_DESC,Wider letter spacing and clearer strokes for easier reading.,Daha geniş harf aralığı ve okunaklı çizgiler.
+ACC_SCREEN_READER,Board Narrator (Screen Reader),Tahta Okuyucu (Ekran Okuyucu)
+ACC_SCREEN_READER_DESC,"Announces cells (""Row 3, column 5, number 6 cat"") with arrow keys.","Kareleri (""Satır 3, sütun 5, sayı 6 kedi"") okur."
+SETTINGS_SEC_ASSISTS,Puzzle Assists,Yardım Ayarları
+SETTINGS_ASSISTS_NOTE,Optional helpers (all off by default). Disables the Perfect badge while on.,İsteğe bağlı yardımlar (varsayılan kapalı). Açıkken Mükemmel rozeti verilmez.
+HELP_SHOW_MISTAKES,Show Mistakes,Hataları Göster
+HELP_SHOW_MISTAKES_DESC,Marks misplaced blankets with a dotted edge after 1.5 s.,"Çözümle uyuşmayan battaniyeyi 1,5 sn sonra noktalı kenarla gösterir."
+HELP_SURE_GLOW,Sure Move Glow,Kesin Hamle Parıltısı
+HELP_SURE_GLOW_DESC,Softly highlights cats with only one valid placement left.,Tek yeri kalan kedileri hafifçe parlatır.
+SETTINGS_RESET,Reset to Defaults,Varsayılanlara Sıfırla
+READER_CELL_COORD,"Row %d, column %d","Satır %d, sütun %d"
+READER_VOID,outside board,tahta dışı
+READER_OBSTACLE,obstacle,engel
+READER_EMPTY,empty square,boş kare
+READER_BLANKET_SQUARE,covered by %d-square blanket,%d karelik battaniye altında
+READER_NUM_CAT,number %d cat,sayı %d kedi
+READER_MYSTERY_CAT,mystery cat,gizemli kedi
+READER_KIND_CAT,number %d %s,sayı %d %s
+READER_STATE_WAITING,awake,uyanık
+READER_STATE_RESTLESS,restless,huzursuz
+READER_STATE_SLEEPING,asleep,uyuyor
+READER_BOARD_SIZE,%d by %d board,%d × %d tahta

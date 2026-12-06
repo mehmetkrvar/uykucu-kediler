@@ -181,6 +181,12 @@ var room_index: int = 0:
 			_sync_room_effects(true)
 			_sync_processing()
 			_request_redraw()
+## Day 23: Screen-reader / keyboard traversal highlight cell (-1,-1 = hidden).
+var focused_cell: Vector2i = Vector2i(-1, -1):
+	set(value):
+		if focused_cell != value:
+			focused_cell = value
+			_request_redraw()
 
 var _cat_views: Dictionary[Vector2i, CatViewScript] = {}
 var _known_blankets: Array[BlanketScript] = []
@@ -970,6 +976,7 @@ func _draw() -> void:
 	_draw_remove_ghost_puffs(is_night)
 	_draw_preview(is_night)
 	_draw_invalid_flashes(is_night)
+	_draw_focused_cell(is_night)
 
 
 func _has_void_cells(level: LevelDataScript) -> bool:
@@ -1025,7 +1032,9 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 					var cr: Vector4 = _cell_outer_radii(level, p, radius)
 					_draw_parquet_cell(p, r, cr, alt_col, seam_col)
 
-		draw_polyline(_close_polyline(floor_pts), border_col, 2.0, true)
+		var outer_col: Color = Color(outline.r, outline.g, outline.b, 0.56) if high_contrast_grid and not is_night else (Color(0.95, 0.90, 0.83, 0.56) if high_contrast_grid else border_col)
+		var outer_w: float = 2.6 if high_contrast_grid else 2.0
+		draw_polyline(_close_polyline(floor_pts), outer_col, outer_w, true)
 		return
 
 	# Shaped board with void cells: draw only non-void cells with rounded outer corners.
@@ -1165,6 +1174,20 @@ func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -
 			if y + 1 < level.height and level.cell(Vector2i(x, y + 1)) != LevelDataScript.CELL_VOID:
 				var hy: float = r.end.y
 				draw_line(Vector2(r.position.x, hy), Vector2(r.end.x, hy), line_col, line_w, true)
+
+
+func _draw_focused_cell(is_night: bool) -> void:
+	if state == null or state.level == null or layout == null:
+		return
+	if not state.level.in_bounds(focused_cell):
+		return
+	var r: Rect2 = layout.cell_rect(focused_cell).grow(-2.0)
+	if r.size.x <= 4.0 or r.size.y <= 4.0:
+		return
+	var ring_col: Color = _lamp_color() if is_night else _palette_color("text", Color("#4A3B32"))
+	var halo_col: Color = Color(1.0, 1.0, 1.0, 0.78) if not is_night else Color(0.15, 0.12, 0.25, 0.78)
+	draw_rect(r.grow(1.5), halo_col, false, 5.5, true)
+	draw_rect(r, ring_col, false, 3.0, true)
 
 
 func _axis_row_visible(level: LevelDataScript, row_y: int) -> bool:

@@ -46,7 +46,7 @@ static func puff() -> void:
 static func invalid() -> void:
 	if not enabled():
 		return
-	Input.vibrate_handheld(INVALID_MS, INVALID_AMPLITUDE)
+	Input.vibrate_handheld(INVALID_MS, INVALID_AMPLITUDE * amplitude_scale())
 	var loop: MainLoop = Engine.get_main_loop()
 	if not (loop is SceneTree):
 		return
@@ -58,7 +58,7 @@ static func invalid() -> void:
 static func _invalid_second_pulse() -> void:
 	if not enabled():
 		return
-	Input.vibrate_handheld(INVALID_MS, INVALID_AMPLITUDE)
+	Input.vibrate_handheld(INVALID_MS, INVALID_AMPLITUDE * amplitude_scale())
 
 
 ## Gentle purr: PURR_PULSES pulses spread over PURR_TOTAL_SEC on a SceneTree timer chain.
@@ -82,11 +82,25 @@ static func purr_pattern() -> Array[Vector2]:
 	return pattern
 
 
+## Day 23 (design 18.4): haptics run at half intensity during Bedtime Routine (Audio soft mode).
+static func amplitude_scale() -> float:
+	var loop: MainLoop = Engine.get_main_loop()
+	if not (loop is SceneTree):
+		return 1.0
+	var tree: SceneTree = loop as SceneTree
+	if tree.root == null:
+		return 1.0
+	var audio: Node = tree.root.get_node_or_null("Audio")
+	if audio != null and audio.has_method("is_soft_mode") and bool(audio.call("is_soft_mode")):
+		return 0.5
+	return 1.0
+
+
 static func _purr_step(tree: SceneTree, index: int) -> void:
 	if index >= PURR_PULSES or not enabled():
 		return
 	var pulse: Vector2 = purr_pattern()[index]
-	Input.vibrate_handheld(int(pulse.x), pulse.y)
+	Input.vibrate_handheld(int(pulse.x), pulse.y * amplitude_scale())
 	if index + 1 < PURR_PULSES:
 		var timer: SceneTreeTimer = tree.create_timer(PURR_TOTAL_SEC / float(PURR_PULSES))
 		timer.timeout.connect(_purr_step.bind(tree, index + 1))
@@ -119,4 +133,4 @@ static func _haptics_setting_enabled() -> bool:
 static func _vibrate(duration_ms: int, amplitude: float) -> void:
 	if not enabled():
 		return
-	Input.vibrate_handheld(duration_ms, amplitude)
+	Input.vibrate_handheld(duration_ms, amplitude * amplitude_scale())

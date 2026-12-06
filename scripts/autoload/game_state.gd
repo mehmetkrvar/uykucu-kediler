@@ -5,6 +5,8 @@ const SaveManagerScript = preload("res://scripts/autoload/save_manager.gd")
 signal fish_changed(amount: int)
 signal hints_changed(amount: int)
 signal level_changed(level: int)
+## Day 23: emitted whenever a setting changes live via AppSettings ("*" when reset to defaults).
+signal settings_changed(key: String)
 
 var current_level: int = 1
 var fish: int = 100
@@ -91,6 +93,10 @@ func complete_level() -> void:
 		sm.set_value("current_level", current_level)
 		sm.flush()
 	level_changed.emit(current_level)
+
+
+func notify_setting_changed(key: String) -> void:
+	settings_changed.emit(key)
 
 
 func _save_manager() -> SaveManagerScript:

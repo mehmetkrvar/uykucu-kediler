@@ -145,6 +145,7 @@ func refresh() -> void:
 	_refresh_data()
 	_refresh_texts()
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 # ---------------------------------------------------------------------------
@@ -519,7 +520,7 @@ func _refresh_buy_button() -> void:
 
 func _refresh_texts() -> void:
 	back_button.text = tr("BACK")
-	fish_label.text = _fmt1("FISH_COUNT", GameState.fish)
+	fish_label.text = LocaleUtil.format_number(GameState.fish)
 	title_label.text = _fmt1("DAILY_TITLE_N", puzzle_number)
 	weekday_label.text = tr("WEEKDAY_%d" % weekday)
 	size_label.text = "%d × %d" % [board_width, board_height]
@@ -734,7 +735,7 @@ func _disconnect_signals() -> void:
 
 
 func _on_fish_changed(_amount: int) -> void:
-	fish_label.text = _fmt1("FISH_COUNT", GameState.fish)
+	fish_label.text = LocaleUtil.format_number(GameState.fish)
 	_refresh_buy_button()
 	_buy_row.modulate = Color(1.0, 1.0, 1.0, 0.45 if freeze_buy_button.disabled else 1.0)
 

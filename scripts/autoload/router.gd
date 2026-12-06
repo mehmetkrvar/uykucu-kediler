@@ -11,6 +11,7 @@ const SCENES: Dictionary = {
 	"quests": "res://scenes/quests.tscn",
 	"pajama": "res://scenes/pajama.tscn",
 	"zen": "res://scenes/zen.tscn",
+	"settings": "res://scenes/settings.tscn",
 }
 const FADE_DURATION := 0.25
 

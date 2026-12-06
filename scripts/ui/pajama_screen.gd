@@ -73,13 +73,14 @@ func refresh() -> void:
 		return
 	var w: String = week_override if not week_override.is_empty() else PajamaPartyScript.current_week()
 	back_button.text = tr("BACK")
-	fish_label.text = _format_tr("FISH_COUNT", _current_fish())
+	fish_label.text = LocaleUtil.format_number(_current_fish())
 	title_label.text = tr("PAJAMA_TITLE")
 	var done_n: int = PajamaPartyScript.completed_count(w)
 	progress_label.text = _format_tr2("PAJAMA_PROGRESS", done_n, PajamaPartyScript.STAGE_COUNT)
 	_rebuild_stages(w)
 	_refresh_grand_and_play(w, done_n)
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func select_stage(idx: int) -> void:

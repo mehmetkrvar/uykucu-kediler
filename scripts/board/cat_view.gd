@@ -10,6 +10,7 @@ extends Control
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const SignatureCatsScript = preload("res://scripts/core/signature_cats.gd")
 const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
+const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 
 enum State { WAITING, RESTLESS, SLEEPING }
 enum _Reaction { NONE, LOOK_UP, YAWN }
@@ -2994,9 +2995,11 @@ func _draw_badge(
 	lw: float
 ) -> float:
 	var badge_r: float = clampf(s * 0.16, 11.2, 20.5)
+	if AppSettingsScript.is_large_text():
+		badge_r = clampf(badge_r * 1.12, 12.5, 23.0)
 	var badge_c: Vector2 = Vector2(cx, top_y + maxf(s * 0.195, badge_r + 3.0))
 	var label: String = _badge_label()
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else ThemeDB.fallback_font
 	var is_pill: bool = label.length() > 1
 
 	var fill: Color = _badge_fill_color()

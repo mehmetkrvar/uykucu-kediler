@@ -68,12 +68,13 @@ func refresh() -> void:
 		return
 	var d: String = date_override
 	back_button.text = tr("BACK")
-	fish_label.text = _format_tr("FISH_COUNT", _current_fish())
+	fish_label.text = LocaleUtil.format_number(_current_fish())
 	title_label.text = tr("QUESTS_TITLE")
 	sub_label.text = tr("QUESTS_SUB")
 	_rebuild_quest_cards(d)
 	_refresh_bonus_card(d)
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func _build_ui() -> void:
@@ -374,7 +375,7 @@ func _on_theme_changed(_n: bool) -> void:
 
 
 func _on_fish_changed(_a: int) -> void:
-	fish_label.text = _format_tr("FISH_COUNT", _current_fish())
+	fish_label.text = LocaleUtil.format_number(_current_fish())
 
 
 func _make_label(n: String, fs: int, align: HorizontalAlignment) -> Label:

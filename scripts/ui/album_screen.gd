@@ -142,6 +142,7 @@ func refresh() -> void:
 	if _detail_open and not detail_cat_id.is_empty():
 		_refresh_detail_content()
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func set_filter(rarity: int) -> void:

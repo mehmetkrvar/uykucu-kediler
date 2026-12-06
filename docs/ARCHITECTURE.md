@@ -2069,3 +2069,38 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
   threshold, config sanitization, deterministic solvable builds across sizes/kinds/shapes. Temp save path.
 - `tests/test_day22_screens.gd`: `QuestsScreen`, `PajamaScreen`, `ZenScreen`, `MainMenu` activity strip, and
   `GameScreen` Pajama Party + Zen Mode full flows (plus zero side effects in Zen Mode). Temp save path.
+
+---
+
+# Day 23 — Settings, Accessibility, Turkish & English (Design 15.3, 18.4, 19.1, 20, 21)
+
+## `res://scripts/core/app_settings.gd` — `class_name AppSettings extends RefCounted` (static)
+- Central persistence & live-application helper over `SaveManager["settings"]`.
+- Managed keys (also added to `SaveManager._default_data()["settings"]`):
+  - Audio & Haptics: `music` (`0.8`), `sfx` (`1.0`), `ambient` (`0.7`), `haptics` (`true`).
+  - Theme & Sleep: `night_mode` (`0` Auto / `1` On / `2` Off), `warm_night` (`true`), `bedtime_reminder` (`false`), `bedtime_hour` (`22`, clamped `20..23`).
+  - Accessibility: `left_handed` (`false`), `reduce_motion` (`false`), `large_text` (`false`, `+20%` scale), `high_contrast_grid` (`false`), `dyslexia_font` (`false`), `screen_reader` (`false`).
+  - Puzzle Assists (all default OFF; disables Perfect badge): `show_mistakes` (`false`), `sure_glow` (`false`).
+  - Language: `language` (`""` device default / `"tr"` / `"en"`).
+- Every setter clamps/validates, persists to `SaveManager`, applies live (`Audio.apply_settings()`, `Palette.apply_saved_settings()`, `TranslationServer.set_locale()`), and emits `GameState.settings_changed(key)`.
+- Accessibility helpers:
+  - `font_scale() -> float` (`1.20` when `large_text` else `1.0`), `dyslexia_variation() -> FontVariation` (wider glyph/word spacing + gentle embolden), `apply_accessibility_to_tree(root)` (idempotent via `_a11y_base_font_size` metadata + `LocaleUtil.fit_button_font` on buttons).
+  - `set_accessible_label(ctrl, label, desc := "")`: populates `tooltip_text` and Godot 4.7 `accessibility_name` / `accessibility_description`.
+  - `describe_cell(level, state, cell) -> String` & `describe_board_summary(level, state) -> String`: localized screen-reader narration (`"Satır 3, sütun 5, sayı 6 kedi, uyanık"` / `"Row 3, column 5, number 6 cat, awake"`).
+  - `speak(text)`: safe OS TTS wrapper (no-op when `screen_reader` is off, headless, or TTS unavailable).
+
+## Localization & Haptics Enhancements
+- `LocaleUtil`: adds `is_turkish()`, `lower(text)` (Turkish `İ -> i`, `I -> ı`), `format_count(n, singular_key, plural_key)` (EN singular/plural; TR singular after numbers), and `fit_button_font(btn, target_size, min_size)`.
+- `Haptics`: adds `amplitude_scale() -> float` (`0.5` when `Audio.is_soft_mode()` is active during Bedtime Routine, per design 18.4).
+- Fish counters across `MainMenu`, `DailyScreen`, `CatHouseScreen`, `QuestsScreen`, `PajamaScreen` format with `LocaleUtil.format_number(...)` (`1.240` TR / `1,240` EN).
+
+## `res://scenes/settings.tscn` + `res://scripts/ui/settings_screen.gd` (`class_name SettingsScreen`)
+- Dual-mode: standalone routed scene (`modal_mode = false`, registered in `Router.SCENES["settings"]`) AND in-scene live modal overlay (`modal_mode = true`, `open()` / `close()` / `is_open()` / `closed` signal) embedded in both `MainMenu` and `GameScreen`.
+- 5 cozy sections: Language (instant TR / EN switch), Sound & Haptics (3 styled sliders + Haptics toggle), Theme & Sleep (Night Mode 3-way + Warm Night + Bedtime Reminder & hour stepper), Accessibility (6 toggles), Puzzle Assists (Show Mistakes + Sure Glow), plus Reset to Defaults.
+- `GameScreen`: adds `settings_button` in `TopBar` (pauses session timer while `settings_overlay` is open), mirrors `BottomBar` (`[Hint, Restart, Undo]`) in left-handed mode, wires `board_view.high_contrast_grid` live, and provides a live `ReaderBar` + arrow-key board cursor (`board_view.focused_cell`, `move_reader_focus`) when `screen_reader` is on.
+- `BoardView`: adds `focused_cell` ring and crisp outer boundaries in `high_contrast_grid` mode.
+- `CatView`: gently enlarges number badge radius/font when `large_text` is on and uses `dyslexia_variation()` when `dyslexia_font` is on.
+
+## Tests
+- `tests/test_day23_core.gd`: `AppSettings` persistence, clamping, live Audio/Palette/Locale sync, reset to defaults, idempotent tree accessibility scaling & dyslexia font, board cell narration TR/EN, `Haptics.amplitude_scale`, `LocaleUtil` helpers, and full `localization/strings.csv` EN/TR integrity audit.
+- `tests/test_day23_screens.gd`: `SettingsScreen` modal + standalone flows, live TR ↔ EN switching, live Night Mode, live Left-Handed mirroring on `MainMenu` & `GameScreen`, live `high_contrast_grid` / `show_mistakes` / `sure_glow` / `screen_reader` + cursor traversal on `GameScreen`, Android back closing modal, and zero layout overlap on `720x1280` (including with `large_text = true`).

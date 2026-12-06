@@ -10,6 +10,8 @@ extends Control
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
+const SettingsScreenScript = preload("res://scripts/ui/settings_screen.gd")
+const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -97,6 +99,8 @@ var _fish_badge: FishIconScript
 var _room_art: _RoomArt
 var _tier_timer: Timer
 var _press_tween: Tween
+## Day 23: live modal settings & accessibility overlay.
+var settings_overlay: SettingsScreenScript
 
 
 func _ready() -> void:
@@ -122,6 +126,10 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		_refresh_texts()
+		AppSettingsScript.apply_accessibility_to_tree(self)
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
+		if settings_overlay != null and settings_overlay.is_open():
+			settings_overlay.close()
 	elif what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
 		_refresh_daily()   # the day may have changed while the app was away
 		_refresh_album()
@@ -140,6 +148,7 @@ func refresh() -> void:
 	_refresh_tier_chip()
 	_apply_left_handed_layout()
 	_apply_palette()
+	AppSettingsScript.apply_accessibility_to_tree(self)
 
 
 ## Day 18: daily button state — locked caption, "New!" badge (until pressed once) and the
@@ -285,6 +294,12 @@ func _build_ui() -> void:
 	_tier_timer.one_shot = false
 	_tier_timer.timeout.connect(_on_tier_poll)
 	add_child(_tier_timer)
+
+	settings_overlay = SettingsScreenScript.new()
+	settings_overlay.name = "SettingsOverlay"
+	settings_overlay.modal_mode = true
+	settings_overlay.closed.connect(_on_settings_closed)
+	add_child(settings_overlay)
 
 
 func _build_top_bar(content: VBoxContainer) -> void:
@@ -642,6 +657,8 @@ func _connect_signals() -> void:
 		Palette.theme_changed.connect(_on_theme_changed)
 	if not SaveManager.saved.is_connected(_on_save_updated):
 		SaveManager.saved.connect(_on_save_updated)
+	if GameState.has_signal("settings_changed") and not GameState.is_connected("settings_changed", _on_settings_changed):
+		GameState.connect("settings_changed", _on_settings_changed)
 	# Day 19: the routine card appears at 21:00 and leaves at 06:00 (Palette's time-of-day phase).
 	if Palette.has_signal("phase_changed") and not Palette.is_connected("phase_changed", _on_phase_changed):
 		Palette.connect("phase_changed", _on_phase_changed)
@@ -656,27 +673,39 @@ func _disconnect_signals() -> void:
 		Palette.theme_changed.disconnect(_on_theme_changed)
 	if SaveManager.saved.is_connected(_on_save_updated):
 		SaveManager.saved.disconnect(_on_save_updated)
+	if GameState.has_signal("settings_changed") and GameState.is_connected("settings_changed", _on_settings_changed):
+		GameState.disconnect("settings_changed", _on_settings_changed)
 	if Palette.has_signal("phase_changed") and Palette.is_connected("phase_changed", _on_phase_changed):
 		Palette.disconnect("phase_changed", _on_phase_changed)
 
 
 func _refresh_texts() -> void:
 	var level_number: int = GameState.current_level
-	fish_label.text = _format_tr("FISH_COUNT", GameState.fish)
+	fish_label.text = LocaleUtil.format_number(GameState.fish)
 	if house_button != null:
 		house_button.text = tr("CAT_HOUSE")
+		AppSettingsScript.set_accessible_label(house_button, house_button.text)
 	if quests_button != null:
 		quests_button.text = tr("QUESTS_SHORT")
+		AppSettingsScript.set_accessible_label(quests_button, tr("QUESTS_TITLE"))
 	_refresh_activities()
 	settings_button.text = tr("SETTINGS")
+	AppSettingsScript.set_accessible_label(settings_button, settings_button.text)
 	title_label.text = tr("TITLE")
 	is_continue = has_board_in_progress(level_number)
 	play_button.text = _format_tr("CONTINUE" if is_continue else "PLAY_LEVEL", level_number)
+	AppSettingsScript.set_accessible_label(play_button, play_button.text)
 	daily_puzzle_button.text = tr("DAILY_PUZZLE")
+	AppSettingsScript.set_accessible_label(daily_puzzle_button, daily_puzzle_button.text)
 	daily_lock_label.text = tr("DAILY_LOCKED")
 	daily_new_label.text = tr("DAILY_NEW")
 	_place_daily_marks()
 	album_button.text = tr("ALBUM")
+	AppSettingsScript.set_accessible_label(album_button, album_button.text)
+	if pajama_button != null:
+		AppSettingsScript.set_accessible_label(pajama_button, tr("PAJAMA_TITLE"))
+	if zen_button != null:
+		AppSettingsScript.set_accessible_label(zen_button, tr("ZEN_TITLE"))
 	room_name_label.text = tr(Rooms.room_name_key(Rooms.room_index(level_number)))
 	room_progress_label.text = _format_tr2("ROOM_PROGRESS", Rooms.level_in_room(level_number), Rooms.ROOM_LENGTH)
 	tier_label.text = tr("TIER_%d" % shown_tier) if shown_tier > 0 else ""
@@ -1025,7 +1054,7 @@ func _format_tr2(key: String, a: int, b: int) -> String:
 
 
 func _on_fish_changed(_amount: int) -> void:
-	fish_label.text = _format_tr("FISH_COUNT", GameState.fish)
+	fish_label.text = LocaleUtil.format_number(GameState.fish)
 
 
 func _on_level_changed(_level: int) -> void:
@@ -1103,7 +1132,21 @@ func _tween_play_scale(target: float, duration: float) -> void:
 
 func _on_settings_pressed() -> void:
 	_play_sfx(&"ui_tap")
-	# Placeholder for future Settings modal.
+	if settings_overlay != null:
+		settings_overlay.open()
+
+
+func _on_settings_closed() -> void:
+	refresh()
+
+
+func _on_settings_changed(_key: String) -> void:
+	if not is_node_ready():
+		return
+	_apply_left_handed_layout()
+	_refresh_texts()
+	_apply_palette()
+	AppSettingsScript.apply_accessibility_to_tree(self)
 
 
 func _on_daily_puzzle_pressed() -> void:
