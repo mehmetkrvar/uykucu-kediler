@@ -10,6 +10,7 @@ extends Control
 ## instant Turkish / English language switching.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const HapticsScript = preload("res://scripts/core/haptics.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
@@ -215,7 +216,7 @@ func _build_ui() -> void:
 	top_bar.add_child(right_spacer)
 
 	# Scroll body
-	scroll = ScrollContainer.new()
+	scroll = TouchScrollScript.new()
 	scroll.name = "SettingsScroll"
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -393,6 +394,8 @@ func _build_ui() -> void:
 	version_label = _make_label("VersionLabel", 18, HORIZONTAL_ALIGNMENT_CENTER)
 	_row_subs.append(version_label)
 	body.add_child(version_label)
+	if scroll is TouchScrollScript:
+		(scroll as TouchScrollScript).fix_child_filters()
 
 
 func _make_section(parent: VBoxContainer, title_key: String) -> VBoxContainer:

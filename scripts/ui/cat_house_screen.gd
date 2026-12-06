@@ -7,6 +7,7 @@ extends Control
 ## Comfort Score & daily bonus modal, and Photo Mode with filters & Polaroid capture.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
@@ -87,6 +88,9 @@ var _flash_tween: Tween = null
 var _comfort_open: bool = false
 var _option_refs: Dictionary = {}
 var _cat_refs: Dictionary = {}
+var _slot_scroll: TouchScrollScript
+var _opt_scroll: TouchScrollScript
+var _cats_scroll: TouchScrollScript
 
 
 func _ready() -> void:
@@ -435,17 +439,17 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	furniture_panel.add_theme_constant_override("separation", 10)
 	bottom_panel.add_child(furniture_panel)
 
-	var slot_scroll: ScrollContainer = ScrollContainer.new()
-	slot_scroll.name = "SlotScroll"
-	slot_scroll.custom_minimum_size = Vector2(0.0, 68.0)
-	slot_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	slot_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	furniture_panel.add_child(slot_scroll)
+	_slot_scroll = TouchScrollScript.new()
+	_slot_scroll.name = "SlotScroll"
+	_slot_scroll.custom_minimum_size = Vector2(0.0, 68.0)
+	_slot_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_slot_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	furniture_panel.add_child(_slot_scroll)
 
 	var slot_row: HBoxContainer = HBoxContainer.new()
 	slot_row.name = "SlotRow"
 	slot_row.add_theme_constant_override("separation", 8)
-	slot_scroll.add_child(slot_row)
+	_slot_scroll.add_child(slot_row)
 
 	slot_buttons.clear()
 	for slot: String in CatalogScript.SLOTS:
@@ -456,13 +460,14 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 		sbtn.pressed.connect(_on_slot_pressed.bind(slot))
 		slot_row.add_child(sbtn)
 		slot_buttons[slot] = sbtn
+	_slot_scroll.fix_child_filters()
 
-	var opt_scroll: ScrollContainer = ScrollContainer.new()
-	opt_scroll.name = "OptionScroll"
-	opt_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	opt_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	opt_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	furniture_panel.add_child(opt_scroll)
+	_opt_scroll = TouchScrollScript.new()
+	_opt_scroll.name = "OptionScroll"
+	_opt_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_opt_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_opt_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	furniture_panel.add_child(_opt_scroll)
 
 	option_grid = GridContainer.new()
 	option_grid.name = "OptionGrid"
@@ -470,7 +475,7 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	option_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	option_grid.add_theme_constant_override("h_separation", 12)
 	option_grid.add_theme_constant_override("v_separation", 12)
-	opt_scroll.add_child(option_grid)
+	_opt_scroll.add_child(option_grid)
 
 	# Cats sub-panel: unlocked album cats grid or empty-state prompt.
 	cats_panel = VBoxContainer.new()
@@ -501,12 +506,12 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	cats_open_album_button.pressed.connect(_on_open_album_pressed)
 	empty_box.add_child(cats_open_album_button)
 
-	var cats_scroll: ScrollContainer = ScrollContainer.new()
-	cats_scroll.name = "CatsScroll"
-	cats_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cats_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cats_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cats_panel.add_child(cats_scroll)
+	_cats_scroll = TouchScrollScript.new()
+	_cats_scroll.name = "CatsScroll"
+	_cats_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cats_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cats_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cats_panel.add_child(_cats_scroll)
 
 	cats_grid = GridContainer.new()
 	cats_grid.name = "CatsGrid"
@@ -514,7 +519,7 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	cats_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cats_grid.add_theme_constant_override("h_separation", 10)
 	cats_grid.add_theme_constant_override("v_separation", 10)
-	cats_scroll.add_child(cats_grid)
+	_cats_scroll.add_child(cats_grid)
 
 
 func _build_photo_bar(content: VBoxContainer) -> void:
@@ -821,6 +826,8 @@ func _rebuild_options() -> void:
 			"comf": comf_lbl,
 			"status": status_lbl,
 		}
+	if _opt_scroll != null:
+		_opt_scroll.fix_child_filters()
 
 
 func _rebuild_cats_picker() -> void:
@@ -899,6 +906,8 @@ func _rebuild_cats_picker() -> void:
 			"name": name_lbl,
 			"badge": badge_lbl,
 		}
+	if _cats_scroll != null:
+		_cats_scroll.fix_child_filters()
 
 
 func _refresh_photo_bar() -> void:

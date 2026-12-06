@@ -2241,3 +2241,20 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
   leave once, resume, win, daily not counted).
 - `test_plan.gd` (v1.0 rules, then the full table with the limit off), `test_rhythm.gd` (1056 has no intro now),
   `test_session.gd` (`flags` in the session dictionary), `test_cat_house.gd` (top sofa label).
+
+---
+
+# Mobile Touch Scrolling (`TouchScroll`)
+
+- `scripts/ui/touch_scroll.gd` (`class_name TouchScroll extends ScrollContainer`) replaces raw `ScrollContainer` across
+  all 5 scrollable UI screens: `AlbumScreen` (`AlbumScroll`), `SettingsScreen` (`SettingsScroll`), `CatHouseScreen`
+  (`SlotScroll` horizontal, `OptionScroll`, `CatsScroll`), `ZenScreen` (`ZenConfigScroll`), and `PajamaScreen`
+  (`PajamaStageScroll`).
+- Fixes mobile touch scrolling getting stuck on `PanelContainer` cards, `Button` tiles/toggles, and `HSlider` rows:
+  sets `follow_focus = false`, `scroll_deadzone = 10000`, recursively promotes `MOUSE_FILTER_STOP` content descendants
+  to `MOUSE_FILTER_PASS` via `fix_child_filters()`, intercepts `InputEventScreenTouch`/`InputEventScreenDrag` in
+  `_input` with 14 px axis-intent detection (horizontal drags hand off to `HSlider`; vertical swipes scroll and restore
+  any touch-down slider bump), cleanly cancels child `BaseButton` presses without stranding `Viewport` mouse focus,
+  applies exponential deceleration momentum, stops on hide/focus-out, and checks higher sibling `MOUSE_FILTER_STOP`
+  overlays (e.g., `AlbumScreen.detail_overlay`, `CatHouseScreen.comfort_overlay`) so modals block scrolling behind them.
+- `tests/test_touch_scroll.gd`: 43 assertions simulating paired Android touch + emulated mouse sequences across all 5 screens.

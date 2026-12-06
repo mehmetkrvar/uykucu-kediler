@@ -6,6 +6,7 @@ extends Control
 ## and Play / Continue into the selected stage.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const PajamaPartyScript = preload("res://scripts/core/pajama_party.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
@@ -34,6 +35,7 @@ var selected_stage: int = 0
 var _background: ColorRect
 var _fish_badge: FishIconScript
 var _stage_refs: Array[Dictionary] = []
+var _stage_scroll: TouchScrollScript
 
 
 func _ready() -> void:
@@ -148,17 +150,18 @@ func _build_ui() -> void:
 	progress_label = _make_label("ProgressLabel", 24, HORIZONTAL_ALIGNMENT_CENTER)
 	content.add_child(progress_label)
 
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	content.add_child(scroll)
+	_stage_scroll = TouchScrollScript.new()
+	_stage_scroll.name = "PajamaStageScroll"
+	_stage_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_stage_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(_stage_scroll)
 
 	stage_list = VBoxContainer.new()
 	stage_list.name = "StageList"
 	stage_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage_list.add_theme_constant_override("separation", 10)
-	scroll.add_child(stage_list)
+	_stage_scroll.add_child(stage_list)
 
 	grand_card = PanelContainer.new()
 	grand_card.name = "GrandCard"
@@ -250,6 +253,8 @@ func _rebuild_stages(w: String) -> void:
 			"done": done,
 			"selected": sel,
 		})
+	if _stage_scroll != null:
+		_stage_scroll.fix_child_filters()
 
 
 func _refresh_grand_and_play(w: String, done_n: int) -> void:

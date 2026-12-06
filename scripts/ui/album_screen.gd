@@ -7,6 +7,7 @@ extends Control
 ## modal with tap-to-nap CatView, friendship hearts, and Golden Shard crafting.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
 const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
@@ -326,12 +327,11 @@ func _build_filter_bar(content: VBoxContainer) -> void:
 
 
 func _build_grid_area(content: VBoxContainer) -> void:
-	scroll_container = ScrollContainer.new()
+	scroll_container = TouchScrollScript.new()
 	scroll_container.name = "AlbumScroll"
 	scroll_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll_container.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll_container.follow_focus = true
 	content.add_child(scroll_container)
 
 	var pad: MarginContainer = MarginContainer.new()
@@ -618,6 +618,8 @@ func _rebuild_grid() -> void:
 		var tile: Button = _create_tile(entry, is_open_cat, is_unseen, is_golden)
 		grid.add_child(tile)
 		tiles[cid] = tile
+	if scroll_container is TouchScrollScript:
+		(scroll_container as TouchScrollScript).fix_child_filters()
 
 
 func _create_tile(entry: Dictionary, unlocked: bool, unseen: bool, golden: bool) -> Button:

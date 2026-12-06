@@ -6,6 +6,7 @@ extends Control
 ## shape (rectangle or ShapeLibrary). Endless calm puzzles with no timer and no pressure.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
+const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const ZenModeScript = preload("res://scripts/core/zen_mode.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
@@ -180,7 +181,8 @@ func _build_ui() -> void:
 	locked_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	locked_card.add_child(locked_label)
 
-	config_scroll = ScrollContainer.new()
+	config_scroll = TouchScrollScript.new()
+	config_scroll.name = "ZenConfigScroll"
 	config_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	config_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	config_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -294,6 +296,8 @@ func _build_ui() -> void:
 	play_button.add_theme_font_size_override("font_size", 32)
 	play_button.pressed.connect(_on_play_pressed)
 	content.add_child(play_button)
+	if config_scroll is TouchScrollScript:
+		(config_scroll as TouchScrollScript).fix_child_filters()
 
 
 func _make_section(parent: VBoxContainer, title_key: String) -> VBoxContainer:
