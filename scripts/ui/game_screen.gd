@@ -83,6 +83,11 @@ var _moods_initialized: bool = false
 var _golden_guest_idx: int = -1
 var _golden_shard_result: Dictionary = {}
 var _unlocked_cat_id: String = ""
+## Day 22: Pajama Party weekly stage (0..6, -1 = off) and Zen Mode config ({} = off).
+var _pajama_stage: int = -1
+var _pajama_week: String = ""
+var _pajama_result: Dictionary = {}
+var _zen_config: Dictionary = {}
 
 const SLEEP_WAVE_STEP := 0.08
 const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
@@ -102,6 +107,11 @@ func _ready() -> void:
 	# Day 19: take the routine flag once (a daily date wins if both were set).
 	_routine = GameState.routine_active and _daily_date.is_empty()
 	GameState.routine_active = false
+	# Day 22: take Pajama Party stage or Zen config once.
+	_pajama_stage = GameState.pajama_stage if (_daily_date.is_empty() and not _routine) else -1
+	GameState.pajama_stage = -1
+	_zen_config = GameState.zen_config.duplicate(true) if (_daily_date.is_empty() and not _routine and _pajama_stage < 0) else {}
+	GameState.zen_config = {}
 
 	_build_ui()
 	_connect_signals()
@@ -262,7 +272,7 @@ func _build_ui() -> void:
 	debug_complete_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	debug_complete_button.add_theme_font_size_override("font_size", DEBUG_FONT_SIZE)
 	debug_complete_button.pressed.connect(_on_debug_complete_pressed)
-	debug_complete_button.visible = OS.is_debug_build() and not is_daily() and not is_routine()
+	debug_complete_button.visible = OS.is_debug_build() and not is_daily() and not is_routine() and not is_pajama() and not is_zen()
 	bottom_section.add_child(debug_complete_button)
 
 	undo_button.pressed.connect(_on_undo_pressed)
@@ -376,11 +386,18 @@ func _load_level() -> void:
 	_daily_events.clear()
 	_daily_result = {}
 	_routine_after = -1
+	_pajama_result = {}
 	if is_daily():
 		_load_daily_level()
 		return
 	if is_routine():
 		_load_routine_level()
+		return
+	if is_pajama():
+		_load_pajama_level()
+		return
+	if is_zen():
+		_load_zen_level()
 		return
 	_played_level = GameState.current_level
 	# Day 13: the level is (number, help level). A board in progress keeps the help level it was built with.
@@ -468,7 +485,41 @@ func _load_routine_level() -> void:
 	_finish_level_setup()
 
 
-## Board view, input, hints and cat states for the loaded level (journey, daily and routine).
+## Day 22: weekly Pajama Party stage (0..6); board saved under pajama_party.board.
+func _load_pajama_level() -> void:
+	_played_level = 0
+	_help = 0
+	_pajama_week = PajamaParty.current_week()
+	level = PajamaParty.load_level(_pajama_week, _pajama_stage)
+	if level == null:
+		push_error("GameScreen: no pajama level for %s #%d" % [_pajama_week, _pajama_stage])
+		return
+	board_state = BoardState.new(level)
+	session = null
+	var saved: Dictionary = PajamaParty.load_board(_pajama_stage, _pajama_week)
+	if not saved.is_empty() and str(saved.get("level_id", "")) == level.id:
+		board_state.load_dict(saved)
+		session = _restore_session(saved.get("session", null))
+	if session == null:
+		session = LevelSession.new(0, level.id)
+	_finish_level_setup()
+
+
+## Day 22: endless calm Zen Mode board (no save-in-progress, no timer pressure, no rewards).
+func _load_zen_level() -> void:
+	_played_level = 0
+	_help = 0
+	var seed_num: int = ZenMode.next_seed()
+	level = ZenMode.build(_zen_config, seed_num)
+	if level == null:
+		push_error("GameScreen: ZenMode.build failed for %s" % str(_zen_config))
+		return
+	board_state = BoardState.new(level)
+	session = LevelSession.new(0, level.id)
+	_finish_level_setup()
+
+
+## Board view, input, hints and cat states for the loaded level (journey, daily, routine, pajama and zen).
 func _finish_level_setup() -> void:
 	if night_sky != null and level != null:
 		night_sky.seed = LevelPlan.fnv1a_32(level.id)
@@ -477,7 +528,7 @@ func _finish_level_setup() -> void:
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
 	var room_level: int = _played_level if _played_level > 0 else GameState.current_level
-	board_view.room_index = Rooms.room_index(room_level)
+	board_view.room_index = _pajama_stage if is_pajama() else Rooms.room_index(room_level)
 	_mark_signature_guest()
 	_apply_help_settings()
 	board_input.setup(board_view)
@@ -509,6 +560,16 @@ func is_daily() -> bool:
 ## Day 19: true while this screen plays a Bedtime Routine board.
 func is_routine() -> bool:
 	return _routine
+
+
+## Day 22: true while this screen plays a weekly Pajama Party stage.
+func is_pajama() -> bool:
+	return _pajama_stage >= 0
+
+
+## Day 22: true while this screen plays a calm Zen Mode puzzle.
+func is_zen() -> bool:
+	return not _zen_config.is_empty()
 
 
 ## Day 18: (ms, +1) for a placed blanket, (ms, -1) for a removed / undone one (daily mode only).
@@ -710,6 +771,15 @@ func _save_board() -> void:
 			rd["session"] = session.to_dict()
 		SleepRoutine.save_board(rd, _routine_night)
 		return
+	if is_pajama():
+		var pd: Dictionary = board_state.to_dict()
+		pd["level_id"] = level.id
+		if session != null:
+			pd["session"] = session.to_dict()
+		PajamaParty.save_board(_pajama_stage, pd, _pajama_week)
+		return
+	if is_zen():
+		return
 	if _played_level <= 0:
 		return
 	var d: Dictionary = board_state.to_dict()
@@ -811,6 +881,8 @@ func _on_blanket_placed(b: Blanket, removed: Array) -> void:
 	undo_stack.record_place(b, removed)
 	_record_daily_event(-1, removed.size())   # blankets pushed aside by the new one count as removals
 	_record_daily_event(1)
+	if not is_zen() and b != null:
+		DailyQuests.record_blanket_placed(b.area())
 	_count_move()
 
 
@@ -984,6 +1056,10 @@ func _on_level_solved() -> void:
 		_solve_daily()
 	elif is_routine():
 		_solve_routine()
+	elif is_pajama():
+		_solve_pajama()
+	elif is_zen():
+		_solve_zen()
 	elif _played_level > 0:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
@@ -1001,6 +1077,8 @@ func _on_level_solved() -> void:
 		var help_on: bool = bool(SaveManager.get_value("settings.show_mistakes", false)) \
 				or bool(SaveManager.get_value("settings.sure_glow", false))
 		var hints_used: int = session.hints_used if session != null else 0
+		var elapsed_ms: int = session.elapsed_ms if session != null else 0
+		DailyQuests.record_level_solved(level, elapsed_ms, hints_used, "journey")
 		var perfect: bool = RewardsScript.is_perfect(hints_used, help_on)
 		_reward = RewardsScript.grant(_played_level, level.tag, perfect)
 		var next_help: int = InvisibleHelp.update_after(_played_level, level.tier, session)
@@ -1038,6 +1116,7 @@ func _solve_daily() -> void:
 		_daily_events.append(Vector2i(ms, 1))   # the winning blanket's blanket_placed arrives after the win
 	var flow: String = DailyPuzzle.flow_squares(_daily_events, ms)
 	_daily_result = DailyPuzzle.on_solved(_daily_date, ms, hints_used, flow)
+	DailyQuests.record_level_solved(level, ms, hints_used, "daily")
 	_unlocked_cat_id = str(_daily_result.get("new_cat", ""))
 	if not DailyPuzzle.load_board(_daily_date).is_empty():
 		DailyPuzzle.clear_board()   # a solved board is never resumed (on_solved keeps it for an older date)
@@ -1056,6 +1135,29 @@ func _solve_routine() -> void:
 	_routine_after = SleepRoutine.on_board_solved(_routine_night)   # also clears the routine board
 	if _routine_after >= SleepRoutine.BOARDS:
 		CatAlbum.check_milestones()   # calm unlock (e.g. Moon Cat at 7 routines); never interrupts good-night scene
+		DailyQuests.record_routine_completed()
+	_reward = {}
+
+
+## Day 22: Pajama Party stage solved — pays stage fish (and grand prize at 7/7) and updates daily quests.
+func _solve_pajama() -> void:
+	var ms: int = session.elapsed_ms if session != null else 0
+	var hints_used: int = session.hints_used if session != null else 0
+	_pajama_result = PajamaParty.on_stage_solved(_pajama_stage, _pajama_week)
+	DailyQuests.record_level_solved(level, ms, hints_used, "pajama")
+	_reward = {
+		"base": int(_pajama_result.get("fish", 0)),
+		"bonus": int(_pajama_result.get("grand_fish", 0)),
+		"total": int(_pajama_result.get("total", 0)),
+		"perfect": false,
+		"fish_before": int(_pajama_result.get("fish_before", GameState.fish)),
+		"granted": bool(_pajama_result.get("granted", false)),
+	}
+
+
+## Day 22: Zen Mode solved — calm symbolic count only; never touches fish, journey, daily, or quests.
+func _solve_zen() -> void:
+	ZenMode.record_solved()
 	_reward = {}
 
 
@@ -1136,6 +1238,12 @@ func _show_complete_overlay() -> void:
 	if is_routine():
 		_show_routine_end()
 		return
+	if is_pajama():
+		_show_pajama_overlay()
+		return
+	if is_zen():
+		_show_zen_overlay()
+		return
 	var tag: String = level.tag if level != null else ""
 	if tag == "big_bed":
 		complete_overlay.set_headline("BIG_BED_DONE")
@@ -1191,6 +1299,32 @@ func _show_routine_end() -> void:
 	complete_overlay.open(0, _level_title(), session.elapsed_ms if session != null else -1)
 
 
+## Day 22: Pajama Party stage completion card.
+func _show_pajama_overlay() -> void:
+	var grand: bool = bool(_pajama_result.get("grand_won", false))
+	complete_overlay.set_headline("PAJAMA_GRAND_DONE" if grand else "PAJAMA_STAGE_COMPLETE")
+	complete_overlay.set_reward(_reward)
+	var extra: PackedStringArray = PackedStringArray()
+	var args: Dictionary = {}
+	if grand:
+		extra.append("PAJAMA_GRAND_SHARD")
+		args["PAJAMA_GRAND_SHARD"] = int(_pajama_result.get("shards", 1))
+	complete_overlay.set_extra(extra)
+	complete_overlay.set_extra_args(args)
+	var nxt: int = PajamaParty.next_stage(_pajama_week)
+	complete_overlay.set_next_key("PAJAMA_NEXT_STAGE" if nxt >= 0 else "DAILY_OK")
+	complete_overlay.open(0, _level_title(), session.elapsed_ms if session != null else -1)
+
+
+## Day 22: Zen Mode completion card — no timer shown, no reward, instant Next Zen Puzzle.
+func _show_zen_overlay() -> void:
+	complete_overlay.set_headline("ZEN_DONE")
+	complete_overlay.set_reward({})
+	complete_overlay.set_extra(PackedStringArray())
+	complete_overlay.set_next_key("ZEN_NEXT")
+	complete_overlay.open(0, _level_title(), -1)
+
+
 func _open_good_night() -> void:
 	if good_night_scene == null:
 		good_night_scene = GoodNightScene.new()
@@ -1218,6 +1352,18 @@ func _on_signature_card_closed() -> void:
 func _on_next_pressed() -> void:
 	if is_routine():
 		GameState.routine_active = true   # the next screen plays the routine's next board
+		_route_to("game")
+		return
+	if is_pajama():
+		var nxt: int = PajamaParty.next_stage(_pajama_week)
+		if nxt >= 0:
+			GameState.pajama_stage = nxt
+			_route_to("game")
+		else:
+			_route_to("pajama")
+		return
+	if is_zen():
+		GameState.zen_config = _zen_config.duplicate(true)
 		_route_to("game")
 		return
 	_route_to("daily" if is_daily() else "game")
@@ -1248,6 +1394,10 @@ func _level_title() -> String:
 				+ tr("WEEKDAY_%d" % clampi(DailyPuzzle.weekday(_daily_date), 1, 7))
 	if is_routine():
 		return _routine_title()
+	if is_pajama():
+		return "%s %d/%d  ·  %s" % [tr("PAJAMA_SHORT"), _pajama_stage + 1, PajamaParty.STAGE_COUNT, tr(PajamaParty.stage_name_key(_pajama_stage))]
+	if is_zen():
+		return "%s  ·  %d×%d" % [tr("ZEN_SHORT"), int(_zen_config.get("width", 7)), int(_zen_config.get("height", 8))]
 	var title: String = _format_tr("LEVEL_N", _played_level if _played_level > 0 else GameState.current_level)
 	if level != null:
 		# Day 13: special boards show their name instead of the tier (keeps the title one short line);
@@ -1447,8 +1597,14 @@ func _on_back_pressed() -> void:
 	if hint_controller != null:
 		hint_controller.cancel()
 	_play_sfx(&"ui_tap")
-	# Day 18: Back from a daily board returns to the Daily Puzzle screen (the board is saved there).
-	_route_to("daily" if is_daily() else "main_menu")
+	if is_daily():
+		_route_to("daily")
+	elif is_pajama():
+		_route_to("pajama")
+	elif is_zen():
+		_route_to("zen")
+	else:
+		_route_to("main_menu")
 
 
 func _on_menu_pressed() -> void:
@@ -1456,8 +1612,8 @@ func _on_menu_pressed() -> void:
 
 
 func _on_debug_complete_pressed() -> void:
-	if is_daily() or is_routine():
-		return   # Day 18/19: the debug skip is for journey levels only (hidden in daily and routine mode)
+	if is_daily() or is_routine() or is_pajama() or is_zen():
+		return   # the debug skip is for journey levels only
 	_hide_rule_tip()
 	if hint_controller != null:
 		hint_controller.cancel()

@@ -15,6 +15,10 @@ var daily_date: String = ""
 ## Day 19: true = the next GameScreen plays the Bedtime Routine's next board. Not saved.
 ## GameScreen copies it in _ready and clears it (like daily_date).
 var routine_active: bool = false
+## Day 22: 0..6 = the next GameScreen plays that weekly Pajama Party stage; -1 = not Pajama Party. Not saved.
+var pajama_stage: int = -1
+## Day 22: non-empty = the next GameScreen plays a calm Zen Mode puzzle with this config. Not saved.
+var zen_config: Dictionary = {}
 
 
 func _ready() -> void:

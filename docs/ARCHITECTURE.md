@@ -2010,3 +2010,62 @@ and night sleeping mode, Photo Mode with filters/Polaroid frame, and a personal 
 - `tests/test_cat_house_screen.gd`: `CatHouseRoomView` drawing both rooms day/night with all 10 slots & hosted cats,
   petting interaction, photo filter modes, `CatHouseScreen` room switching, furniture buy/equip UI, cat placement UI,
   comfort bonus modal, photo mode toggle, `MainMenu.house_button` & dot. Temp save path.
+
+---
+
+# Day 22 — Daily Quests, Pajama Party and Zen Mode
+
+Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily play without stress:
+1. **Daily Quests**: 3 varied quests per local day (Easy 15, Medium 25, Hard 40 fish; max 5 levels; +50 fish when all 3
+   are done; filtered by unlocked features, no duplicate category on the same day).
+2. **Pajama Party**: weekly 7-stage themed puzzle event (same 7 recipes for everyone per Monday week; 20 fish + pajama
+   piece per stage; 7/7 grants +120 fish, 1 Golden Shard, and a collectible event blanket pattern).
+3. **Zen Mode**: unlocks after Level 30 (`current_level >= 31`); choose board size (`5x5`–`12x16`), tier (`T1`–`T9`),
+   special cat kinds (up to 3), and board shape (rectangle or `ShapeLibrary`); endless calm puzzles with no timer or rewards.
+
+## `res://scripts/core/daily_quests.gd` — `class_name DailyQuests extends RefCounted` (static)
+- Save key `"daily_quests"`: `{"date", "quests": [{id, tier, cat, target, progress, reward, claimed}], "bonus_claimed", "hintless_streak"}`.
+- Constants: `QUEST_COUNT := 3`, `EASY_FISH := 15`, `MEDIUM_FISH := 25`, `HARD_FISH := 40`, `ALL_BONUS_FISH := 50`.
+- API: `state(date := "")`, `quests_for(date := "")`, `record_level_solved(level, elapsed_ms, hints_used, mode, date := "")`,
+  `record_blanket_placed(area, date := "")` (ignores 1x1 tap), `record_cat_petted(date := "")`,
+  `record_house_item_bought(date := "")`, `record_routine_completed(date := "")`,
+  `claim(quest_id, date := "") -> int`, `can_claim_all_bonus(date := "") -> bool`,
+  `claim_all_bonus(date := "") -> int`, `has_claimable(date := "") -> bool`.
+
+## `res://scripts/core/pajama_party.gd` — `class_name PajamaParty extends RefCounted` (static)
+- Save key `"pajama_party"`: `{"week", "completed": [int], "grand_claimed": bool, "board": dict/null, "patterns": [String]}`.
+- Constants: `STAGE_COUNT := 7`, `STAGE_FISH := 20`, `GRAND_FISH := 120`, `GRAND_SHARDS := 1`.
+- 7 weekly themed recipes (`stage_spec(0..6)`): Warm Milk (6x6 T2 + 1 obstacle), Plaid Pajamas (6x7 T3 box),
+  Long Socks (7x7 T3 long), Sleep Mask (7x7 T4 mystery), Pillow Fort (7x8 T4 box+long), Starry Slippers (8x8 T5 star
+  shape), Pajama Finale (8x8 T5 moon shape + mystery).
+- Cached under `user://levels/pajama/<week>_<stage>.json` sharing `LevelRepository._build_mutex`.
+- API: `current_week(today := "")`, `stage_spec(stage)`, `stage_name_key(stage)`, `build(week, stage)`,
+  `load_level(week, stage)`, `state(week := "")`, `is_stage_completed(stage, week := "")`,
+  `completed_count(week := "")`, `next_stage(week := "")`, `on_stage_solved(stage, week := "") -> Dictionary`,
+  `save_board(stage, d, week := "")`, `load_board(stage, week := "")`, `clear_board()`, `unlocked_patterns()`.
+
+## `res://scripts/core/zen_mode.gd` — `class_name ZenMode extends RefCounted` (static)
+- Constants: `UNLOCK_LEVEL := 31`, `MAX_KINDS := 3`, `SIZE_PRESETS` (`5x5`, `6x6`, `7x8`, `8x9`, `9x10`, `10x12`, `11x14`, `12x16`),
+  `ALLOWED_KINDS` (10 special kinds), `SAVE_KEY := "zen_mode"`.
+- API: `is_unlocked(current_level)`, `default_config()`, `sanitize_config(cfg)`, `saved_config()`, `save_config(cfg)`,
+  `solved_count()`, `record_solved()`, `build(cfg, seed_num) -> LevelData` (solvable, unique, never touches journey cache).
+
+## UI screens & wiring
+- `res://scenes/quests.tscn` + `res://scripts/ui/quests_screen.gd` (`class_name QuestsScreen`): 3 quest cards with
+  progress bars and Claim buttons, plus the All-3 `+50` bonus card.
+- `res://scenes/pajama.tscn` + `res://scripts/ui/pajama_screen.gd` (`class_name PajamaScreen`): 7-stage Pajama Party
+  path with drawn pajama badges, Play/Continue current stage, and weekly 7/7 reward summary.
+- `res://scenes/zen.tscn` + `res://scripts/ui/zen_screen.gd` (`class_name ZenScreen`): size preset chips, T1–T9
+  stepper, special kind toggles (max 3), shape selector, Play Zen button (or locked level-30 notice).
+- `Router.SCENES` registers `"quests"`, `"pajama"`, `"zen"`.
+- `GameState` adds transient `pajama_stage: int = -1` and `zen_config: Dictionary = {}` (consumed by `GameScreen._ready`).
+- `GameScreen` supports `is_pajama()` and `is_zen()`, wires `DailyQuests` hooks on blanket placement and solve.
+- `MainMenu` adds a compact 3-pill activity strip (`quests_button` + `quests_dot`, `pajama_button`, `zen_button`) above
+  the room card without altering `BottomRow` or `RoutineCard`.
+
+## Tests
+- `tests/test_day22_core.gd`: `DailyQuests` selection rules, feature gating, progress hooks, claiming & +50 bonus;
+  `PajamaParty` determinism, 7 recipes, completion & grand prize (fish + golden shard + pattern); `ZenMode` unlock
+  threshold, config sanitization, deterministic solvable builds across sizes/kinds/shapes. Temp save path.
+- `tests/test_day22_screens.gd`: `QuestsScreen`, `PajamaScreen`, `ZenScreen`, `MainMenu` activity strip, and
+  `GameScreen` Pajama Party + Zen Mode full flows (plus zero side effects in Zen Mode). Temp save path.

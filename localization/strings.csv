@@ -442,3 +442,72 @@ HOUSE_OPEN_ALBUM,Open Album,Albümü Aç
 HOUSE_CAT_HERE,In this room,Bu odada
 HOUSE_CAT_FRIEND,Friendship %d,Dostluk %d
 HOUSE_ROOM_FULL,Room is full (max 6 cats),Oda dolu (en fazla 6 kedi)
+QUESTS_SHORT,Quests,Görevler
+QUESTS_TITLE,Daily Quests,Günlük Görevler
+QUESTS_SUB,"Three gentle goals every day. Finish all three for a bonus!","Her gün üç yumuşak hedef. Üçünü bitir, bonus kazan!"
+QUESTS_ALL_BONUS,All 3 quests bonus (+%d fish),Üç görev bonusu (+%d balık)
+QUESTS_FINISH_ALL,Finish all 3 quests,3 görevi tamamla
+QUEST_CLAIMED,Claimed ✓,Alındı ✓
+QUEST_CLAIM_N,Claim +%d,Al +%d
+QUEST_TIER_EASY,Easy,Kolay
+QUEST_TIER_MEDIUM,Medium,Orta
+QUEST_TIER_HARD,Challenge,Zor
+QUEST_SOLVE_2,Finish 2 levels,2 bölüm bitir
+QUEST_DRAG_5,Drag 5 blankets (2+ squares),5 battaniye ser (en az 2 kare)
+QUEST_DAILY_1,Solve today's Daily Puzzle,Günün bulmacasını çöz
+QUEST_BIG_BED_1,Finish 1 Big Bed level,1 Büyük Yatak bitir
+QUEST_PET_CAT,Pet a cat in your Cat House,Kedi Evi'nde bir kediyi sev
+QUEST_SOLVE_3,Finish 3 levels,3 bölüm bitir
+QUEST_HINTLESS_1,Finish 1 level without hints,1 bölümü ipucusuz bitir
+QUEST_FAST_LEVEL,Finish a level in under 3 minutes,1 bölümü 3 dakikanın altında bitir
+QUEST_BUY_ITEM,Buy 1 item for your Cat House,Kedi Evi'ne 1 eşya al
+QUEST_ROUTINE_1,Complete a Bedtime Routine,Bir Uyku Rutini tamamla
+QUEST_MYSTERY_1,Finish a level with a Mystery Cat,Gizemli kedili bir bölüm bitir
+QUEST_BOX_LONG_1,Finish a level with a Box or Long Cat,Kutu veya uzun kedili bir bölüm bitir
+QUEST_SOLVE_5,Finish 5 levels,5 bölüm bitir
+QUEST_HINTLESS_STREAK_2,Finish 2 levels in a row without hints,Üst üste 2 bölümü ipucusuz bitir
+QUEST_PEAK_HINTLESS,Finish a peak level without hints,Bir zirve bölümünü ipucusuz bitir
+QUEST_PAJAMA_2,Finish 2 Pajama Party boards,2 Pijama Partisi bölümü bitir
+PAJAMA_SHORT,Pajama,Pijama
+PAJAMA_TITLE,Pajama Party,Pijama Partisi
+PAJAMA_PROGRESS,%d / %d pajama pieces,%d / %d pijama parçası
+PAJAMA_STAGE_1,Warm Milk,Sıcak Süt
+PAJAMA_STAGE_2,Plaid Pajamas,Kareli Pijama
+PAJAMA_STAGE_3,Long Socks,Uzun Çorap
+PAJAMA_STAGE_4,Sleep Mask,Uyku Maskesi
+PAJAMA_STAGE_5,Pillow Fort,Yastık Kalesi
+PAJAMA_STAGE_6,Starry Slippers,Yıldızlı Terlik
+PAJAMA_STAGE_7,Pajama Finale,Pijama Finali
+PAJAMA_STAGE_DONE,Done ✓,Tamam ✓
+PAJAMA_GRAND_TITLE,Weekly Grand Prize (7 / 7),Haftalık Büyük Ödül (7 / 7)
+PAJAMA_GRAND_DESC,+120 fish · +1 Golden Shard · Event blanket pattern,+120 balık · +1 Altın Parça · Etkinlik battaniye deseni
+PAJAMA_GRAND_DONE,All 7 pajama pieces collected this week!,Bu haftanın 7 pijama parçası da toplandı!
+PAJAMA_GRAND_SHARD,+%d Golden Shard earned!,+%d Altın Parça kazanıldı!
+PAJAMA_PLAY,Play Stage %d,Bölüm %d Oyna
+PAJAMA_CONTINUE,Continue Stage %d,Bölüm %d Devam Et
+PAJAMA_REPLAY,Replay Stage %d,Bölüm %d Tekrar Oyna
+PAJAMA_STAGE_COMPLETE,Pajama piece unlocked!,Pijama parçası açıldı!
+PAJAMA_NEXT_STAGE,Next Stage,Sonraki Aşama
+ZEN_SHORT,Zen,Zen
+ZEN_TITLE,Zen Mode,Zen Modu
+ZEN_SUB,"No timer, no pressure — just soft music and logic.","Süre yok, baskı yok — yalnızca sakin müzik ve mantık."
+ZEN_LOCKED_TEXT,Zen Mode opens after Level 30.,Zen Modu 30. bölümden sonra açılır.
+ZEN_SOLVED_PILL,%d peaceful boards,%d sakin bulmaca
+ZEN_SIZE_TITLE,Board Size,Tahta Boyutu
+ZEN_TIER_TITLE,Difficulty,Zorluk
+ZEN_KINDS_TITLE,Special Cats (up to 3),Özel Kediler (en fazla 3)
+ZEN_SHAPE_TITLE,Board Shape,Tahta Şekli
+ZEN_PLAY,Start Zen Puzzle,Zen Bulmacasına Başla
+ZEN_DONE,Peacefully solved.,Huzurla çözüldü.
+ZEN_NEXT,Another Zen Puzzle,Yeni Zen Bulmacası
+ZEN_SHAPE_RECT,Rectangle,Dikdörtgen
+ZEN_SHAPE_HEART,Heart,Kalp
+ZEN_SHAPE_CAT_HEAD,Cat,Kedi
+ZEN_SHAPE_PAW,Paw,Pati
+ZEN_SHAPE_FISH,Fish,Balık
+ZEN_SHAPE_MOON,Moon,Ay
+ZEN_SHAPE_CUP,Cup,Fincan
+ZEN_SHAPE_HOUSE,House,Ev
+ZEN_SHAPE_STAR,Star,Yıldız
+ZEN_SHAPE_CLOUD,Cloud,Bulut
+ZEN_SHAPE_LEAF,Leaf,Yaprak

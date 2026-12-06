@@ -35,7 +35,7 @@ const DAILY_BADGE_FONT_SIZE: int = 20
 const DAILY_DOT_SIZE: float = 18.0
 const DAILY_BADGE_BLANKET_INDEX: int = 5
 const VIGNETTE_MIN_HEIGHT: float = 220.0
-const ROUTINE_VIGNETTE_MIN_HEIGHT: float = 160.0   # the vignette gives a little room to the routine card
+const ROUTINE_VIGNETTE_MIN_HEIGHT: float = 128.0   # the vignette gives a little room to the routine card
 const ROUTINE_TITLE_FONT_SIZE: int = 28
 const ROUTINE_SUB_FONT_SIZE: int = 22
 const ROUTINE_MOON_SIZE: float = 56.0
@@ -49,6 +49,12 @@ var house_button: Button
 var house_dot: Control
 var settings_button: Button
 var title_label: Label
+## Day 22: compact 3-pill activity strip above the room card (Quests, Pajama Party, Zen Mode).
+var activity_row: HBoxContainer
+var quests_button: Button
+var quests_dot: Control
+var pajama_button: Button
+var zen_button: Button
 var room_card: PanelContainer
 var room_placeholder: Panel        # frame of the room vignette inside the room card
 var room_name_label: Label
@@ -120,6 +126,7 @@ func _notification(what: int) -> void:
 		_refresh_daily()   # the day may have changed while the app was away
 		_refresh_album()
 		_refresh_house()
+		_refresh_activities()
 		_refresh_routine()
 
 
@@ -127,6 +134,7 @@ func refresh() -> void:
 	_refresh_daily()
 	_refresh_album()
 	_refresh_house()
+	_refresh_activities()
 	_refresh_texts()   # also refreshes the Bedtime Routine card
 	_refresh_room()
 	_refresh_tier_chip()
@@ -196,6 +204,28 @@ func _place_house_mark() -> void:
 	var w: float = house_button.size.x
 	house_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
 	house_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 12.0), 10.0)
+
+
+## Day 22: Quests claimable dot, Pajama Party progress, and Zen Mode unlock look.
+func _refresh_activities() -> void:
+	if quests_button == null:
+		return
+	if quests_dot != null:
+		quests_dot.visible = DailyQuests.has_claimable()
+		_place_quests_mark()
+	if pajama_button != null:
+		var done_n: int = PajamaParty.completed_count()
+		pajama_button.text = "%s %d/%d" % [tr("PAJAMA_SHORT"), done_n, PajamaParty.STAGE_COUNT]
+	if zen_button != null:
+		zen_button.text = tr("ZEN_SHORT")
+
+
+func _place_quests_mark() -> void:
+	if quests_button == null or quests_dot == null:
+		return
+	var w: float = quests_button.size.x
+	quests_dot.size = Vector2(14.0, 14.0)
+	quests_dot.position = Vector2(maxf(0.0, w - 20.0), 6.0)
 
 
 ## Day 19: the Bedtime Routine card is shown only 21:00-06:00 (SleepRoutine.is_available(), any theme).
@@ -336,6 +366,48 @@ func _build_center(content: VBoxContainer) -> void:
 	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
 	center_section.add_child(title_label)
+
+	# Day 22: compact 3-pill activity bar (Quests, Pajama Party, Zen Mode).
+	activity_row = HBoxContainer.new()
+	activity_row.name = "ActivityRow"
+	activity_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	activity_row.add_theme_constant_override("separation", 10)
+	center_section.add_child(activity_row)
+
+	quests_button = Button.new()
+	quests_button.name = "QuestsButton"
+	quests_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quests_button.custom_minimum_size = Vector2(0.0, 58.0)
+	quests_button.add_theme_font_size_override("font_size", 22)
+	quests_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	quests_button.pressed.connect(_on_quests_pressed)
+	activity_row.add_child(quests_button)
+
+	var q_dot: _DailyDot = _DailyDot.new()
+	q_dot.name = "QuestsDot"
+	q_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	q_dot.visible = false
+	quests_button.add_child(q_dot)
+	quests_dot = q_dot
+	quests_button.resized.connect(_place_quests_mark)
+
+	pajama_button = Button.new()
+	pajama_button.name = "PajamaButton"
+	pajama_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pajama_button.custom_minimum_size = Vector2(0.0, 58.0)
+	pajama_button.add_theme_font_size_override("font_size", 22)
+	pajama_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	pajama_button.pressed.connect(_on_pajama_pressed)
+	activity_row.add_child(pajama_button)
+
+	zen_button = Button.new()
+	zen_button.name = "ZenButton"
+	zen_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	zen_button.custom_minimum_size = Vector2(0.0, 58.0)
+	zen_button.add_theme_font_size_override("font_size", 22)
+	zen_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	zen_button.pressed.connect(_on_zen_pressed)
+	activity_row.add_child(zen_button)
 
 	room_card = PanelContainer.new()
 	room_card.name = "RoomCard"
@@ -593,6 +665,9 @@ func _refresh_texts() -> void:
 	fish_label.text = _format_tr("FISH_COUNT", GameState.fish)
 	if house_button != null:
 		house_button.text = tr("CAT_HOUSE")
+	if quests_button != null:
+		quests_button.text = tr("QUESTS_SHORT")
+	_refresh_activities()
 	settings_button.text = tr("SETTINGS")
 	title_label.text = tr("TITLE")
 	is_continue = has_board_in_progress(level_number)
@@ -774,6 +849,12 @@ func _apply_palette() -> void:
 			_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, 24.0)
 		else:
 			_clear_button_overrides(btn)
+	if quests_button != null:
+		_apply_button_palette(quests_button, Palette.blanket_color(4).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
+		_apply_button_palette(pajama_button, Palette.blanket_color(2).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
+		var zen_on: bool = ZenMode.is_unlocked(GameState.current_level)
+		_apply_button_palette(zen_button, Palette.blanket_color(1).lerp(grid_col, 0.35) if zen_on else grid_col,
+			border_col, text_col if zen_on else Color(text_col.r, text_col.g, text_col.b, 0.58), shadow_col, 12.0)
 
 	_apply_daily_palette(is_night, bg_col, text_col)
 	_apply_routine_palette(is_night, bg_col, text_col, grid_col, border_col, shadow_col)
@@ -834,6 +915,11 @@ func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> voi
 		h_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
 		h_dot.rim = bg_col
 		h_dot.queue_redraw()
+	var q_dot: _DailyDot = quests_dot as _DailyDot
+	if q_dot != null:
+		q_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
+		q_dot.rim = bg_col
+		q_dot.queue_redraw()
 
 
 func _apply_button_palette(
@@ -966,6 +1052,7 @@ func _on_save_updated() -> void:
 	_refresh_daily()
 	_refresh_album()
 	_refresh_house()
+	_refresh_activities()
 	_refresh_routine()
 	var was_continue: bool = is_continue
 	if has_board_in_progress(GameState.current_level) != was_continue:
@@ -982,9 +1069,11 @@ func _on_tier_poll() -> void:
 
 func _on_play_pressed() -> void:
 	_play_sfx(&"ui_tap")
-	# A daily / routine flag left over from a skipped scene change must never turn the journey board into one.
+	# Clear transient mode flags so journey PLAY always opens the journey level.
 	GameState.daily_date = ""
 	GameState.routine_active = false
+	GameState.pajama_stage = -1
+	GameState.zen_config = {}
 	Router.go_to("game")
 
 
@@ -1035,6 +1124,21 @@ func _on_album_pressed() -> void:
 func _on_house_pressed() -> void:
 	_play_sfx(&"ui_tap")
 	Router.go_to("cat_house")
+
+
+func _on_quests_pressed() -> void:
+	_play_sfx(&"ui_tap")
+	Router.go_to("quests")
+
+
+func _on_pajama_pressed() -> void:
+	_play_sfx(&"ui_tap")
+	Router.go_to("pajama")
+
+
+func _on_zen_pressed() -> void:
+	_play_sfx(&"ui_tap")
+	Router.go_to("zen")
 
 
 ## Day 19: start or continue tonight's Bedtime Routine (the game screen reads and clears the flag).

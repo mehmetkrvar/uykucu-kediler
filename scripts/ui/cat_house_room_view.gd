@@ -135,6 +135,7 @@ func pet_cat(cat_id: String) -> bool:
 	var heart_origin: Vector2 = cv.position + Vector2(cv.size.x * 0.5, cv.size.y * 0.28)
 	if _overlay != null:
 		_overlay.spawn_hearts(heart_origin, 3, _reduce_motion())
+	DailyQuests.record_cat_petted()
 	cat_petted.emit(cat_id)
 	return true
 

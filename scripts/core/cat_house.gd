@@ -228,6 +228,7 @@ static func buy_item(item_id: String) -> bool:
 	var room_eq: Dictionary = (st["equipped"] as Dictionary)[rid] as Dictionary
 	room_eq[str(item["slot"])] = item_id
 	_write(st)
+	DailyQuests.record_house_item_bought()
 	return true
 
 

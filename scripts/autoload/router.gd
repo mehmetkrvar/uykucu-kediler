@@ -8,6 +8,9 @@ const SCENES: Dictionary = {
 	"daily": "res://scenes/daily.tscn",
 	"album": "res://scenes/album.tscn",
 	"cat_house": "res://scenes/cat_house.tscn",
+	"quests": "res://scenes/quests.tscn",
+	"pajama": "res://scenes/pajama.tscn",
+	"zen": "res://scenes/zen.tscn",
 }
 const FADE_DURATION := 0.25
 
