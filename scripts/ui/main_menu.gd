@@ -64,6 +64,8 @@ var daily_dot: Control              # small dot while today's daily puzzle is no
 ## True when the daily puzzle is open for the current level (Day 18).
 var daily_unlocked: bool = false
 var album_button: Button
+## Day 20: small dot on the Album button while the player has newly unlocked unseen cats.
+var album_dot: Control
 ## Day 19: Bedtime Routine card (only 21:00-06:00), last row of the bottom section.
 var routine_card: PanelContainer
 var routine_row: HBoxContainer
@@ -113,11 +115,13 @@ func _notification(what: int) -> void:
 		_refresh_texts()
 	elif what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
 		_refresh_daily()   # the day may have changed while the app was away
+		_refresh_album()
 		_refresh_routine()
 
 
 func refresh() -> void:
 	_refresh_daily()
+	_refresh_album()
 	_refresh_texts()   # also refreshes the Bedtime Routine card
 	_refresh_room()
 	_refresh_tier_chip()
@@ -152,6 +156,24 @@ func _place_daily_marks() -> void:
 	if daily_dot != null:
 		daily_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
 		daily_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
+
+
+## Day 20: Album button dot when the player has newly unlocked cats they haven't viewed yet.
+func _refresh_album() -> void:
+	if album_button == null:
+		return
+	album_button.disabled = false
+	if album_dot != null:
+		album_dot.visible = CatAlbum.has_unseen()
+		_place_album_mark()
+
+
+func _place_album_mark() -> void:
+	if album_button == null or album_dot == null:
+		return
+	var w: float = album_button.size.x
+	album_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
+	album_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
 
 
 ## Day 19: the Bedtime Routine card is shown only 21:00-06:00 (SleepRoutine.is_available(), any theme).
@@ -432,9 +454,17 @@ func _build_bottom(content: VBoxContainer) -> void:
 	album_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	album_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	album_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
-	album_button.disabled = true
+	album_button.disabled = false
 	album_button.pressed.connect(_on_album_pressed)
 	bottom_row.add_child(album_button)
+
+	var a_dot: _DailyDot = _DailyDot.new()
+	a_dot.name = "AlbumDot"
+	a_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	a_dot.visible = false
+	album_button.add_child(a_dot)
+	album_dot = a_dot
+	album_button.resized.connect(_place_album_mark)
 
 	_build_routine_card(bottom_section)
 
@@ -755,6 +785,11 @@ func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> voi
 		dot.color = badge_col.darkened(0.05 if is_night else 0.2)
 		dot.rim = bg_col
 		dot.queue_redraw()
+	var a_dot: _DailyDot = album_dot as _DailyDot
+	if a_dot != null:
+		a_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
+		a_dot.rim = bg_col
+		a_dot.queue_redraw()
 
 
 func _apply_button_palette(
@@ -885,6 +920,7 @@ func _on_phase_changed(_phase: int) -> void:
 func _on_save_updated() -> void:
 	_apply_left_handed_layout()
 	_refresh_daily()
+	_refresh_album()
 	_refresh_routine()
 	var was_continue: bool = is_continue
 	if has_board_in_progress(GameState.current_level) != was_continue:
@@ -948,6 +984,7 @@ func _on_daily_puzzle_pressed() -> void:
 
 func _on_album_pressed() -> void:
 	_play_sfx(&"ui_tap")
+	Router.go_to("album")
 
 
 ## Day 19: start or continue tonight's Bedtime Routine (the game screen reads and clears the flag).

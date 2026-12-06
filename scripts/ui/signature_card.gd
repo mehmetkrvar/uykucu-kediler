@@ -10,6 +10,7 @@ const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
 const SignatureCatsScript = preload("res://scripts/core/signature_cats.gd")
+const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 signal closed
@@ -30,7 +31,10 @@ const CORNER_MARGIN: float = 72.0
 const TAP_GUARD_MS: int = 600
 
 var room_index: int = 0
+## Day 20: catalog cat id when opened via open_cat(); empty for room-based open().
+var cat_id: String = ""
 var cat_view: CatViewScript = null
+var rarity_label: Label = null
 var name_label: Label = null
 var line_label: Label = null
 var close_button: Button = null
@@ -89,7 +93,23 @@ func is_animating() -> bool:
 
 
 func open(index: int) -> void:
+	cat_id = ""
 	room_index = posmod(index, Rooms.ROOM_COUNT)
+	_open_common()
+
+
+## Day 20: opens the reveal card for any CatCatalog entry (Common, Rare, Legendary or Secret).
+func open_cat(id: String) -> void:
+	if not CatCatalogScript.has_cat(id):
+		return
+	cat_id = id
+	var entry: Dictionary = CatCatalogScript.get_cat(id)
+	var r_idx: int = int(entry.get("room_index", -1))
+	room_index = r_idx if r_idx >= 0 else 0
+	_open_common()
+
+
+func _open_common() -> void:
 	_ensure_ui()
 	_kill_tween()
 	_refresh_texts()
@@ -270,6 +290,14 @@ func _ensure_ui() -> void:
 	cat_view.set_state(CatViewScript.State.SLEEPING)
 	_cat_holder.add_child(cat_view)
 
+	rarity_label = Label.new()
+	rarity_label.name = "RarityLabel"
+	rarity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rarity_label.add_theme_font_size_override("font_size", 22)
+	rarity_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rarity_label.visible = false
+	_front.add_child(rarity_label)
+
 	name_label = Label.new()
 	name_label.name = "NameLabel"
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -323,11 +351,26 @@ func _layout_cat() -> void:
 func _refresh_texts() -> void:
 	if name_label == null:
 		return
-	name_label.text = tr(SignatureCatsScript.name_key(room_index))
+	if not cat_id.is_empty() and CatCatalogScript.has_cat(cat_id):
+		var entry: Dictionary = CatCatalogScript.get_cat(cat_id)
+		name_label.text = tr(str(entry["name_key"]))
+		if rarity_label != null:
+			rarity_label.text = tr(CatCatalogScript.rarity_key(int(entry["rarity"])))
+			rarity_label.visible = true
+		if cat_view != null:
+			cat_view.signature_room = -1
+			cat_view.custom_look = CatCatalogScript.look(cat_id, false)
+			cat_view.golden_aura = int(entry["rarity"]) == CatCatalogScript.Rarity.LEGENDARY
+	else:
+		name_label.text = tr(SignatureCatsScript.name_key(room_index))
+		if rarity_label != null:
+			rarity_label.visible = false
+		if cat_view != null:
+			cat_view.custom_look = {}
+			cat_view.golden_aura = false
+			cat_view.signature_room = room_index
 	line_label.text = tr("SIG_NEW_FRIEND")
 	close_button.text = tr("CLOSE")
-	if cat_view != null:
-		cat_view.signature_room = room_index
 
 
 func _apply_palette() -> void:
@@ -354,6 +397,8 @@ func _apply_palette() -> void:
 	_card.shadow = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
 	_card.queue_redraw()
 
+	if rarity_label != null:
+		rarity_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.72))
 	name_label.add_theme_color_override("font_color", text_col)
 	name_label.add_theme_color_override("font_outline_color", Color(text_col.r, text_col.g, text_col.b, 0.40))
 	line_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.86))

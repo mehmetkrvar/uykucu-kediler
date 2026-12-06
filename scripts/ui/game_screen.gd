@@ -79,6 +79,10 @@ var rule_tip: RuleTipScript = null
 
 var _cat_moods: Dictionary[Vector2i, int] = {}
 var _moods_initialized: bool = false
+## Day 20: Golden Guest cat index on every 15th generated journey level (-1 if none), shard result, and newly unlocked album cat.
+var _golden_guest_idx: int = -1
+var _golden_shard_result: Dictionary = {}
+var _unlocked_cat_id: String = ""
 
 const SLEEP_WAVE_STEP := 0.08
 const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free for the caption
@@ -533,17 +537,35 @@ func _events_to_save() -> Array:
 	return out
 
 
-## Day 16: on generated boards one NORMAL cat (same one on every device) wears the room's signature
-## cat look. Purely cosmetic; tutorial levels, finales and debug level files have no guest.
+## Day 16 + Day 20: on generated boards one NORMAL cat wears the room's signature cat look, and on
+## every 15th journey level (non-finale) a second NORMAL cat shimmers as a Golden Guest (design 9.4).
 func _mark_signature_guest() -> void:
+	_golden_guest_idx = -1
+	_golden_shard_result = {}
+	_unlocked_cat_id = ""
 	if board_view == null or level == null or _played_level <= 0:
 		return
 	var idx: int = SignatureCats.guest_cat_index(level, _played_level)
-	if idx < 0 or idx >= level.cats.size():
-		return
-	var cv: CatView = board_view.cat_view_at(level.cats[idx].pos)
-	if cv != null:
-		cv.signature_room = Rooms.room_index(_played_level)
+	if idx >= 0 and idx < level.cats.size():
+		var cv: CatView = board_view.cat_view_at(level.cats[idx].pos)
+		if cv != null:
+			cv.signature_room = Rooms.room_index(_played_level)
+	var g_idx: int = CatAlbum.golden_guest_index(level, _played_level, idx)
+	if g_idx >= 0 and g_idx < level.cats.size():
+		_golden_guest_idx = g_idx
+		var g_cv: CatView = board_view.cat_view_at(level.cats[g_idx].pos)
+		if g_cv != null:
+			g_cv.golden_aura = true
+			g_cv.custom_look = {
+				"fur": Color("#F8D476"),
+				"pattern": CatCatalog.PATTERN_STARS,
+				"pattern_color": Color("#FFF6D1"),
+				"eyes": [Color("#C97B18"), Color("#C97B18")],
+				"accessory": SignatureCats.ACCESSORY_NONE,
+				"ears": SignatureCats.EARS_NORMAL,
+				"tail": SignatureCats.TAIL_NORMAL,
+				"golden": true,
+			}
 
 
 func _maybe_open_intro() -> void:
@@ -966,7 +988,16 @@ func _on_level_solved() -> void:
 		SaveManager.set_value("board_in_progress", null)
 		Progress.record_completion(level, _played_level, session)
 		if level.tag == "finale":
-			SignatureCats.mark_won(Rooms.room_index(_played_level))   # Day 16: the signature cat joins the album
+			var fin_room: int = Rooms.room_index(_played_level)
+			SignatureCats.mark_won(fin_room)   # Day 16: the signature cat joins the album
+			CatAlbum.unlock_for_room(fin_room)
+		elif level.tag == "big_bed":
+			_unlocked_cat_id = CatAlbum.unlock_for_big_bed(_played_level)   # Day 20: Big Bed unlocks a Common cat
+		if _golden_guest_idx >= 0:
+			_golden_shard_result = CatAlbum.collect_golden_shard(_played_level)
+		var milestone_cats: PackedStringArray = CatAlbum.check_milestones()
+		if _unlocked_cat_id.is_empty() and level.tag != "finale" and not milestone_cats.is_empty():
+			_unlocked_cat_id = milestone_cats[0]
 		var help_on: bool = bool(SaveManager.get_value("settings.show_mistakes", false)) \
 				or bool(SaveManager.get_value("settings.sure_glow", false))
 		var hints_used: int = session.hints_used if session != null else 0
@@ -1007,6 +1038,7 @@ func _solve_daily() -> void:
 		_daily_events.append(Vector2i(ms, 1))   # the winning blanket's blanket_placed arrives after the win
 	var flow: String = DailyPuzzle.flow_squares(_daily_events, ms)
 	_daily_result = DailyPuzzle.on_solved(_daily_date, ms, hints_used, flow)
+	_unlocked_cat_id = str(_daily_result.get("new_cat", ""))
 	if not DailyPuzzle.load_board(_daily_date).is_empty():
 		DailyPuzzle.clear_board()   # a solved board is never resumed (on_solved keeps it for an older date)
 	_reward = {
@@ -1022,6 +1054,8 @@ func _solve_daily() -> void:
 ## Day 19: a routine board only moves the night's routine on (no fish, streak, progress or help).
 func _solve_routine() -> void:
 	_routine_after = SleepRoutine.on_board_solved(_routine_night)   # also clears the routine board
+	if _routine_after >= SleepRoutine.BOARDS:
+		CatAlbum.check_milestones()   # calm unlock (e.g. Moon Cat at 7 routines); never interrupts good-night scene
 	_reward = {}
 
 
@@ -1092,6 +1126,10 @@ func _show_complete_overlay() -> void:
 			and signature_card != null:
 		signature_card.open(Rooms.room_index(_played_level))
 		return
+	# Day 20: Big Bed, weekly chest or milestone unlocks reveal their new album cat before the result card.
+	if not _unlocked_cat_id.is_empty() and not _signature_card_done and signature_card != null:
+		signature_card.open_cat(_unlocked_cat_id)
+		return
 	if is_daily():
 		_show_daily_overlay()
 		return
@@ -1108,11 +1146,16 @@ func _show_complete_overlay() -> void:
 		complete_overlay.set_headline("")
 	complete_overlay.set_reward(_reward)
 	var extra: PackedStringArray = PackedStringArray()
+	var extra_args: Dictionary = {}
 	if tag == "peak":
 		extra.append("PEAK_DONE")
 	if tag == "big_bed" or tag == "finale":
 		extra.append("REWARD_X3")
+	if bool(_golden_shard_result.get("granted", false)):
+		extra.append("ALBUM_GOLDEN_SHARD")
+		extra_args["ALBUM_GOLDEN_SHARD"] = int(_golden_shard_result.get("shards", 0))
 	complete_overlay.set_extra(extra)
+	complete_overlay.set_extra_args(extra_args)
 	complete_overlay.open(_played_level, _level_title(), session.elapsed_ms if session != null else -1)
 
 

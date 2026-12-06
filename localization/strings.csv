@@ -234,3 +234,164 @@ ROUTINE_BREATHE_IN,Breathe in,Nefes al
 ROUTINE_BREATHE_OUT,Breathe out,Nefes ver
 ROUTINE_SKIP,Skip,Geç
 ROUTINE_SLEEP_WELL,Sleep well. The cats are asleep too.,İyi uykular. Kediler de uyudu.
+
+ALBUM_TITLE,Cat Album,Kedi Albümü
+ALBUM_PROGRESS,%d / %d,%d / %d
+ALBUM_ALL,All,Tümü
+ALBUM_RARITY_COMMON,Common,Yaygın
+ALBUM_RARITY_RARE,Rare,Nadir
+ALBUM_RARITY_LEGENDARY,Legendary,Efsane
+ALBUM_RARITY_SECRET,Secret,Gizli
+ALBUM_SECRET_NAME,???,???
+ALBUM_BREED,Breed,Irk
+ALBUM_ROOM,Room,Oda
+ALBUM_ROOM_ANY,Across the night sky,Gece göğünde
+ALBUM_PERSONALITY,Personality,Kişilik
+ALBUM_SPOT,Favourite spot,En sevdiği yer
+ALBUM_FACT,Fun fact,Eğlenceli bilgi
+ALBUM_FRIENDSHIP,Friendship,Dostluk
+ALBUM_TAP_NAP,Tap the cat to nap or wake,Uyutmak ya da uyandırmak için kediye dokun
+ALBUM_GOLDEN_ACTIVE,Golden Fur,Altın Kürk
+ALBUM_GOLDEN_CRAFT,Golden Fur (%d shards),Altın Kürk (%d parça)
+ALBUM_SHARDS,%d,%d
+ALBUM_GOLDEN_SHARD,Golden shard found! (Total: %d),Altın parça bulundu! (Toplam: %d)
+ALBUM_UNLOCK_LEGEND,Unlock with %d shards,%d parça ile aç
+ALBUM_SRC_COMMON,"Earned from Big Bed levels (every 10th) and weekly daily chests.","Büyük Yatak bölümlerinden (her 10. bölüm) ve haftalık sandıklardan kazanılır."
+ALBUM_SRC_RARE,Complete the %s finale to welcome this cat.,Bu kediyle tanışmak için %s finalini bitir.
+ALBUM_SRC_LEGEND,Unlock with 3 golden shards or reach a special milestone.,3 altın parça ile açılır ya da özel bir kilometre taşında katılır.
+ALBUM_SRC_SECRET,A hidden friend waiting for a rare achievement.,Özel bir başarımı bekleyen gizli bir dost.
+PERS_SLEEPY,Sleepy,Uykucu
+PERS_SLEEPY_DESC,Yawns often and curls up slowly.,Sık sık esner ve uzun uzun kıvrılır.
+PERS_CURIOUS,Curious,Meraklı
+PERS_CURIOUS_DESC,Watches every moving blanket closely.,Hareket eden her battaniyeyi dikkatle izler.
+PERS_PLAYFUL,Playful,Oyuncu
+PERS_PLAYFUL_DESC,Gives a little hop before tucking in.,Örtülmeden önce ufak bir zıplama yapar.
+PERS_SHY,Shy,Utangaç
+PERS_SHY_DESC,Flattens its ears when a blanket passes by.,Battaniye üstünden geçince kulaklarını indirir.
+PERS_LAZY,Lazy,Tembel
+PERS_LAZY_DESC,Sprawls sideways while waiting for bed.,Yatağını beklerken yan yatıp uzanır.
+PERS_PRINCESS,Princess,Prenses
+PERS_PRINCESS_DESC,Smooths every blanket edge with its tail.,Her battaniyenin kenarını kuyruğuyla düzeltir.
+PERS_GREEDY,Greedy,Obur
+PERS_GREEDY_DESC,Always dreams of warm fish snacks.,Uyurken hep sıcacık balıkların rüyasını görür.
+BREED_TABBY,Tabby,Tekir
+BREED_GINGER,Ginger Tabby,Sarman
+BREED_TUXEDO,Tuxedo,Smokin
+BREED_CALICO,Calico,Üç Renkli
+BREED_BLACK,Black Shorthair,Siyah Kısa Tüylü
+BREED_FLUFFY,Longhair,Uzun Tüylü
+BREED_SHORTHAIR,Shorthair,Kısa Tüylü
+BREED_SPOTTED,Spotted Shorthair,Benekli
+BREED_CREAM,Cream Shorthair,Krem
+BREED_TIGER_TABBY,Tiger Tabby,Kaplan Tekir
+BREED_BICOLOR,Bicolor,İki Renkli
+BREED_SIAMESE,Siamese,Siyam
+BREED_SCOTTISH_FOLD,Scottish Fold,Scottish Fold
+BREED_BRITISH_SHORTHAIR,British Shorthair,British Shorthair
+BREED_NORWEGIAN_FOREST,Norwegian Forest,Norveç Orman Kedisi
+BREED_TURKISH_VAN,Turkish Van,Van Kedisi
+BREED_JAPANESE_BOBTAIL,Japanese Bobtail,Japon Bobtail
+BREED_CELESTIAL,Starlight Cat,Yıldız Işığı Kedisi
+BREED_MYTHIC,Dream Guardian,Rüya Koruyucusu
+SPOT_WINDOWSILL,Sunny windowsill,Güneşli pencere önü
+SPOT_SOFA_CORNER,Warm sofa corner,Sıcak koltuk köşesi
+SPOT_WOOL_RUG,Soft wool rug,Yumuşak yün halı
+SPOT_KITCHEN_STOOL,Kitchen stool,Mutfak taburesi
+SPOT_WARM_OVEN,Beside the warm oven,Ilık fırın kenarı
+SPOT_BREAD_BASKET,Woven bread basket,Hasır ekmek sepeti
+SPOT_BOOKSHELF,Top bookshelf,En üst kitap rafı
+SPOT_READING_CHAIR,Velvet reading chair,Kadife okuma koltuğu
+SPOT_DESK_LAMP,Under the desk lamp,Masa lambasının altı
+SPOT_GARDEN_BENCH,Wooden garden bench,Ahşap bahçe bankı
+SPOT_SUNNY_GRASS,Warm clover patch,Güneşli yonca öbeği
+SPOT_FLOWER_BED,Beside the daisies,Papatyaların yanı
+SPOT_OLD_TRUNK,Vintage cedar trunk,Eski sedir sandık
+SPOT_CARDBOARD_BOX,Snug cardboard box,Tam boy karton kutu
+SPOT_BLANKET_PILE,Freshly folded quilts,Yeni katlanmış yorganlar
+SPOT_FIREPLACE_MAT,Hearthside rug,Şömine önü kilimi
+SPOT_KNIT_BLANKET,Chunky knit throw,Örgü battaniye
+SPOT_CABIN_WINDOW,Snowy cabin sill,Karlı kulübe penceresi
+SPOT_STRAW_MAT,Breezy straw mat,Serin hasır mat
+SPOT_HAMMOCK,Swaying hammock,Sallanan hamak
+SPOT_PORCH_SWING,Porch swing cushion,Veranda salıncağı
+SPOT_BALCONY_CUSHION,Embroidered floor cushion,İşlemeli balkon minderi
+SPOT_GERANIUM_POT,Shade of the geraniums,Sardunyaların gölgesi
+SPOT_TEA_TABLE,Near the tea tray,Çay tepsisinin yanı
+SPOT_TATAMI_MAT,Sunlit tatami mat,Güneş alan tatami
+SPOT_SHOJI_SUNBEAM,Shoji screen sunbeam,Shoji paravan güneşliği
+SPOT_WARM_FUTON,Fluffy cotton futon,Yumuşacık pamuk futon
+SPOT_MOONBEAM,Silver moonbeam,Gümüş ay ışığı
+SPOT_STARRY_ROOF,Starry rooftop tile,Yıldızlı çatı kiremidi
+SPOT_CLOUD_PILLOW,Drifting cloud pillow,Süzülen bulut yastığı
+SPOT_LANTERN_STEP,Warm lantern step,Ilık fener basamağı
+CAT_COMMON_01_NAME,Tabby,Tekir
+CAT_COMMON_02_NAME,Ginger,Sarman
+CAT_COMMON_03_NAME,Tuxedo,Smokin
+CAT_COMMON_04_NAME,Calico,Üç Renkli
+CAT_COMMON_05_NAME,Black Cat,Kara Kedi
+CAT_COMMON_06_NAME,Fluff,Pamukçuk
+CAT_COMMON_07_NAME,Ash,Boz
+CAT_COMMON_08_NAME,Spotty,Benekli
+CAT_COMMON_09_NAME,Smoke Tabby,Duman Tekir
+CAT_COMMON_10_NAME,Cream,Krem
+CAT_COMMON_11_NAME,Tiger Tabby,Kaplan Tekir
+CAT_COMMON_12_NAME,Boots,Çizmeli
+CAT_COMMON_13_NAME,Whiskers,Bıyıklı
+CAT_COMMON_14_NAME,Cookie,Kurabiye
+CAT_COMMON_15_NAME,Hazelnut,Fındık
+CAT_COMMON_16_NAME,Olive,Zeytin
+CAT_COMMON_17_NAME,Caramel,Karamel
+CAT_COMMON_18_NAME,Midnight,Gece
+CAT_COMMON_19_NAME,Cinder,Kül
+CAT_COMMON_20_NAME,Honey,Bal
+CAT_COMMON_21_NAME,Pitter,Pıtırcık
+CAT_COMMON_22_NAME,Sweetie,Minnoş
+CAT_COMMON_23_NAME,Mittens,Patik
+CAT_COMMON_24_NAME,Lokum,Lokum
+CAT_COMMON_25_NAME,Spiced,Tarçınlı
+CAT_COMMON_26_NAME,Mocha,Kahve
+CAT_COMMON_27_NAME,Cocoa,Çikolata
+CAT_LEGEND_01_NAME,Moon Cat,Ay Kedisi
+CAT_LEGEND_02_NAME,Stardust,Yıldız Tozu
+CAT_SECRET_01_NAME,Endless Sleep,Sonsuz Uyku
+CAT_SECRET_02_NAME,Faithful Keeper,Sadık Bekçi
+CAT_COMMON_01_FACT,Counts dust motes in the afternoon sun before nodding off.,Öğleden sonra güneşindeki toz zerrelerini sayarken uyuyakalır.
+CAT_COMMON_02_FACT,Can hear a fish snack wrapper from three rooms away.,Üç oda öteden açılan balık paketinin hışırtısını duyar.
+CAT_COMMON_03_FACT,Always dresses neatly in a bow tie even for an afternoon nap.,Öğlen şekerlemesine bile papyonuyla özenle hazırlanır.
+CAT_COMMON_04_FACT,Insists on sniffing every spice jar before choosing a spot.,Uyuyacağı yeri seçmeden önce bütün baharat kavanozlarını koklar.
+CAT_COMMON_05_FACT,Brings quiet luck and the softest purr in the house.,Eve sessiz bir şans ve evin en yumuşak mırlamasını getirir.
+CAT_COMMON_06_FACT,Looks like a warm cloud that wandered into the kitchen.,Mutfağa süzülüp girmiş sıcacık bir buluta benzer.
+CAT_COMMON_07_FACT,Pretends to read thick encyclopedias as pillows.,Kalın ansiklopedileri yastık niyetine okuyormuş gibi yapar.
+CAT_COMMON_08_FACT,Chases bookmarks until both paws get sleepy.,İki patisi de yorulana kadar kitap ayraçlarının peşinden koşar.
+CAT_COMMON_09_FACT,Loves the gentle hum of rain against library windows.,Kütüphane camına vuran yağmurun usul sesine bayılır.
+CAT_COMMON_10_FACT,Follows the slow shade of the garden bench all day.,Gün boyu bahçe bankının yavaşça kayan gölgesini takip eder.
+CAT_COMMON_11_FACT,Thinks it is a fierce jungle tiger right until bedtime.,Uyku saati gelene kadar kendini koca bir orman kaplanı sanır.
+CAT_COMMON_12_FACT,Refuses to get its spotless white paws muddy.,Bembeyaz patilerini asla çamura değdirmez.
+CAT_COMMON_13_FACT,Measures every attic trunk with its extra-long whiskers.,Çatı katındaki her sandığı uzun bıyıklarıyla ölçüp tartar.
+CAT_COMMON_14_FACT,Smells faintly of vanilla biscuits fresh from the tin.,Teneke kutudan yeni çıkmış vanilyalı kurabiye gibi kokar.
+CAT_COMMON_15_FACT,Tucks its nose beneath both paws whenever it hears a creak.,Ufak bir gıcırtı duysa burnunu hemen patilerinin altına saklar.
+CAT_COMMON_16_FACT,Never moves more than one paw-length from the hearth.,Şöminenin sıcağından asla bir pati boyu uzağa kıpırdamaz.
+CAT_COMMON_17_FACT,Its fluffy mane keeps the winter chill completely away.,Kabarık yelesi kış soğuğunu tamamen dışarıda bırakır.
+CAT_COMMON_18_FACT,Tiny star flecks on its coat seem to glow after dusk.,Kürkündeki minik yıldız benekleri akşam olunca parlar gibidir.
+CAT_COMMON_19_FACT,Counts the gentle rhythm of waves until its eyes close.,Gözleri kapanana kadar dalgaların sakin ritmini sayar.
+CAT_COMMON_20_FACT,Refuses to nap unless the hammock sways just right.,Hamak tam kıvamında sallanmadıkça uyumayı kabul etmez.
+CAT_COMMON_21_FACT,Its tiny bobtail wags whenever a sea breeze blows.,Deniz meltemi estikçe minik ponpon kuyruğu keyifle sallanır.
+CAT_COMMON_22_FACT,Watches Bosphorus ferries glide past from the balcony.,Balkondan süzülerek geçen Boğaz vapurlarını izler.
+CAT_COMMON_23_FACT,Always keeps its paws warm like knitted winter mittens.,Patileri örgü eldiven giymiş gibi her zaman sıcacıktır.
+CAT_COMMON_24_FACT,Soft and sweet enough to earn a second treat every night.,Her akşam ikinci bir ödülü hak edecek kadar tatlı ve yumuşaktır.
+CAT_COMMON_25_FACT,Loves the scent of roasted tea drifting across the tatami.,Tatami üstünde süzülen kavrulmuş çay kokusunu çok sever.
+CAT_COMMON_26_FACT,Measures sunbeams with mathematical precision before lying down.,Uzanmadan önce güneş ışığını milimetrik bir özenle ölçer.
+CAT_COMMON_27_FACT,Sleeps so deeply that even falling petals never wake it.,O kadar derin uyur ki düşen yapraklar bile onu uyandırmaz.
+CAT_RARE_01_FACT,Our chubby sleepy guide who knows every soft corner by heart.,Evin bütün yumuşak köşelerini ezbere bilen tombul rehberimiz.
+CAT_RARE_02_FACT,Always arrives right when the kettle begins to whisper.,Çaydanlık tam fısıldamaya başladığında mutfakta belirir.
+CAT_RARE_03_FACT,Adjusts its round glasses before approving any blanket.,Her battaniyeyi onaylamadan önce yuvarlak gözlüklerini düzeltir.
+CAT_RARE_04_FACT,Wears a fresh garden daisy behind its ear every morning.,Her sabah kulağının arkasına taze bir bahçe papatyası takar.
+CAT_RARE_05_FACT,Rules every cardboard kingdom from its tiny golden crown.,Minik altın tacıyla bütün karton kutu krallıklarını yönetir.
+CAT_RARE_06_FACT,Keeps its red knitted scarf on even beside the fireplace.,Kırmızı örgü atkısını şömine başında bile hiç çıkarmaz.
+CAT_RARE_07_FACT,Its turquoise eyes reflect the calmest morning sea.,Turkuaz gözleri en sakin sabah denizini yansıtır.
+CAT_RARE_08_FACT,"Van cats love water, yet they love a warm blanket even more.","Van kedileri suyu sever, ama sıcacık bir battaniyeyi daha çok sever."
+CAT_RARE_09_FACT,Catches drifting sakura petals softly on its nose.,Süzülen sakura yapraklarını burnunun ucunda usulca yakalar.
+CAT_LEGEND_01_FACT,Appears silently whenever a house settles into peaceful sleep.,Bir ev huzurlu bir uykuya daldığında sessizce belirir.
+CAT_LEGEND_02_FACT,Leaves a faint trail of golden dream dust behind its tail.,Kuyruğunun ardında hafif bir altın rüya tozu izi bırakır.
+CAT_SECRET_01_FACT,Only meets Keepers who have tucked in a thousand sleepy rooms.,Yalnızca bin bölümü huzurla uyutmuş Uyku Bekçileriyle tanışır.
+CAT_SECRET_02_FACT,Honours thirty unbroken nights of faithful daily care.,Kesintisiz otuz günlük sadık emeği taçlandırır.

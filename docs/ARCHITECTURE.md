@@ -1849,3 +1849,105 @@ GoodNightScene extends Control`), `res://scripts/ui/main_menu.gd`
 - The good-night scene runs about 39 s (3 breaths of 4 + 6 s); Skip / Android back jump to the good-night line.
 - Haptics are not softened in the routine yet (design 11.6 asks for it); revisit with the settings day.
 - screenshot.gd takes hour=H (Palette.hour_override) for time-of-day shots.
+
+---
+
+# Day 20 — Cat Album (first 40 cats)
+
+Goal (design 9.1, 9.2, 9.3, 9.4, EK B): the first 40 collectible cats live in the Cat Album, with 4 rarities
+(27 Common, 9 Rare room signature cats, 2 Legendary, 2 Secret), earned purely by playing (no paid random boxes:
+Big Bed levels, Room Finales, Daily weekly chests, Golden Guest shards, and milestones). MainMenu opens the Album
+screen; each unlocked cat has a detailed card (name, rarity, breed, room, personality, favourite sleeping spot,
+fun fact, friendship level, and optional Golden Fur variant). Secret cats appear as "?" until earned.
+
+## Strings — `res://localization/strings.csv` (en + tr)
+- Album UI: ALBUM_TITLE, ALBUM_PROGRESS (%d / %d), ALBUM_ALL, ALBUM_RARITY_COMMON, ALBUM_RARITY_RARE,
+  ALBUM_RARITY_LEGENDARY, ALBUM_RARITY_SECRET, ALBUM_LOCKED, ALBUM_SECRET_NAME (???), ALBUM_SECRET_HINT,
+  ALBUM_BREED, ALBUM_ROOM, ALBUM_ROOM_ANY, ALBUM_PERSONALITY, ALBUM_SPOT, ALBUM_FACT, ALBUM_FRIENDSHIP,
+  ALBUM_GOLDEN_FUR, ALBUM_GOLDEN_ACTIVE, ALBUM_GOLDEN_CRAFT, ALBUM_SHARDS, ALBUM_GOLDEN_SHARD,
+  ALBUM_UNLOCK_LEGEND, ALBUM_NEW_BADGE, ALBUM_SRC_COMMON, ALBUM_SRC_RARE, ALBUM_SRC_LEGEND, ALBUM_SRC_SECRET,
+  ALBUM_EMPTY_FILTER, ALBUM_COLLECTED_COUNT.
+- Personalities (7): PERS_SLEEPY..PERS_GREEDY and PERS_*_DESC.
+- Breeds (`BREED_*`), sleeping spots (`SPOT_*`), cat names (`CAT_COMMON_01_NAME`..`CAT_COMMON_27_NAME`,
+  `CAT_LEGEND_01_NAME`, `CAT_LEGEND_02_NAME`, `CAT_SECRET_01_NAME`, `CAT_SECRET_02_NAME`; Rare cats reuse
+  `SIG_1`..`SIG_9`), and 40 unique fun facts (`CAT_<ID_UPPER>_FACT`).
+
+## `res://scripts/core/cat_catalog.gd` — `class_name CatCatalog extends RefCounted` (static data)
+- `const TOTAL_COUNT := 40`
+- `enum Rarity { COMMON, RARE, LEGENDARY, SECRET }`
+- Extra coat patterns / accessories (constants compatible with `SignatureCats`): `PATTERN_TUXEDO`, `PATTERN_BOOTS`,
+  `PATTERN_STARS`, `ACCESSORY_MOON`, `ACCESSORY_STAR`, `ACCESSORY_BOW`.
+- Entries: 27 Common (`common_01`..`common_27`, EK B #1–27), 9 Rare (`rare_01`..`rare_09`, rooms 0..8 reusing
+  `SignatureCats.name_key` and `SignatureCats.look`), 2 Legendary (`legend_01` Moon Cat, `legend_02` Stardust),
+  2 Secret (`secret_01` Endless Sleep, `secret_02` Faithful Keeper).
+- API: `all() -> Array[Dictionary]`, `ids() -> PackedStringArray`, `get_cat(id: String) -> Dictionary`,
+  `has_cat(id: String) -> bool`, `by_rarity(rarity: int) -> Array[Dictionary]`, `count_by_rarity(rarity: int) -> int`,
+  `rare_id_for_room(room_index: int) -> String`, `look(cat_id: String, golden: bool = false) -> Dictionary`,
+  `rarity_key(rarity: int) -> String`, `personality_key(p: StringName) -> String`,
+  `personality_desc_key(p: StringName) -> String`.
+
+## `res://scripts/core/cat_album.gd` — `class_name CatAlbum extends RefCounted` (static)
+- Save key `"album"` on `SaveManager`:
+  `{"unlocked": {id: {"at": int, "friendship": int, "golden": bool}}, "unseen": [id], "golden_shards": int,
+   "golden_levels": [int], "big_bed_levels": [int], "chest_streaks": [int]}`.
+- Seamless sync with Day 16 `SignatureCats`: `state()` and `is_unlocked()` always include `SignatureCats.won_rooms()`
+  for rooms 0..8 (`rare_01`..`rare_09`), and `SignatureCats.mark_won(room)` also records the rare cat in `CatAlbum`.
+- Constants: `SHARDS_PER_CRAFT := 3`, `GOLDEN_GUEST_INTERVAL := 15`, `SECRET_LEVELS_TARGET := 1000`,
+  `SECRET_STREAK_TARGET := 30`, `LEGEND_ROUTINES_TARGET := 7`, `LEGEND_CATS_TARGET := 15`.
+- API: `state() -> Dictionary`, `is_unlocked(cat_id: String) -> bool`, `entry(cat_id: String) -> Dictionary`,
+  `unlocked_ids() -> PackedStringArray`, `unlocked_count() -> int`, `unlocked_count_by_rarity(rarity: int) -> int`,
+  `unlock(cat_id: String, mark_unseen: bool = true) -> bool` (returns true only when newly unlocked),
+  `unseen_ids() -> PackedStringArray`, `has_unseen() -> bool`, `mark_seen(cat_id: String) -> void`,
+  `mark_all_seen() -> void`, `next_locked_common() -> String`,
+  `unlock_for_big_bed(level_number: int) -> String` (at most once per level_number),
+  `unlock_for_weekly_chest(streak: int) -> String` (at most once per streak milestone),
+  `golden_shards() -> int`, `add_golden_shards(n: int) -> int`, `is_golden_fur(cat_id: String) -> bool`,
+  `can_craft_golden(cat_id: String) -> bool`, `craft_golden_fur(cat_id: String) -> bool`,
+  `can_unlock_legendary(cat_id: String) -> bool`, `unlock_legendary_with_shards(cat_id: String) -> bool`,
+  `is_golden_guest_level(level_number: int) -> bool` (`n >= 15 and n % 15 == 0 and tag != "finale"`),
+  `golden_guest_index(level: LevelData, level_number: int, exclude_index: int = -1) -> int`,
+  `collect_golden_shard(level_number: int) -> Dictionary` (`{granted, shards}`),
+  `check_milestones() -> PackedStringArray` (evaluates secret/legendary milestones and returns newly unlocked ids),
+  `friendship_level(cat_id: String) -> int`, `add_friendship(cat_id: String, delta: int = 1) -> int` (1..5, for Day 21).
+
+## CatView & SignatureCard extensions
+- `res://scripts/board/cat_view.gd`:
+  - `var custom_look: Dictionary = {}` (takes precedence over `signature_room` when non-empty).
+  - `var silhouette: bool = false` (flat soft cat silhouette, no face/pattern/badges; locked album portraits).
+  - `var golden_aura: bool = false` (warm glowing golden halo + 4-point sparkles; static under `reduce_motion`).
+  - Renders `PATTERN_TUXEDO`, `PATTERN_BOOTS`, `PATTERN_STARS`, `ACCESSORY_MOON`, `ACCESSORY_STAR`, `ACCESSORY_BOW`.
+- `res://scripts/ui/signature_card.gd`:
+  - Keeps `open(room_index: int)` unchanged for Day 16/17 tests and Room Finales.
+  - Adds `open_cat(cat_id: String)` to reveal any album cat (Common/Rare/Legendary/Secret) with the same flip-and-fly
+    celebration and `cat_unlock` SFX, showing the cat's name, rarity chip, and `SIG_NEW_FRIEND`.
+
+## Album screen & wiring
+- `res://scenes/album.tscn` + `res://scripts/ui/album_screen.gd` (`class_name AlbumScreen extends Control`):
+  - Registered in `Router.SCENES["album"] = "res://scenes/album.tscn"`.
+  - Top bar: Back button (`main_menu`, also Android back / `ui_cancel`), progress pill (`X / 40`), Golden Shard counter pill.
+  - Filter tabs: All / Common / Rare / Legendary / Secret with unlocked counts.
+  - Scrollable 3-column grid of tactile portrait cards: unlocked cats show live `CatView` (plus golden shimmer if golden
+    fur, NEW dot if unseen, rarity pip); locked non-secret cats show silhouette + name; locked secret cats show `"?"` + `"???"`.
+  - Tapping any card opens an in-screen `CatDetailModal` overlay: large `CatView` (tap to toggle awake/sleeping pose!),
+    rarity pill, name, breed, room, personality + behavior line, favourite sleeping spot, fun fact, friendship hearts (1..5),
+    and Golden Shard actions (craft Golden Fur for 3 shards on owned cats, or unlock a Legendary cat for 3 shards; locked
+    cats clearly explain how to earn them). Day/night live palette, `SafeAreaContainer`, `reduce_motion`.
+- `res://scripts/ui/main_menu.gd`:
+  - `AlbumButton` enabled, routes to `"album"`; shows a small unseen dot (`album_dot`) when `CatAlbum.has_unseen()`.
+- `res://scripts/ui/game_screen.gd` & `res://scripts/core/daily_puzzle.gd`:
+  - Journey Big Bed win unlocks next common cat (`CatAlbum.unlock_for_big_bed`), reveals it via `SignatureCard.open_cat`
+    before `LevelCompleteOverlay`.
+  - Journey golden guest level (`n % 15 == 0`, non-finale) marks one board cat with `golden_aura = true` + golden fur;
+    solving collects 1 golden shard and shows `ALBUM_GOLDEN_SHARD` on `LevelCompleteOverlay`.
+  - Daily weekly chest (`chest > 0`) unlocks next common cat (`CatAlbum.unlock_for_weekly_chest`), returned in
+    `DailyPuzzle.on_solved()["new_cat"]` and revealed via `SignatureCard.open_cat` before daily result card.
+  - Journey & Daily solves run `CatAlbum.check_milestones()` (unlocks Secret / Legendary milestones silently into album
+    with unseen badge, or via card if no other card is queued).
+
+## Tests
+- `tests/test_album.gd`: `CatCatalog` integrity (40 unique cats, rarities 27/9/2/2, valid looks, EN/TR non-raw strings),
+  `CatAlbum` save/load, `SignatureCats` sync, Big Bed / weekly chest idempotency, Golden Guest determinism & shards,
+  Golden Fur craft & Legendary shard unlock, Secret/Legendary milestones. Temp save path.
+- `tests/test_album_screen.gd`: `CatView` custom_look / silhouette / golden_aura drawing day & night, `SignatureCard.open_cat`,
+  `AlbumScreen` grid counts, rarity filter switching, locked/secret/unlocked detail modal, golden shard craft button,
+  `MainMenu` `AlbumButton` enabled & unseen dot, `GameScreen` Big Bed unlock + Golden Guest wiring. Temp save path.

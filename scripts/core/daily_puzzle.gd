@@ -498,6 +498,7 @@ static func on_solved(date: String, ms: int, hints: int, flow: String) -> Dictio
 		"best": int(st["best"]),
 		"freeze_used": false,
 		"fish_before": fish_before,
+		"new_cat": "",
 	}
 	var history: Dictionary = st["history"] as Dictionary
 	var last: String = str(st["last"])
@@ -549,6 +550,13 @@ static func on_solved(date: String, ms: int, hints: int, flow: String) -> Dictio
 	_write(st)
 	if gs != null and gs.has_method("add_fish"):
 		gs.call("add_fish", total)
+	# Day 20: weekly chest unlocks a Common album cat; also check streak milestones (e.g. 30-day secret).
+	var new_cat: String = ""
+	if chest > 0:
+		new_cat = CatAlbum.unlock_for_weekly_chest(int(st["streak"]))
+	var milestones: PackedStringArray = CatAlbum.check_milestones()
+	if new_cat.is_empty() and not milestones.is_empty():
+		new_cat = milestones[0]
 	_flush()
 
 	r["granted"] = true
@@ -558,6 +566,7 @@ static func on_solved(date: String, ms: int, hints: int, flow: String) -> Dictio
 	r["streak"] = int(st["streak"])
 	r["best"] = int(st["best"])
 	r["freeze_used"] = freeze_used
+	r["new_cat"] = new_cat
 	return r
 
 
