@@ -6,6 +6,8 @@ extends Control
 ## Palette positive green with white text and a small scale pop when correct,
 ## and clamps inside its parent rect (flipping left/right near the top edge).
 
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
+
 const MIN_WIDTH: float = 64.0
 const MIN_HEIGHT: float = 48.0
 const FONT_SIZE: int = 30
@@ -143,45 +145,13 @@ func _draw() -> void:
 	var is_night: bool = _is_night_mode()
 	var outline: Color = _outline_color()
 	var rect: Rect2 = Rect2(Vector2.ZERO, size)
-	var radius: float = size.y * 0.5
+	var pill_tex: Texture2D = ArtAssetsScript.board_tex("sleep_fill") if _correct else ArtAssetsScript.kit("pill_panel")
+	if pill_tex != null:
+		var mod: Color = Color(1.0, 0.97, 0.90, 1.0) if (is_night and not _correct) else Color.WHITE
+		ArtAssetsScript.draw_nine_patch(self, pill_tex, rect, 24.0, mod, false)
 
-	var fill_col: Color
-	var border_col: Color
-	var text_col: Color
-	var text_outline_col: Color
-
-	if _correct:
-		var pos_col: Color = _palette_color("positive", Color("#7BC47F"))
-		fill_col = pos_col
-		border_col = pos_col.darkened(0.30 if is_night else 0.28)
-		text_col = Color("#FFFFFF")
-		text_outline_col = pos_col.darkened(0.36)
-	else:
-		fill_col = _cream_fill_color(is_night)
-		border_col = outline
-		text_col = outline
-		text_outline_col = outline
-
-	# Soft floating shadow beneath pill.
-	var shadow_rect: Rect2 = Rect2(Vector2(0.0, 3.0), size)
-	var shadow_pts: PackedVector2Array = _pill_points(shadow_rect, radius)
-	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.28 if is_night else 0.20)
-	draw_colored_polygon(shadow_pts, shadow_col)
-
-	# Main pill body.
-	var pill_pts: PackedVector2Array = _pill_points(rect, radius)
-	draw_colored_polygon(pill_pts, fill_col)
-
-	# Subtle top sheen inside the pill so it reads cozy and plush.
-	var inner_rect: Rect2 = rect.grow(-2.5)
-	if inner_rect.size.x > 4.0 and inner_rect.size.y > 4.0:
-		var sheen_col: Color = Color(1.0, 1.0, 1.0, 0.16 if _correct else (0.14 if is_night else 0.30))
-		var sheen_r: float = inner_rect.size.y * 0.5
-		var sheen_pts: PackedVector2Array = _close_polyline(_pill_points(inner_rect, sheen_r))
-		draw_polyline(sheen_pts, sheen_col, 1.4, true)
-
-	# Crisp outer pill outline.
-	draw_polyline(_close_polyline(pill_pts), border_col, 2.5, true)
+	var text_col: Color = Color("#FFFFFF") if _correct else outline
+	var text_outline_col: Color = _palette_color("positive", Color("#7BC47F")).darkened(0.36) if _correct else outline
 
 	# Centered area label.
 	var font: Font = ThemeDB.fallback_font
@@ -235,43 +205,3 @@ func _outline_color() -> Color:
 		if day_dict is Dictionary and (day_dict as Dictionary).has("text"):
 			return (day_dict as Dictionary)["text"] as Color
 	return Color("#4A3B32")
-
-
-func _cream_fill_color(is_night: bool) -> Color:
-	var palette_node: Node = _get_palette()
-	var base: Color = Color("#FFF6EC")
-	if palette_node != null:
-		var day_dict: Variant = palette_node.get("DAY")
-		if day_dict is Dictionary and (day_dict as Dictionary).has("bg"):
-			base = (day_dict as Dictionary)["bg"] as Color
-	if is_night:
-		var lamp: Color = Color("#FFD98E")
-		if palette_node != null:
-			var night_dict: Variant = palette_node.get("NIGHT")
-			if night_dict is Dictionary and (night_dict as Dictionary).has("lamp"):
-				lamp = (night_dict as Dictionary)["lamp"] as Color
-		return base.lerp(lamp, 0.14)
-	return base.lightened(0.45)
-
-
-func _pill_points(rect: Rect2, radius: float) -> PackedVector2Array:
-	var r: float = minf(radius, minf(rect.size.x, rect.size.y) * 0.5)
-	var pts: PackedVector2Array = PackedVector2Array()
-	var segs: int = 12
-	var right_c: Vector2 = Vector2(rect.end.x - r, rect.position.y + r)
-	var left_c: Vector2 = Vector2(rect.position.x + r, rect.position.y + r)
-
-	for i: int in range(segs + 1):
-		var ang: float = lerpf(-PI * 0.5, PI * 0.5, float(i) / float(segs))
-		pts.append(right_c + Vector2(cos(ang) * r, sin(ang) * r))
-	for i: int in range(segs + 1):
-		var ang: float = lerpf(PI * 0.5, PI * 1.5, float(i) / float(segs))
-		pts.append(left_c + Vector2(cos(ang) * r, sin(ang) * r))
-	return pts
-
-
-func _close_polyline(pts: PackedVector2Array) -> PackedVector2Array:
-	var closed: PackedVector2Array = pts.duplicate()
-	if not closed.is_empty():
-		closed.append(closed[0])
-	return closed

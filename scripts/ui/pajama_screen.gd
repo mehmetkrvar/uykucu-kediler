@@ -10,6 +10,7 @@ const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const PajamaPartyScript = preload("res://scripts/core/pajama_party.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const CORNER_DETAIL: int = 12
@@ -117,6 +118,7 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(150.0, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 26)
+	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -168,14 +170,24 @@ func _build_ui() -> void:
 	grand_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_child(grand_card)
 
-	var gbox: VBoxContainer = VBoxContainer.new()
-	gbox.add_theme_constant_override("separation", 4)
-	grand_card.add_child(gbox)
+	var grow: HBoxContainer = HBoxContainer.new()
+	grow.add_theme_constant_override("separation", 14)
+	grow.alignment = BoxContainer.ALIGNMENT_CENTER
+	grand_card.add_child(grow)
 
-	grand_title_label = _make_label("GrandTitle", 24, HORIZONTAL_ALIGNMENT_CENTER)
+	var gcat: TextureRect = ArtAssetsScript.make_icon_rect(ArtAssetsScript.pajama_grand(), Vector2(68.0, 68.0))
+	gcat.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	grow.add_child(gcat)
+
+	var gbox: VBoxContainer = VBoxContainer.new()
+	gbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gbox.add_theme_constant_override("separation", 4)
+	grow.add_child(gbox)
+
+	grand_title_label = _make_label("GrandTitle", 24, HORIZONTAL_ALIGNMENT_LEFT)
 	gbox.add_child(grand_title_label)
 
-	grand_desc_label = _make_label("GrandDesc", 20, HORIZONTAL_ALIGNMENT_CENTER)
+	grand_desc_label = _make_label("GrandDesc", 20, HORIZONTAL_ALIGNMENT_LEFT)
 	grand_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	gbox.add_child(grand_desc_label)
 
@@ -219,8 +231,9 @@ func _rebuild_stages(w: String) -> void:
 		btn.add_child(row)
 
 		var badge: _StageBadge = _StageBadge.new()
-		badge.custom_minimum_size = Vector2(44.0, 44.0)
+		badge.custom_minimum_size = Vector2(54.0, 54.0)
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		badge.stage_index = i
 		badge.number = i + 1
 		badge.done = done
 		row.add_child(badge)
@@ -453,6 +466,7 @@ func _format_tr2(k: String, a: int, b: int) -> String:
 
 
 class _StageBadge extends Control:
+	var stage_index: int = 0
 	var number: int = 1
 	var done: bool = false
 	var fill: Color = Color("#CDB4F6")
@@ -462,11 +476,14 @@ class _StageBadge extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.46
-		draw_circle(c, r, fill)
-		var txt: String = "✓" if done else str(number)
-		var font: Font = ThemeDB.fallback_font
-		var fs: int = 22
-		var ts: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)
-		draw_string(font, Vector2(c.x - ts.x * 0.5, c.y + font.get_ascent(fs) * 0.36), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ink)
+		var stex: Texture2D = ArtAssetsScript.pajama_stage(stage_index)
+		var full: Rect2 = Rect2(Vector2.ZERO, size)
+		if stex != null:
+			ArtAssetsScript.draw_contain(self, stex, full, Color.WHITE)
+		else:
+			draw_circle(size * 0.5, minf(size.x, size.y) * 0.46, fill)
+		if done:
+			var chk: Texture2D = ArtAssetsScript.icon("check")
+			if chk != null:
+				var bs: float = minf(size.x, size.y) * 0.42
+				ArtAssetsScript.draw_contain(self, chk, Rect2(Vector2(size.x - bs, size.y - bs), Vector2(bs, bs)), Color.WHITE)

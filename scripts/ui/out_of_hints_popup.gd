@@ -11,6 +11,7 @@ const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const RewardsScript = preload("res://scripts/core/rewards.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const DEFAULT_FISH_PRICE: int = RewardsScript.HINT_PRICE
@@ -193,6 +194,13 @@ func _ensure_ui() -> void:
 	card_vbox.add_theme_constant_override("separation", 18)
 	card_vbox.mouse_filter = Control.MOUSE_FILTER_PASS
 	card.add_child(card_vbox)
+
+	var pamuk_art: TextureRect = ArtAssetsScript.make_icon_rect(
+		ArtAssetsScript.pamuk("sad"), Vector2(128.0, 128.0)
+	)
+	pamuk_art.name = "SadPamukArt"
+	pamuk_art.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	card_vbox.add_child(pamuk_art)
 
 	var title_wrap: MarginContainer = MarginContainer.new()
 	title_wrap.name = "TitleWrap"

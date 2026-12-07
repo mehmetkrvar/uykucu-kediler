@@ -13,6 +13,7 @@ const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const HapticsScript = preload("res://scripts/core/haptics.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -1443,13 +1444,9 @@ class _FlyingFish extends RefCounted:
 
 
 class _PerfectStar extends Control:
-	var _fill: Color = Color("#FFE29A")
-	var _outline: Color = Color("#4A3B32")
 	var _glow: Color = Color(1.0, 0.89, 0.60, 0.28)
 
-	func apply_colors(fill: Color, outline: Color, glow: Color) -> void:
-		_fill = fill
-		_outline = outline
+	func apply_colors(_fill: Color, _outline: Color, glow: Color) -> void:
 		_glow = glow
 		queue_redraw()
 
@@ -1458,35 +1455,17 @@ class _PerfectStar extends Control:
 		if s < 8.0:
 			return
 		var c: Vector2 = size * 0.5
-		var outer_r: float = s * 0.44
-		var inner_r: float = outer_r * 0.46
-		draw_circle(c, outer_r * 1.08, _glow)
-		var pts: PackedVector2Array = PackedVector2Array()
-		for i: int in range(10):
-			var ang: float = float(i) * PI / 5.0 - PI * 0.5
-			var rad: float = outer_r if (i % 2 == 0) else inner_r
-			pts.append(c + Vector2(cos(ang), sin(ang)) * rad)
-		draw_colored_polygon(pts, _fill)
-		var closed: PackedVector2Array = pts.duplicate()
-		closed.append(pts[0])
-		draw_polyline(closed, Color(_outline.r, _outline.g, _outline.b, 0.62), maxf(1.5, s * 0.065), true)
+		draw_circle(c, s * 0.48, _glow)
+		var star_tex: Texture2D = ArtAssetsScript.vfx("gold_star")
+		if star_tex != null:
+			ArtAssetsScript.draw_contain(self, star_tex, Rect2(Vector2.ZERO, size), Color.WHITE)
 
 
 class _CelebrationCatMedallion extends Control:
 	var _halo: Color = Color.TRANSPARENT
-	var _ring: Color = Color.TRANSPARENT
-	var _fur: Color = Color.TRANSPARENT
-	var _ink: Color = Color.TRANSPARENT
-	var _cheek: Color = Color.TRANSPARENT
-	var _z_col: Color = Color.TRANSPARENT
 
-	func apply_colors(halo: Color, ring: Color, fur: Color, ink: Color, cheek: Color, z_col: Color) -> void:
+	func apply_colors(halo: Color, _ring: Color, _fur: Color, _ink: Color, _cheek: Color, _z_col: Color) -> void:
 		_halo = halo
-		_ring = ring
-		_fur = fur
-		_ink = ink
-		_cheek = cheek
-		_z_col = z_col
 		queue_redraw()
 
 	func _draw() -> void:
@@ -1494,84 +1473,12 @@ class _CelebrationCatMedallion extends Control:
 		if s < 24.0:
 			return
 		var center: Vector2 = size * 0.5
-		var outer_r: float = s * 0.46
-		var lw: float = clampf(s * 0.028, 1.8, 2.8)
-
-		# Soft circular pastel halo behind the sleeping kitty.
-		draw_circle(center, outer_r, _halo)
-		draw_arc(center, outer_r, 0.0, TAU, 36, Color(_ring.r, _ring.g, _ring.b, 0.55), lw, true)
-
-		var head_c: Vector2 = center + Vector2(-s * 0.03, s * 0.06)
-		var rx: float = s * 0.24
-		var ry: float = s * 0.19
-
-		# Soft cozy ears.
-		var left_ear: PackedVector2Array = PackedVector2Array([
-			head_c + Vector2(-rx * 0.85, -ry * 0.18),
-			head_c + Vector2(-rx * 0.72, -ry * 1.32),
-			head_c + Vector2(-rx * 0.14, -ry * 0.76),
-		])
-		var right_ear: PackedVector2Array = PackedVector2Array([
-			head_c + Vector2(rx * 0.14, -ry * 0.76),
-			head_c + Vector2(rx * 0.72, -ry * 1.32),
-			head_c + Vector2(rx * 0.85, -ry * 0.18),
-		])
-		draw_colored_polygon(left_ear, _fur)
-		draw_colored_polygon(right_ear, _fur)
-		draw_polyline(_close_poly(left_ear), _ink, lw, true)
-		draw_polyline(_close_poly(right_ear), _ink, lw, true)
-
-		# Warm round head.
-		var head_pts: PackedVector2Array = _ellipse_points(head_c, rx, ry, 28)
-		draw_colored_polygon(head_pts, _fur)
-		draw_polyline(_close_poly(head_pts), _ink, lw, true)
-
-		# Rosy sleepy cheeks.
-		var blush: Color = Color(_cheek.r, _cheek.g, _cheek.b, 0.52)
-		draw_circle(head_c + Vector2(-rx * 0.54, ry * 0.22), rx * 0.17, blush)
-		draw_circle(head_c + Vector2(rx * 0.54, ry * 0.22), rx * 0.17, blush)
-
-		# Peaceful closed sleeping eyes.
-		var eye_rx: float = rx * 0.22
-		var eye_ry: float = ry * 0.17
-		for side: float in [-1.0, 1.0]:
-			var ec: Vector2 = head_c + Vector2(side * rx * 0.36, -ry * 0.04)
-			var arc_pts: PackedVector2Array = PackedVector2Array()
-			for i: int in range(9):
-				var ang: float = lerpf(0.22, PI - 0.22, float(i) / 8.0)
-				arc_pts.append(ec + Vector2(cos(ang) * eye_rx, sin(ang) * eye_ry))
-			draw_polyline(arc_pts, _ink, lw * 0.9, true)
-
-		# Tiny nose + happy sleepy :3 smile.
-		draw_circle(head_c + Vector2(0.0, ry * 0.22), maxf(s * 0.025, 1.8), _cheek)
-		var mouth_r: float = rx * 0.13
-		var mouth_y: float = head_c.y + ry * 0.32
-		for side: float in [-1.0, 1.0]:
-			var mc: Vector2 = Vector2(head_c.x + side * mouth_r, mouth_y)
-			var m_pts: PackedVector2Array = PackedVector2Array()
-			for i: int in range(7):
-				var ang: float = lerpf(0.2, PI - 0.2, float(i) / 6.0)
-				m_pts.append(mc + Vector2(cos(ang) * mouth_r, sin(ang) * mouth_r * 0.7))
-			draw_polyline(m_pts, _ink, lw * 0.72, true)
-
-		# Two soft floating "z" letters drifting up-right.
-		var font: Font = ThemeDB.fallback_font
-		if font != null:
-			var z1_size: int = maxi(14, int(round(s * 0.19)))
-			var z2_size: int = maxi(11, int(round(s * 0.14)))
-			draw_string(font, head_c + Vector2(rx * 0.78, -ry * 0.50), "z", HORIZONTAL_ALIGNMENT_LEFT, -1.0, z1_size, _z_col)
-			draw_string(font, head_c + Vector2(rx * 1.18, -ry * 1.15), "z", HORIZONTAL_ALIGNMENT_LEFT, -1.0, z2_size, _z_col)
-
-	func _ellipse_points(center: Vector2, rx: float, ry: float, segments: int) -> PackedVector2Array:
-		var pts: PackedVector2Array = PackedVector2Array()
-		pts.resize(segments)
-		for i: int in range(segments):
-			var ang: float = float(i) / float(segments) * TAU
-			pts[i] = center + Vector2(cos(ang) * rx, sin(ang) * ry)
-		return pts
-
-	func _close_poly(pts: PackedVector2Array) -> PackedVector2Array:
-		var closed: PackedVector2Array = pts.duplicate()
-		if not closed.is_empty():
-			closed.append(closed[0])
-		return closed
+		if _halo.a > 0.01:
+			draw_circle(center, s * 0.49, _halo)
+		var med_tex: Texture2D = ArtAssetsScript.vfx("medallion_pamuk")
+		if med_tex != null:
+			ArtAssetsScript.draw_contain(self, med_tex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var sp_tex: Texture2D = ArtAssetsScript.vfx("sparkle")
+		if sp_tex != null:
+			var sp_s: float = s * 0.22
+			ArtAssetsScript.draw_contain(self, sp_tex, Rect2(Vector2(size.x - sp_s, 0.0), Vector2(sp_s, sp_s)), Color(1.0, 1.0, 1.0, 0.88))

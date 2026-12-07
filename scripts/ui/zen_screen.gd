@@ -9,6 +9,7 @@ const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd
 const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const ZenModeScript = preload("res://scripts/core/zen_mode.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const CORNER_DETAIL: int = 12
@@ -148,6 +149,7 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(150.0, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 26)
+	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -164,12 +166,26 @@ func _build_ui() -> void:
 	solved_label = _make_label("SolvedLabel", 24, HORIZONTAL_ALIGNMENT_CENTER)
 	solved_pill.add_child(solved_label)
 
-	title_label = _make_label("TitleLabel", 42, HORIZONTAL_ALIGNMENT_CENTER)
-	content.add_child(title_label)
+	var header_row: HBoxContainer = HBoxContainer.new()
+	header_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	header_row.add_theme_constant_override("separation", 14)
+	content.add_child(header_row)
 
-	sub_label = _make_label("SubLabel", 22, HORIZONTAL_ALIGNMENT_CENTER)
+	var zen_cat: TextureRect = ArtAssetsScript.make_icon_rect(ArtAssetsScript.zen_header(), Vector2(88.0, 88.0))
+	zen_cat.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header_row.add_child(zen_cat)
+
+	var hdr_col: VBoxContainer = VBoxContainer.new()
+	hdr_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_col.add_theme_constant_override("separation", 4)
+	header_row.add_child(hdr_col)
+
+	title_label = _make_label("TitleLabel", 38, HORIZONTAL_ALIGNMENT_LEFT)
+	hdr_col.add_child(title_label)
+
+	sub_label = _make_label("SubLabel", 21, HORIZONTAL_ALIGNMENT_LEFT)
 	sub_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	content.add_child(sub_label)
+	hdr_col.add_child(sub_label)
 
 	locked_card = PanelContainer.new()
 	locked_card.name = "LockedCard"
@@ -282,9 +298,10 @@ func _build_ui() -> void:
 		var shb: Button = Button.new()
 		shb.name = "Shape_" + ("rect" if sn.is_empty() else sn)
 		shb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		shb.custom_minimum_size = Vector2(0.0, 54.0)
+		shb.custom_minimum_size = Vector2(0.0, 62.0)
 		shb.add_theme_font_size_override("font_size", 19)
 		shb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ArtAssetsScript.apply_button_icon(shb, ArtAssetsScript.zen_shape(sn), 28, 6)
 		shb.pressed.connect(_on_shape_pressed.bind(sn))
 		shape_grid.add_child(shb)
 		shape_buttons[sn] = shb

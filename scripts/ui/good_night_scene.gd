@@ -17,6 +17,7 @@ extends Control
 signal finished
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BREATHE_IN_SEC: float = 4.0
@@ -578,8 +579,8 @@ func _blanket_color(index: int) -> Color:
 	return PaletteScript.BLANKETS[posmod(index, PaletteScript.BLANKETS.size())]
 
 
-## Everything drawn: dim, the room lamp and its glow, moon and stars, Pamuk on a cushion, the breathing
-## circle and a few drawn (not text) z marks. Night palette constants only.
+## Illustrated good-night scene: full-bleed cozy room artwork, fading lamp halo,
+## twinkling glow stars, Pamuk's gentle breathing glow, and calm breathing circle.
 class _Art:
 	extends Control
 
@@ -617,22 +618,33 @@ class _Art:
 		if size.x < 10.0 or size.y < 10.0:
 			return
 		var geo: Dictionary = geometry(size)
+		var full: Rect2 = Rect2(Vector2.ZERO, size)
 		var night_bg: Color = PaletteScript.NIGHT["bg"]
 		var lamp_col: Color = PaletteScript.NIGHT["lamp"]
 		var deep: Color = night_bg.darkened(0.42).lerp(lamp_col, 0.035)
 		if dim > 0.002:
-			draw_rect(Rect2(Vector2.ZERO, size), Color(deep.r, deep.g, deep.b, dim), true)
-		var view: float = clampf(dim / DIM_ALPHA, 0.0, 1.0)   # the night layer's own art fades in with the dim
-		_draw_sky(geo, view, lamp_col)
-		_draw_lamp(geo, view, lamp_col)
-		_draw_pamuk(geo, lamp_col)
+			draw_rect(full, Color(deep.r, deep.g, deep.b, dim), true)
+		var view: float = clampf(dim / DIM_ALPHA, 0.0, 1.0)
+		var bg_tex: Texture2D = ArtAssetsScript.good_night_bg()
+		if bg_tex != null and view > 0.005:
+			var warm_tint: Color = Color(1.0, 0.96, 0.88).lerp(Color(0.82, 0.80, 0.92), 1.0 - lamp * 0.5)
+			warm_tint.a = view * 0.94
+			ArtAssetsScript.draw_cover(self, bg_tex, full, warm_tint)
+			# Soft lower scrim so breathing & good-night text stay effortlessly legible.
+			draw_rect(
+				Rect2(Vector2(0.0, size.y * 0.56), Vector2(size.x, size.y * 0.44)),
+				Color(deep.r, deep.g, deep.b, 0.38 * view),
+				true
+			)
+		_draw_sky(geo, view)
+		_draw_lamp(geo, lamp_col)
+		_draw_pamuk_accents(geo, view)
 		_draw_breath(geo, lamp_col)
 
-	func _draw_sky(geo: Dictionary, view: float, lamp_col: Color) -> void:
+	func _draw_sky(geo: Dictionary, view: float) -> void:
 		var sky: Rect2 = geo["sky"] as Rect2
-		var ivory: Color = PaletteScript.NIGHT["text"]
-		var sky_tint: Color = lamp_col.lerp(PaletteScript.BLANKETS[3], 0.25)
-		var palette: Array[Color] = [lamp_col, ivory, sky_tint]
+		var star_1: Texture2D = ArtAssetsScript.vfx("star_glow_1")
+		var star_2: Texture2D = ArtAssetsScript.vfx("star_glow_2")
 		for i: int in range(stars.size()):
 			var a: float = star_alphas[i] if i < star_alphas.size() else 0.0
 			if a <= 0.01:
@@ -641,57 +653,59 @@ class _Art:
 			var p: Vector2 = sky.position + Vector2(st.x * sky.size.x, st.y * sky.size.y)
 			var tw: float = 1.0
 			if animate:
-				tw = 0.72 + 0.28 * sin(time * 0.9 + st.w)   # slow, calm twinkle
-			var col: Color = palette[i % palette.size()]
-			var alpha: float = a * tw * 0.9 * view
-			draw_circle(p, st.z * 1.9, Color(lamp_col.r, lamp_col.g, lamp_col.b, alpha * 0.12))
-			if st.z > 5.0:
-				_draw_four_point(p, st.z, st.z * 0.3, Color(col.r, col.g, col.b, alpha))
-			else:
-				draw_circle(p, st.z * 0.6, Color(col.r, col.g, col.b, alpha))
-		# A small crescent moon in the top-left, with the first stars.
-		var moon_a: float = (star_alphas[0] if star_alphas.size() > 0 else 0.0) * view
-		if moon_a > 0.01:
-			var mc: Vector2 = sky.position + Vector2(sky.size.x * 0.10, sky.size.y * 0.22)
-			var mr: float = clampf(sky.size.x * 0.05, 18.0, 40.0)
-			draw_circle(mc, mr * 1.9, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.07 * moon_a))
-			var night_bg: Color = PaletteScript.NIGHT["bg"]
-			var deep: Color = night_bg.darkened(0.42).lerp(lamp_col, 0.035)
-			draw_circle(mc, mr, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.9 * moon_a))
-			draw_circle(mc + Vector2(mr * 0.45, -mr * 0.3), mr * 0.88, Color(deep.r, deep.g, deep.b, moon_a))
+				tw = 0.72 + 0.28 * sin(time * 0.9 + st.w)
+			var alpha: float = a * tw * 0.78 * view
+			var tex: Texture2D = star_1 if (i % 2 == 0) else star_2
+			if tex != null:
+				var d: float = st.z * 3.0
+				ArtAssetsScript.draw_contain(
+					self, tex, Rect2(p - Vector2(d * 0.5, d * 0.5), Vector2(d, d)),
+					Color(1.0, 0.97, 0.88, alpha)
+				)
 
-	func _draw_lamp(geo: Dictionary, view: float, lamp_col: Color) -> void:
+	func _draw_lamp(geo: Dictionary, _lamp_col: Color) -> void:
+		if lamp <= 0.004:
+			return
 		var x: float = geo["lamp_x"] as float
 		var shade_y: float = geo["shade_y"] as float
-		var unit: float = clampf(size.x * 0.06, 28.0, 60.0)
-		var grid: Color = PaletteScript.NIGHT["grid"]
-		var ink: Color = grid.lightened(0.18)
-		# Soft glow first (behind the shade), switched off over time.
-		if lamp > 0.004:
-			var glow_c: Vector2 = Vector2(x, shade_y + unit * 0.7)
-			var base_r: float = clampf(size.x * 0.34, 140.0, 300.0)
-			var radii: Array[float] = [1.0, 0.78, 0.58, 0.40, 0.24]
-			var alphas: Array[float] = [0.05, 0.07, 0.09, 0.11, 0.14]
-			for i: int in range(radii.size()):
-				draw_circle(glow_c, base_r * radii[i] * lerpf(0.7, 1.0, lamp),
-					Color(lamp_col.r, lamp_col.g, lamp_col.b, alphas[i] * lamp))
-		if view <= 0.01:
+		var halo: Texture2D = ArtAssetsScript.vfx("lamp_halo")
+		if halo != null:
+			var rad: float = clampf(size.x * 0.38, 150.0, 320.0) * lerpf(0.75, 1.0, lamp)
+			var c: Vector2 = Vector2(x, shade_y + 40.0)
+			ArtAssetsScript.draw_contain(
+				self, halo, Rect2(c - Vector2(rad, rad), Vector2(rad * 2.0, rad * 2.0)),
+				Color(1.0, 0.94, 0.78, 0.82 * lamp)
+			)
+
+	func _draw_pamuk_accents(geo: Dictionary, view: float) -> void:
+		if pamuk_alpha <= 0.01 or view <= 0.01:
 			return
-		# Pendant lamp: cord from the top, a rounded dome shade, the bulb glows while the lamp is on.
-		var cord: Color = Color(ink.r, ink.g, ink.b, 0.8 * view)
-		draw_line(Vector2(x, 0.0), Vector2(x, shade_y - unit * 0.5), cord, 3.0, true)
-		var shade: PackedVector2Array = PackedVector2Array()
-		var segs: int = 14
-		for i: int in range(segs + 1):
-			var ang: float = PI + PI * float(i) / float(segs)
-			shade.append(Vector2(x + cos(ang) * unit, shade_y + unit * 0.55 + sin(ang) * unit * 1.05))
-		var shade_col: Color = grid.lerp(lamp_col, 0.35 * lamp)
-		draw_colored_polygon(shade, Color(shade_col.r, shade_col.g, shade_col.b, view))
-		var rim: PackedVector2Array = shade.duplicate()
-		rim.append(shade[0])
-		draw_polyline(rim, Color(ink.r, ink.g, ink.b, 0.9 * view), 2.5, true)
-		var bulb_col: Color = grid.lightened(0.08).lerp(lamp_col, lamp)
-		draw_circle(Vector2(x, shade_y + unit * 0.62), unit * 0.22, Color(bulb_col.r, bulb_col.g, bulb_col.b, view))
+		var g: Vector2 = geo["pamuk_ground"] as Vector2
+		var s: float = geo["pamuk_size"] as float
+		# During the yawn beat before Pamuk curls up, softly show Pamuk yawning above the vignette center.
+		if yawn > 0.05 and curl < 0.65:
+			var ytex: Texture2D = ArtAssetsScript.pamuk("yawn")
+			if ytex != null:
+				var ya: float = clampf(yawn * 1.15, 0.0, 1.0) * pamuk_alpha * (1.0 - curl * 0.8)
+				var dst: Rect2 = Rect2(g - Vector2(s * 0.65, s * 0.95), Vector2(s * 1.30, s * 1.10))
+				ArtAssetsScript.draw_contain(self, ytex, dst, Color(1.0, 0.96, 0.90, ya))
+		# Soft rising illustrated Zzz once curled up.
+		if curl > 0.80:
+			var za: float = clampf((curl - 0.80) / 0.20, 0.0, 1.0) * pamuk_alpha
+			var z1: Texture2D = ArtAssetsScript.vfx("zzz_1")
+			var z2: Texture2D = ArtAssetsScript.vfx("zzz_2")
+			var origin: Vector2 = g + Vector2(s * 0.24, -s * 0.52)
+			for k: int in range(3):
+				var t: float = fmod(time * 0.20 + float(k) / 3.0, 1.0) if animate else float(k) / 3.0 + 0.15
+				var zp: Vector2 = origin + Vector2(s * 0.16 * t + sin(t * TAU) * s * 0.03, -s * 0.46 * t)
+				var sz: float = s * lerpf(0.14, 0.24, t)
+				var fade: float = sin(t * PI)
+				var ztex: Texture2D = z2 if (k % 2 == 1) else z1
+				if ztex != null:
+					ArtAssetsScript.draw_contain(
+						self, ztex, Rect2(zp - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz)),
+						Color(1.0, 0.97, 0.90, 0.72 * za * fade)
+					)
 
 	func _draw_breath(geo: Dictionary, lamp_col: Color) -> void:
 		if circle_alpha <= 0.005:
@@ -702,212 +716,13 @@ class _Art:
 		var r: float = lerpf(r_min, r_max, circle_k)
 		var a: float = circle_alpha
 		var ivory: Color = PaletteScript.NIGHT["text"]
-		draw_arc(c, r_max, 0.0, TAU, 72, Color(ivory.r, ivory.g, ivory.b, 0.10 * a), 2.0, true)
-		draw_circle(c, r * 1.12, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.05 * a))
-		draw_circle(c, r, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.13 * a))
-		draw_circle(c, r * 0.72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.07 * a))
-		draw_arc(c, r, 0.0, TAU, 72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.42 * a), 3.0, true)
-
-	# --- Pamuk ---------------------------------------------------------------------------------
-
-	func _draw_pamuk(geo: Dictionary, lamp_col: Color) -> void:
-		var a: float = pamuk_alpha
-		if a <= 0.005:
-			return
-		var g: Vector2 = geo["pamuk_ground"] as Vector2
-		var s: float = geo["pamuk_size"] as float
-		var c: float = curl
-		var y: float = yawn
-		var night_bg: Color = PaletteScript.NIGHT["bg"]
-		var outline: Color = PaletteScript.DAY["text"]
-		var fur_lit: Color = (PaletteScript.DAY["bg"] as Color).lightened(0.76).lerp(lamp_col, 0.14)
-		var fur_base: Color = fur_lit.lerp(night_bg, 0.30 * (1.0 - lamp))   # the lamp going out dims Pamuk a little
-		var fur: Color = Color(fur_base.r, fur_base.g, fur_base.b, a)
-		var shade_base: Color = fur_base.darkened(0.08)
-		var shade: Color = Color(shade_base.r, shade_base.g, shade_base.b, a)
-		var out: Color = Color(outline.r, outline.g, outline.b, a)
-		var lw: float = clampf(s * 0.026, 2.0, 4.0)
-
-		# Cushion (the room's blanket colour, dimmed for the night).
-		var cush: Color = cushion.lerp(night_bg, 0.45)
-		var cush_pts: PackedVector2Array = _ellipse(g + Vector2(0.0, -s * 0.02), s * 0.70, s * 0.15, 32)
-		draw_colored_polygon(cush_pts, Color(cush.r, cush.g, cush.b, a))
-		draw_polyline(_closed(cush_pts), Color(outline.r, outline.g, outline.b, 0.45 * a), lw * 0.8, true)
-
-		# Pose: c = 0 sitting up, 1 curled up; y = yawn (head lifts, mouth opens).
-		var body_c: Vector2 = g + Vector2(0.0, lerpf(-s * 0.34, -s * 0.21, c))
-		var body_rx: float = lerpf(s * 0.40, s * 0.58, c)
-		var body_ry: float = lerpf(s * 0.33, s * 0.22, c) + s * 0.015 * y
-		var breathe: float = 0.0
-		if animate and c > 0.5:
-			breathe = sin(time * 1.2) * 0.012 * c
-		body_rx *= 1.0 + breathe
-		body_ry *= 1.0 + breathe
-
-		var tail_sit: Array[Vector2] = [Vector2(0.30, -0.12), Vector2(0.58, -0.10), Vector2(0.62, -0.40), Vector2(0.48, -0.55)]
-		var tail_curl: Array[Vector2] = [Vector2(0.50, -0.10), Vector2(0.52, 0.04), Vector2(0.0, 0.06), Vector2(-0.30, -0.02)]
-		var tp: Array[Vector2] = []
-		for i: int in range(4):
-			tp.append(g + tail_sit[i].lerp(tail_curl[i], c) * s)
-		var tail: PackedVector2Array = _bezier(tp[0], tp[1], tp[2], tp[3], 18)
-		var tail_w: float = clampf(s * 0.11, 8.0, 22.0)
-		if c < 0.5:
-			_draw_tail(tail, tail_w, lw, fur, shade, out)
-
-		var body: PackedVector2Array = _ellipse(body_c, body_rx, body_ry, 36)
-		draw_colored_polygon(body, fur)
-		draw_colored_polygon(_ellipse(body_c + Vector2(0.0, body_ry * 0.28), body_rx * 0.70, body_ry * 0.52, 24), shade)
-		draw_polyline(_closed(body), out, lw, true)
-
-		if c >= 0.5:
-			_draw_tail(tail, tail_w, lw, fur, shade, out)
-
-		# Front paws: tucked at the bottom while sitting, under the chin when curled up.
-		var paw_sit: Array[Vector2] = [Vector2(-0.15, -0.05), Vector2(0.15, -0.05)]
-		var paw_curl: Array[Vector2] = [Vector2(-0.48, -0.08), Vector2(-0.24, -0.06)]
-		for i: int in range(2):
-			var pc: Vector2 = g + paw_sit[i].lerp(paw_curl[i], c) * s
-			var paw: PackedVector2Array = _ellipse(pc, s * 0.09, s * 0.06, 16)
-			draw_colored_polygon(paw, fur)
-			draw_polyline(_closed(paw), out, lw * 0.85, true)
-
-		# Head: on top while sitting, resting low at the front-left when curled up.
-		var head_c: Vector2 = g + Vector2(lerpf(0.0, -0.40, c), lerpf(-0.78, -0.27, c)) * s
-		head_c.y -= s * 0.05 * y
-		var tilt: float = lerpf(0.0, -0.22, c) - 0.10 * y
-		draw_set_transform(head_c, tilt, Vector2.ONE)
-		_draw_head(s, fur, shade, out, lw, c, y, a)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-		# A few drawn z marks rising slowly once Pamuk sleeps.
-		if c > 0.85:
-			var za: float = (c - 0.85) / 0.15 * a
-			var origin: Vector2 = head_c + Vector2(s * 0.10, -s * 0.38)
-			var ivory: Color = PaletteScript.NIGHT["text"]
-			for k: int in range(3):
-				var t: float = fmod(time * 0.22 + float(k) / 3.0, 1.0) if animate else float(k) / 3.0 + 0.15
-				var zp: Vector2 = origin + Vector2(s * 0.12 * t + sin(t * TAU) * s * 0.03, -s * 0.42 * t)
-				var zs: float = s * lerpf(0.05, 0.09, t)
-				var fade: float = sin(t * PI)
-				_draw_z(zp, zs, Color(ivory.r, ivory.g, ivory.b, 0.55 * za * fade), maxf(lw * 0.8, 2.0))
-
-	func _draw_tail(pts: PackedVector2Array, w: float, lw: float, fur: Color, shade: Color, out: Color) -> void:
-		draw_polyline(pts, out, w + lw * 2.0, true)
-		draw_circle(pts[pts.size() - 1], (w + lw * 2.0) * 0.5, out)
-		draw_circle(pts[0], (w + lw * 2.0) * 0.5, out)
-		draw_polyline(pts, shade, w, true)
-		draw_circle(pts[pts.size() - 1], w * 0.5, shade)
-		draw_circle(pts[0], w * 0.5, shade)
-		draw_circle(pts[pts.size() - 1], w * 0.32, fur)
-
-	func _draw_head(s: float, fur: Color, shade: Color, out: Color, lw: float, c: float, y: float, a: float) -> void:
-		var rx: float = s * 0.34
-		var ry: float = s * 0.27
-		# Ears (drawn first so the head covers their base).
-		for side: float in [-1.0, 1.0]:
-			var droop: float = 0.12 * c
-			var ear: PackedVector2Array = PackedVector2Array([
-				Vector2(side * rx * 0.88, -ry * 0.30),
-				Vector2(side * rx * (0.86 + droop), -ry * (1.38 - droop)),
-				Vector2(side * rx * 0.22, -ry * 0.86),
-			])
-			draw_colored_polygon(ear, fur)
-			draw_polyline(_closed(ear), out, lw, true)
-			var inner: PackedVector2Array = PackedVector2Array([
-				ear[0].lerp(ear[2], 0.25).lerp(ear[1], 0.15),
-				ear[1].lerp(ear[0].lerp(ear[2], 0.5), 0.25),
-				ear[2].lerp(ear[0], 0.25).lerp(ear[1], 0.15),
-			])
-			draw_colored_polygon(inner, Color(0.96, 0.72, 0.77, 0.75 * a))
-		var head: PackedVector2Array = _ellipse(Vector2.ZERO, rx, ry, 32)
-		draw_colored_polygon(head, fur)
-		draw_polyline(_closed(head), out, lw, true)
-
-		# Cheeks.
-		for side: float in [-1.0, 1.0]:
-			draw_colored_polygon(_ellipse(Vector2(side * rx * 0.55, ry * 0.30), rx * 0.18, ry * 0.12, 14),
-				Color(0.96, 0.60, 0.67, 0.42 * a))
-
-		# Eyes: sleepy half-closed while sitting, closed while yawning or curled up.
-		var eye_dx: float = rx * 0.40
-		var eye_y: float = -ry * 0.02
-		var eye_r: float = clampf(s * 0.05, 3.5, 10.0)
-		var open_amt: float = 0.5 * (1.0 - c) * (1.0 - clampf(y * 2.0, 0.0, 1.0))
-		for side: float in [-1.0, 1.0]:
-			var ec: Vector2 = Vector2(side * eye_dx, eye_y)
-			if open_amt > 0.12:
-				# Lower half of a dark eye under a cream lid line.
-				var lower: PackedVector2Array = PackedVector2Array()
-				for i: int in range(11):
-					var ang: float = PI * float(i) / 10.0
-					lower.append(ec + Vector2(cos(ang) * eye_r, sin(ang) * eye_r * open_amt * 1.6))
-				draw_colored_polygon(lower, out)
-				draw_line(ec + Vector2(-eye_r * 1.15, 0.0), ec + Vector2(eye_r * 1.15, 0.0), out, lw * 0.95, true)
-			else:
-				# Closed: a soft downward arc (yawning: squeezed, a little flatter).
-				var arc_h: float = eye_r * (0.35 if y > 0.3 else 0.55)
-				var closed: PackedVector2Array = PackedVector2Array()
-				for i: int in range(11):
-					var t: float = float(i) / 10.0
-					closed.append(ec + Vector2(lerpf(-eye_r * 1.1, eye_r * 1.1, t), sin(t * PI) * arc_h))
-				draw_polyline(closed, out, lw * 0.95, true)
-
-		# Nose.
-		var nose_y: float = ry * 0.22
-		var nw: float = maxf(rx * 0.11, 2.5)
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(-nw, nose_y - nw * 0.4), Vector2(nw, nose_y - nw * 0.4), Vector2(0.0, nose_y + nw * 0.6),
-		]), Color(0.92, 0.56, 0.63, a))
-
-		# Mouth: a round yawn, or a tiny calm smile.
-		var mouth_y: float = nose_y + nw * 0.8
-		if y > 0.05:
-			var mh: float = ry * 0.42 * y
-			var mw: float = rx * 0.22 * (0.6 + 0.4 * y)
-			var mouth: PackedVector2Array = _ellipse(Vector2(0.0, mouth_y + mh * 0.55), mw, mh * 0.55 + 1.0, 18)
-			draw_colored_polygon(mouth, Color(0.55, 0.30, 0.34, a))
-			draw_colored_polygon(_ellipse(Vector2(0.0, mouth_y + mh * 0.85), mw * 0.6, mh * 0.22 + 0.5, 12),
-				Color(0.95, 0.62, 0.68, a))
-			draw_polyline(_closed(mouth), out, lw * 0.75, true)
-		else:
-			var mr: float = nw * 0.95
-			for side: float in [-1.0, 1.0]:
-				var arc: PackedVector2Array = PackedVector2Array()
-				for i: int in range(9):
-					var ang: float = lerpf(0.15, PI - 0.15, float(i) / 8.0)
-					arc.append(Vector2(side * mr, mouth_y) + Vector2(cos(ang) * mr, sin(ang) * mr * 0.75))
-				draw_polyline(arc, out, maxf(lw * 0.7, 1.4), true)
-
-	func _draw_z(p: Vector2, zs: float, col: Color, w: float) -> void:
-		draw_polyline(PackedVector2Array([
-			p + Vector2(-zs, -zs), p + Vector2(zs, -zs), p + Vector2(-zs, zs), p + Vector2(zs, zs),
-		]), col, w, true)
-
-	func _draw_four_point(c: Vector2, outer: float, inner: float, col: Color) -> void:
-		var pts: PackedVector2Array = PackedVector2Array()
-		for i: int in range(8):
-			var ang: float = float(i) * PI * 0.25 - PI * 0.5
-			var r: float = outer if i % 2 == 0 else inner
-			pts.append(c + Vector2(cos(ang), sin(ang)) * r)
-		draw_colored_polygon(pts, col)
-
-	static func _ellipse(center: Vector2, rx: float, ry: float, segments: int) -> PackedVector2Array:
-		var pts: PackedVector2Array = PackedVector2Array()
-		for i: int in range(segments):
-			var t: float = TAU * float(i) / float(segments)
-			pts.append(center + Vector2(cos(t) * rx, sin(t) * ry))
-		return pts
-
-	static func _closed(pts: PackedVector2Array) -> PackedVector2Array:
-		var out: PackedVector2Array = pts.duplicate()
-		if not out.is_empty():
-			out.append(out[0])
-		return out
-
-	static func _bezier(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, segs: int) -> PackedVector2Array:
-		var pts: PackedVector2Array = PackedVector2Array()
-		for i: int in range(segs + 1):
-			var t: float = float(i) / float(segs)
-			var u: float = 1.0 - t
-			pts.append(u * u * u * p0 + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3)
-		return pts
+		var halo: Texture2D = ArtAssetsScript.vfx("lamp_halo")
+		if halo != null:
+			var hr: float = r * 1.45
+			ArtAssetsScript.draw_contain(
+				self, halo, Rect2(c - Vector2(hr, hr), Vector2(hr * 2.0, hr * 2.0)),
+				Color(1.0, 0.94, 0.78, 0.45 * a)
+			)
+		draw_arc(c, r_max, 0.0, TAU, 72, Color(ivory.r, ivory.g, ivory.b, 0.14 * a), 2.0, true)
+		draw_circle(c, r, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.14 * a))
+		draw_arc(c, r, 0.0, TAU, 72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.48 * a), 3.0, true)

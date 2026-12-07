@@ -19,6 +19,7 @@ extends Control
 signal finished
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 
 const DURATION_SEC: float = 1.8
 const REDUCE_MOTION_DURATION_SEC: float = 0.4
@@ -454,108 +455,56 @@ func _draw_lamp_glow(is_night: bool) -> void:
 	)
 	var base_r: float = clampf(minf(_sky_rect.size.x * 0.30, _sky_rect.size.y * 0.92), 48.0, 185.0)
 	var max_r: float = base_r * _lamp_radius_scale
-
-	var lamp_col: Color = PaletteScript.NIGHT["lamp"]
-	var pos_col: Color = _palette_color("positive")
-	var cream_col: Color = PaletteScript.DAY["bg"]
-	var strength: float = _lamp_alpha * (1.12 if is_night else 0.95)
-
-	var ring_radii: Array[float] = [1.0, 0.76, 0.54, 0.35, 0.20, 0.09]
-	var ring_alphas: Array[float] = [0.09, 0.13, 0.18, 0.24, 0.34, 0.48]
-	var ring_colors: Array[Color] = [
-		lamp_col.lerp(pos_col, 0.24),
-		lamp_col.lerp(pos_col, 0.12),
-		lamp_col,
-		lamp_col.lerp(cream_col, 0.22),
-		lamp_col.lerp(cream_col, 0.48),
-		cream_col,
-	]
-
-	for i: int in range(ring_radii.size()):
-		var col: Color = ring_colors[i]
-		var a: float = clampf(ring_alphas[i] * strength, 0.0, 0.85)
-		if a > 0.003:
-			draw_circle(center, max_r * ring_radii[i], Color(col.r, col.g, col.b, a))
+	var strength: float = clampf(_lamp_alpha * (1.10 if is_night else 0.92), 0.0, 1.0)
+	var halo: Texture2D = ArtAssetsScript.vfx("lamp_halo")
+	if halo != null:
+		ArtAssetsScript.draw_contain(
+			self, halo, Rect2(center - Vector2(max_r, max_r), Vector2(max_r * 2.0, max_r * 2.0)),
+			Color(1.0, 0.96, 0.84, strength)
+		)
 
 
 func _draw_stars(is_night: bool) -> void:
 	if _stars.is_empty():
 		return
 
-	var lamp_col: Color = PaletteScript.NIGHT["lamp"]
-	var cream_col: Color = PaletteScript.DAY["bg"]
-	var ivory_col: Color = PaletteScript.NIGHT["text"]
-	var sky_tint_col: Color = lamp_col.lerp(PaletteScript.BLANKETS[3], 0.22)
-	var star_palette: Array[Color] = [lamp_col, cream_col, ivory_col, sky_tint_col]
-	var night_bg: Color = PaletteScript.NIGHT["bg"]
-
+	var star_1: Texture2D = ArtAssetsScript.vfx("star_glow_1")
+	var star_2: Texture2D = ArtAssetsScript.vfx("star_glow_2")
+	var sp_tex: Texture2D = ArtAssetsScript.vfx("sparkle")
 	for star: _Star in _stars:
 		if star.alpha <= 0.01:
 			continue
 		var r_outer: float = star.radius * star.star_scale
 		if r_outer < 1.2:
 			continue
-		var r_inner: float = r_outer * 0.27
-		var base_col: Color = star_palette[star.tint_index % star_palette.size()]
-		var halo_alpha: float = star.alpha * (0.24 if is_night else 0.18)
-
-		if not is_night:
-			# Subtle dusk backing keeps bright stars crisp against warm cream day skies.
-			draw_circle(star.pos, r_outer * 1.05, Color(night_bg.r, night_bg.g, night_bg.b, star.alpha * 0.10))
-		draw_circle(star.pos, r_outer * 1.15, Color(lamp_col.r, lamp_col.g, lamp_col.b, halo_alpha))
-		var pts: PackedVector2Array = _four_point_star(star.pos, r_outer, r_inner)
-		draw_colored_polygon(pts, Color(base_col.r, base_col.g, base_col.b, star.alpha))
+		var tex: Texture2D = star_1 if (star.tint_index % 3 == 0) else (star_2 if (star.tint_index % 3 == 1) else sp_tex)
+		if tex == null:
+			tex = star_1
+		if tex != null:
+			var d: float = r_outer * 3.0
+			var tint: Color = Color(1.0, 0.98, 0.90, star.alpha) if is_night else Color(1.0, 0.96, 0.86, star.alpha * 0.92)
+			ArtAssetsScript.draw_contain(self, tex, Rect2(star.pos - Vector2(d * 0.5, d * 0.5), Vector2(d, d)), tint)
 
 
 func _draw_z_particles(is_night: bool) -> void:
-	var font: Font = ThemeDB.fallback_font
-	var lamp_col: Color = PaletteScript.NIGHT["lamp"]
-	var night_text: Color = PaletteScript.NIGHT["text"]
-	var night_bg: Color = PaletteScript.NIGHT["bg"]
-	var day_bg: Color = PaletteScript.DAY["bg"]
-	var day_text: Color = PaletteScript.DAY["text"]
-
-	var fill_base: Color = lamp_col.lerp(night_text, 0.35) if is_night else day_bg
-	var outline_base: Color = night_bg.darkened(0.25) if is_night else day_text
-
+	var z1: Texture2D = ArtAssetsScript.vfx("zzz_1")
+	var z2: Texture2D = ArtAssetsScript.vfx("zzz_2")
 	for zp: _ZParticle in _z_particles:
 		var p: float = clampf(zp.age / maxf(zp.life, 0.01), 0.0, 1.0)
 		var fade_in: float = clampf(p / 0.20, 0.0, 1.0)
 		var fade_out: float = clampf((1.0 - p) / 0.38, 0.0, 1.0)
-		var alpha: float = minf(fade_in, fade_out) * (0.92 if is_night else 0.88)
+		var alpha: float = minf(fade_in, fade_out) * (0.94 if is_night else 0.90)
 		if alpha <= 0.01:
 			continue
 
 		var ease_rise: float = 1.0 - pow(1.0 - p, 1.4)
 		var px: float = zp.origin.x + zp.drift_x * p + sin(p * TAU * 0.85 + zp.sway_phase) * zp.sway_amp
 		var py: float = zp.origin.y - zp.rise_dist * ease_rise
-		var draw_pos: Vector2 = Vector2(px, py)
-		var fill_col: Color = Color(fill_base.r, fill_base.g, fill_base.b, alpha)
-		var outline_col: Color = Color(outline_base.r, outline_base.g, outline_base.b, alpha * 0.85)
-
-		if font != null:
-			var font_size: int = maxi(10, roundi(lerpf(zp.size_start, zp.size_end, p)))
-			draw_string_outline(font, draw_pos, zp.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 3, outline_col)
-			draw_string(font, draw_pos, zp.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, fill_col)
-		else:
-			var s: float = lerpf(zp.size_start, zp.size_end, p) * 0.45
-			var z_pts: PackedVector2Array = PackedVector2Array([
-				draw_pos + Vector2(-s * 0.5, -s * 0.5),
-				draw_pos + Vector2(s * 0.5, -s * 0.5),
-				draw_pos + Vector2(-s * 0.5, s * 0.5),
-				draw_pos + Vector2(s * 0.5, s * 0.5),
-			])
-			draw_polyline(z_pts, fill_col, 2.0, true)
-
-
-func _four_point_star(center: Vector2, outer_r: float, inner_r: float) -> PackedVector2Array:
-	var pts: PackedVector2Array = PackedVector2Array()
-	pts.resize(8)
-	for i: int in range(8):
-		var ang: float = float(i) * (PI * 0.25) - PI * 0.5
-		var r: float = outer_r if (i % 2 == 0) else inner_r
-		pts[i] = center + Vector2(cos(ang) * r, sin(ang) * r)
-	return pts
+		var sz: float = lerpf(zp.size_start, zp.size_end, p) * 1.45
+		var tex: Texture2D = z2 if zp.glyph == "Z" else z1
+		if tex != null:
+			var tint: Color = Color(1.0, 0.98, 0.92, alpha) if is_night else Color(1.0, 1.0, 1.0, alpha)
+			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2(px - sz * 0.5, py - sz * 0.5), Vector2(sz, sz)), tint)
 
 
 # --- Palette / settings helpers --------------------------------------------------------------

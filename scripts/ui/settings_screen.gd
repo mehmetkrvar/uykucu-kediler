@@ -13,6 +13,7 @@ const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd
 const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const HapticsScript = preload("res://scripts/core/haptics.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 signal closed
@@ -203,6 +204,7 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_WIDTH, TOP_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 26)
+	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -409,11 +411,40 @@ func _make_section(parent: VBoxContainer, title_key: String) -> VBoxContainer:
 	box.add_theme_constant_override("separation", 12)
 	panel.add_child(box)
 
+	var hdr: HBoxContainer = HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	box.add_child(hdr)
+
+	var icon_name: String = _section_icon_name(title_key)
+	var itex: Texture2D = ArtAssetsScript.icon(icon_name)
+	if itex != null:
+		var irect: TextureRect = ArtAssetsScript.make_icon_rect(itex, Vector2(30.0, 30.0))
+		irect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hdr.add_child(irect)
+
 	var lbl: Label = _make_label("Sec_" + title_key, 25, HORIZONTAL_ALIGNMENT_LEFT)
-	box.add_child(lbl)
+	hdr.add_child(lbl)
 	_section_titles.append(lbl)
 	_section_title_keys[lbl] = title_key
 	return box
+
+
+func _section_icon_name(title_key: String) -> String:
+	match title_key:
+		"LANGUAGE":
+			return "sec_language"
+		"SETTINGS_SEC_AUDIO":
+			return "sec_audio"
+		"SETTINGS_SEC_THEME":
+			return "sec_theme"
+		"SETTINGS_SEC_ACCESSIBILITY":
+			return "sec_accessibility"
+		"SETTINGS_SEC_CONTROLS":
+			return "sec_controls"
+		"SETTINGS_SEC_ASSISTS":
+			return "sec_assists"
+		_:
+			return "settings"
 
 
 func _make_slider_row(parent: VBoxContainer, title_key: String, slider_name: String, cb: Callable) -> Dictionary:
@@ -444,9 +475,31 @@ func _make_slider_row(parent: VBoxContainer, title_key: String, slider_name: Str
 	slider.step = 0.05
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.custom_minimum_size = Vector2(0.0, 42.0)
+	var grab_tex: Texture2D = ArtAssetsScript.kit("slider_grabber_paw" if slider_name == "SfxSlider" else "slider_grabber_fish")
+	if grab_tex != null:
+		var scaled_grab: ImageTexture = _scaled_grabber(grab_tex, 32)
+		if scaled_grab != null:
+			slider.add_theme_icon_override("grabber", scaled_grab)
+			slider.add_theme_icon_override("grabber_highlight", scaled_grab)
+			slider.add_theme_icon_override("grabber_disabled", scaled_grab)
 	slider.value_changed.connect(cb)
 	wrap.add_child(slider)
 	return {"slider": slider, "value": val}
+
+
+static func _scaled_grabber(tex: Texture2D, target_px: int) -> ImageTexture:
+	if tex == null:
+		return null
+	var img: Image = tex.get_image()
+	if img == null or img.is_empty():
+		return null
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	if w <= 0 or h <= 0:
+		return null
+	var sc: float = float(target_px) / float(maxi(w, h))
+	img.resize(maxi(1, roundi(float(w) * sc)), maxi(1, roundi(float(h) * sc)), Image.INTERPOLATE_LANCZOS)
+	return ImageTexture.create_from_image(img)
 
 
 func _make_toggle_row(

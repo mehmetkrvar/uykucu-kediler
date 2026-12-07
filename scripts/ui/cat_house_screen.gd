@@ -17,6 +17,7 @@ const CatalogScript = preload("res://scripts/core/cat_house_catalog.gd")
 const CatHouseScript = preload("res://scripts/core/cat_house.gd")
 const RoomViewScript = preload("res://scripts/ui/cat_house_room_view.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 enum PanelMode { FURNITURE, CATS }
@@ -283,6 +284,7 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(124.0, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 24)
+	_apply_icon(back_button, ArtAssetsScript.icon("back"), 24)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -290,6 +292,7 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	comfort_button.name = "ComfortButton"
 	comfort_button.custom_minimum_size = Vector2(164.0, MIN_BUTTON_HEIGHT)
 	comfort_button.add_theme_font_size_override("font_size", 22)
+	_apply_icon(comfort_button, ArtAssetsScript.icon("heart"), 24)
 	comfort_button.pressed.connect(_on_comfort_pressed)
 	top_bar.add_child(comfort_button)
 
@@ -328,10 +331,15 @@ func _build_top_bar(content: VBoxContainer) -> void:
 
 	photo_button = Button.new()
 	photo_button.name = "PhotoButton"
-	photo_button.custom_minimum_size = Vector2(124.0, MIN_BUTTON_HEIGHT)
+	photo_button.custom_minimum_size = Vector2(148.0, MIN_BUTTON_HEIGHT)
 	photo_button.add_theme_font_size_override("font_size", 22)
+	_apply_icon(photo_button, ArtAssetsScript.icon("camera"), 24)
 	photo_button.pressed.connect(_on_photo_pressed)
 	top_bar.add_child(photo_button)
+
+
+func _apply_icon(btn: Button, tex: Texture2D, max_px: int) -> void:
+	ArtAssetsScript.apply_button_icon(btn, tex, max_px, 8)
 
 
 func _build_room_tabs(content: VBoxContainer) -> void:
@@ -455,8 +463,9 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	for slot: String in CatalogScript.SLOTS:
 		var sbtn: Button = Button.new()
 		sbtn.name = "Slot_" + slot
-		sbtn.custom_minimum_size = Vector2(126.0, 56.0)
+		sbtn.custom_minimum_size = Vector2(142.0, 56.0)
 		sbtn.add_theme_font_size_override("font_size", 20)
+		_apply_icon(sbtn, ArtAssetsScript.slot_icon(slot), 28)
 		sbtn.pressed.connect(_on_slot_pressed.bind(slot))
 		slot_row.add_child(sbtn)
 		slot_buttons[slot] = sbtn
@@ -879,6 +888,7 @@ func _rebuild_cats_picker() -> void:
 		var cv: CatViewScript = CatViewScript.new()
 		cv.custom_minimum_size = Vector2(96.0, 96.0)
 		cv.show_badge = false
+		cv.album_cat_id = cid
 		cv.custom_look = CatCatalogScript.look(cid, golden)
 		cv.golden_aura = golden
 		cv.setup(dummy)

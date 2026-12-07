@@ -6,9 +6,9 @@ extends SceneTree
 
 const PRESETS: String = "res://export_presets.cfg"
 const ICONS: Array[String] = [
-	"res://assets/icon/icon.svg",
 	"res://assets/icon/icon_192.png",
 	"res://assets/icon/icon_512.png",
+	"res://assets/icon/icon_1024.png",
 	"res://assets/icon/adaptive_fg_432.png",
 	"res://assets/icon/adaptive_bg_432.png",
 	"res://assets/icon/adaptive_mono_432.png",
@@ -29,7 +29,7 @@ func _initialize() -> void:
 
 func _test_project_settings() -> void:
 	_check(str(ProjectSettings.get_setting("application/config/version")) == "1.0.0", "version 1.0.0")
-	_check(str(ProjectSettings.get_setting("application/config/icon")) == "res://assets/icon/icon.svg",
+	_check(str(ProjectSettings.get_setting("application/config/icon")) == "res://assets/icon/icon_512.png",
 		"project icon is the sleepy cat")
 	_check(str(ProjectSettings.get_setting("application/boot_splash/image")) == "res://assets/icon/splash.png",
 		"boot splash image set")

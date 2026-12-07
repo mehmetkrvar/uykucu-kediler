@@ -8,6 +8,7 @@ const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const DailyQuestsScript = preload("res://scripts/core/daily_quests.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const CORNER_DETAIL: int = 12
@@ -105,6 +106,7 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(150.0, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 26)
+	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -162,6 +164,10 @@ func _build_ui() -> void:
 	bhead.add_theme_constant_override("separation", 12)
 	bbox.add_child(bhead)
 
+	var gift_rect: TextureRect = ArtAssetsScript.make_icon_rect(ArtAssetsScript.icon("gift"), Vector2(36.0, 36.0))
+	gift_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bhead.add_child(gift_rect)
+
 	bonus_title_label = _make_label("BonusTitle", 28, HORIZONTAL_ALIGNMENT_LEFT)
 	bonus_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bhead.add_child(bonus_title_label)
@@ -199,17 +205,32 @@ func _rebuild_quest_cards(d: String) -> void:
 		quest_list.add_child(card)
 
 		var row: HBoxContainer = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 16)
+		row.add_theme_constant_override("separation", 14)
 		card.add_child(row)
+
+		var q_icon_rect: TextureRect = ArtAssetsScript.make_icon_rect(
+			ArtAssetsScript.icon(_quest_icon_name(qid)), Vector2(52.0, 52.0)
+		)
+		q_icon_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(q_icon_rect)
 
 		var left: VBoxContainer = VBoxContainer.new()
 		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		left.add_theme_constant_override("separation", 8)
+		left.add_theme_constant_override("separation", 6)
 		row.add_child(left)
+
+		var tier_row: HBoxContainer = HBoxContainer.new()
+		tier_row.add_theme_constant_override("separation", 6)
+		left.add_child(tier_row)
+
+		var diff_name: String = "diff_easy" if tier == 0 else ("diff_medium" if tier == 1 else "diff_hard")
+		var diff_icon: TextureRect = ArtAssetsScript.make_icon_rect(ArtAssetsScript.icon(diff_name), Vector2(22.0, 22.0))
+		diff_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tier_row.add_child(diff_icon)
 
 		var tier_lbl: Label = _make_label("Tier", 19, HORIZONTAL_ALIGNMENT_LEFT)
 		tier_lbl.text = tr(DailyQuestsScript.tier_key(tier))
-		left.add_child(tier_lbl)
+		tier_row.add_child(tier_lbl)
 
 		var name_lbl: Label = _make_label("Name", 25, HORIZONTAL_ALIGNMENT_LEFT)
 		name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -258,6 +279,32 @@ func _rebuild_quest_cards(d: String) -> void:
 			"ready": done and not claimed,
 			"claimed": claimed,
 		})
+
+
+func _quest_icon_name(qid: String) -> String:
+	match qid:
+		"drag_5":
+			return "quest_blanket"
+		"daily_1":
+			return "calendar"
+		"big_bed_1":
+			return "quest_big_bed"
+		"pet_cat":
+			return "quest_pet_cat"
+		"hintless_1", "hintless_streak_2":
+			return "quest_hintless"
+		"fast_level":
+			return "quest_speed"
+		"buy_item":
+			return "quest_buy_item"
+		"routine_1":
+			return "moon"
+		"peak_hintless":
+			return "quest_peak"
+		"pajama_2":
+			return "pajama"
+		_:
+			return "star"
 
 
 func _refresh_bonus_card(d: String) -> void:

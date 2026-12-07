@@ -107,6 +107,7 @@ const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free
 const CAT_SLEEP_SFX_COOLDOWN_MS: int = 250
 
 var _background: ColorRect
+var _room_backdrop: TextureRect
 var _last_cat_sleep_sfx_ms: int = -CAT_SLEEP_SFX_COOLDOWN_MS
 
 
@@ -204,6 +205,14 @@ func _build_ui() -> void:
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 
+	_room_backdrop = TextureRect.new()
+	_room_backdrop.name = "RoomBackdrop"
+	_room_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_room_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_room_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_room_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_room_backdrop)
+
 	# Day 19: calm star sky behind the board area in every mode (NightSky draws nothing in the day theme).
 	night_sky = NightSky.new()
 	night_sky.name = "NightSky"
@@ -234,6 +243,7 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", TOP_BUTTON_FONT_SIZE)
+	_set_button_icon(back_button, "back", 26)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -252,6 +262,7 @@ func _build_ui() -> void:
 	settings_button.name = "SettingsButton"
 	settings_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	settings_button.add_theme_font_size_override("font_size", 24)
+	_set_button_icon(settings_button, "settings", 26)
 	settings_button.pressed.connect(_on_settings_pressed)
 	top_bar.add_child(settings_button)
 
@@ -287,6 +298,7 @@ func _build_ui() -> void:
 	zoom_reset_button.name = "ZoomResetButton"
 	zoom_reset_button.custom_minimum_size = Vector2(96.0, 54.0)
 	zoom_reset_button.add_theme_font_size_override("font_size", 21)
+	_set_button_icon(zoom_reset_button, "fit_zoom", 22)
 	zoom_reset_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	zoom_reset_button.offset_left = -108.0
 	zoom_reset_button.offset_right = -10.0
@@ -333,13 +345,13 @@ func _build_ui() -> void:
 	bottom_bar.add_theme_constant_override("separation", 12)
 	bottom_section.add_child(bottom_bar)
 
-	undo_button = _make_action_button("UndoButton")
+	undo_button = _make_action_button("UndoButton", "undo")
 	bottom_bar.add_child(undo_button)
 
-	restart_button = _make_action_button("RestartButton")
+	restart_button = _make_action_button("RestartButton", "restart")
 	bottom_bar.add_child(restart_button)
 
-	hint_button = _make_action_button("HintButton")
+	hint_button = _make_action_button("HintButton", "hint_lantern")
 	bottom_bar.add_child(hint_button)
 
 	debug_complete_button = Button.new()
@@ -427,13 +439,19 @@ func _build_ui() -> void:
 	add_child(settings_overlay)
 
 
-func _make_action_button(node_name: String) -> Button:
+func _make_action_button(node_name: String, icon_name: String = "") -> Button:
 	var btn: Button = Button.new()
 	btn.name = node_name
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	btn.add_theme_font_size_override("font_size", ACTION_FONT_SIZE)
+	if not icon_name.is_empty():
+		_set_button_icon(btn, icon_name, 28)
 	return btn
+
+
+func _set_button_icon(btn: Button, icon_name: String, max_px: int) -> void:
+	ArtAssets.apply_button_icon(btn, ArtAssets.icon(icon_name), max_px, 8)
 
 
 func _connect_signals() -> void:
@@ -1627,6 +1645,10 @@ func _apply_palette() -> void:
 	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
 
 	_background.color = bg_col
+	if _room_backdrop != null:
+		var r_idx: int = board_view.room_index if board_view != null else Rooms.display_index(GameState.current_level)
+		_room_backdrop.texture = ArtAssets.room(r_idx, is_night)
+		_room_backdrop.modulate = Color(1.0, 1.0, 1.0, 0.20 if is_night else 0.14)
 	level_label.add_theme_color_override("font_color", text_col)
 
 	if is_night or theme == null:

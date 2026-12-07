@@ -159,30 +159,36 @@ func _test_board_decor_api() -> void:
 	for style: StringName in NEW_FLOOR_STYLES:
 		_check(BoardDecorScript.draws_floor(style), "BoardDecor.draws_floor(%s) is true" % style)
 
-	for unchanged_floor: StringName in [
+	for unified_floor: StringName in [
 		RoomThemeScript.FLOOR_PARQUET,
 		RoomThemeScript.FLOOR_CHECKER,
-		&"",
-		&"unknown_floor",
 	]:
 		_check(
-			not BoardDecorScript.draws_floor(unchanged_floor),
-			"BoardDecor.draws_floor(%s) is false" % unchanged_floor
+			BoardDecorScript.draws_floor(unified_floor),
+			"BoardDecor.draws_floor(%s) is true (unified illustrated floors)" % unified_floor
+		)
+	for invalid_floor: StringName in [&"", &"unknown_floor"]:
+		_check(
+			not BoardDecorScript.draws_floor(invalid_floor),
+			"BoardDecor.draws_floor(%s) is false" % invalid_floor
 		)
 
 	for obs: StringName in NEW_OBSTACLE_STYLES:
 		_check(BoardDecorScript.draws_obstacle(obs), "BoardDecor.draws_obstacle(%s) is true" % obs)
 
-	for unchanged_obs: StringName in [
+	for unified_obs: StringName in [
 		RoomThemeScript.OBSTACLE_PLANT,
 		RoomThemeScript.OBSTACLE_TEAPOT,
 		RoomThemeScript.OBSTACLE_CUP,
-		&"",
-		&"unknown_obs",
 	]:
 		_check(
-			not BoardDecorScript.draws_obstacle(unchanged_obs),
-			"BoardDecor.draws_obstacle(%s) is false" % unchanged_obs
+			BoardDecorScript.draws_obstacle(unified_obs),
+			"BoardDecor.draws_obstacle(%s) is true (unified illustrated props)" % unified_obs
+		)
+	for invalid_obs: StringName in [&"", &"unknown_obs"]:
+		_check(
+			not BoardDecorScript.draws_obstacle(invalid_obs),
+			"BoardDecor.draws_obstacle(%s) is false" % invalid_obs
 		)
 
 	# Every themed room's floor and obstacle styles are handled by BoardView or BoardDecor.

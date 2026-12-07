@@ -8,6 +8,7 @@ extends Control
 ## locale changes, reduce_motion, and device safe areas.
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
@@ -333,171 +334,59 @@ func _palette_blanket_color(index: int) -> Color:
 class _RoundedProgressBar extends Control:
 
 	var _ratio: float = 0.0
-	var _track_box: StyleBoxFlat = StyleBoxFlat.new()
-	var _fill_box: StyleBoxFlat = StyleBoxFlat.new()
-	var _sheen_color: Color = Color(1.0, 1.0, 1.0, 0.25)
-
-	func _init() -> void:
-		_configure_box(_track_box, Color.TRANSPARENT, Color.TRANSPARENT, 2)
-		_configure_box(_fill_box, Color.TRANSPARENT, Color.TRANSPARENT, 0)
+	var _track_tint: Color = Color.WHITE
+	var _fill_tint: Color = Color.WHITE
 
 	func set_ratio(new_ratio: float) -> void:
 		_ratio = clampf(new_ratio, 0.0, 1.0)
 		queue_redraw()
 
-	func apply_colors(track: Color, fill: Color, border: Color, sheen: Color) -> void:
-		_configure_box(_track_box, track, border, 2)
-		_configure_box(_fill_box, fill, Color(fill.r, fill.g, fill.b, 0.0), 0)
-		_sheen_color = sheen
+	func apply_colors(track: Color, fill: Color, _border: Color, _sheen: Color) -> void:
+		# Keep natural cream/green art in Day, gently harmonize in Night.
+		_track_tint = Color(0.74, 0.70, 0.86, 1.0) if track.get_luminance() < 0.45 else Color.WHITE
+		_fill_tint = Color(0.95, 1.0, 0.96, 1.0) if fill.get_luminance() < 0.55 else Color.WHITE
 		queue_redraw()
 
 	func _draw() -> void:
 		if size.x < 4.0 or size.y < 4.0:
 			return
-		var bar_h: float = size.y
-		var radius: int = maxi(4, int(round(bar_h * 0.5)))
-		_set_radius(_track_box, radius)
-		draw_style_box(_track_box, Rect2(Vector2.ZERO, size))
-
+		var h_px: int = clampi(roundi(size.y), 14, 36)
+		var track_raw: Texture2D = ArtAssetsScript.board_tex("sleep_track")
+		var fill_raw: Texture2D = ArtAssetsScript.board_tex("sleep_fill")
+		if track_raw != null:
+			var track_tex: Texture2D = ArtAssetsScript.sized_texture(track_raw, h_px, true)
+			var cap_x: float = minf(float(h_px) * 0.55, size.x * 0.45)
+			var sb_t: StyleBoxTexture = ArtAssetsScript.nine_patch_style(track_tex, cap_x, 3.0, cap_x, 3.0, false, _track_tint)
+			if sb_t != null:
+				draw_style_box(sb_t, Rect2(Vector2.ZERO, size))
 		var inset: float = 2.0
-		var inner: Rect2 = Rect2(
-			Vector2(inset, inset),
-			Vector2(maxf(0.0, size.x - inset * 2.0), maxf(0.0, size.y - inset * 2.0))
-		)
-		var fill_w: float = inner.size.x * _ratio
-		if fill_w < 2.0 or inner.size.y < 2.0:
-			return
-
-		var fill_rect: Rect2
-		if fill_w < inner.size.y:
-			# Keep tiny fill cleanly nested inside the rounded left cap of the track.
-			var cap_d: float = fill_w
-			var cap_y: float = inner.position.y + (inner.size.y - cap_d) * 0.5
-			fill_rect = Rect2(Vector2(inner.position.x, cap_y), Vector2(cap_d, cap_d))
-		else:
-			fill_rect = Rect2(inner.position, Vector2(fill_w, inner.size.y))
-
-		var fill_r: int = maxi(2, int(round(minf(fill_rect.size.x, fill_rect.size.y) * 0.5)))
-		_set_radius(_fill_box, fill_r)
-		draw_style_box(_fill_box, fill_rect)
-
-		if fill_rect.size.x >= inner.size.y + 6.0:
-			var sheen_y: float = fill_rect.position.y + fill_rect.size.y * 0.28
-			var pad_x: float = fill_rect.size.y * 0.45
-			draw_line(
-				Vector2(fill_rect.position.x + pad_x, sheen_y),
-				Vector2(fill_rect.end.x - pad_x, sheen_y),
-				_sheen_color,
-				2.0,
-				true
-			)
-
-	func _configure_box(box: StyleBoxFlat, bg: Color, border: Color, border_w: int) -> void:
-		box.bg_color = bg
-		box.border_color = border
-		box.border_width_left = border_w
-		box.border_width_top = border_w
-		box.border_width_right = border_w
-		box.border_width_bottom = border_w
-		box.corner_detail = 12
-		box.anti_aliasing = true
-		box.anti_aliasing_size = 1.0
-
-	func _set_radius(box: StyleBoxFlat, radius: int) -> void:
-		box.corner_radius_top_left = radius
-		box.corner_radius_top_right = radius
-		box.corner_radius_bottom_right = radius
-		box.corner_radius_bottom_left = radius
+		var inner_w: float = maxf(0.0, size.x - inset * 2.0) * _ratio
+		var inner_h: float = maxf(0.0, size.y - inset * 2.0)
+		if fill_raw != null and inner_w >= 4.0 and inner_h >= 2.0:
+			var fill_tex: Texture2D = ArtAssetsScript.sized_texture(fill_raw, maxi(10, roundi(inner_h)), true)
+			var fw: float = minf(maxf(inner_w, inner_h), size.x - inset * 2.0)
+			var fcap: float = minf(inner_h * 0.5, fw * 0.45)
+			var sb_f: StyleBoxTexture = ArtAssetsScript.nine_patch_style(fill_tex, fcap, 2.0, fcap, 2.0, false, _fill_tint)
+			if sb_f != null:
+				draw_style_box(sb_f, Rect2(Vector2(inset, inset), Vector2(fw, inner_h)))
 
 
 class _SleepingCatGlyph extends Control:
 
 	var all_asleep: bool = false
-	var _fur: Color = Color.TRANSPARENT
-	var _ink: Color = Color.TRANSPARENT
-	var _cheek: Color = Color.TRANSPARENT
-	var _z_col: Color = Color.TRANSPARENT
-	var _positive: Color = Color.TRANSPARENT
 
-	func apply_colors(fur: Color, ink: Color, cheek: Color, z_color: Color, positive: Color) -> void:
-		_fur = fur
-		_ink = ink
-		_cheek = cheek
-		_z_col = z_color
-		_positive = positive
+	func apply_colors(_fur: Color, _ink: Color, _cheek: Color, _z_color: Color, _positive: Color) -> void:
 		queue_redraw()
 
 	func _draw() -> void:
 		var s: float = minf(size.x, size.y)
 		if s < 12.0:
 			return
-
-		var cx: float = size.x * 0.42
-		var cy: float = size.y * 0.58
-		var rx: float = s * 0.34
-		var ry: float = s * 0.28
-		var lw: float = clampf(s * 0.055, 1.4, 2.2)
-
-		var head_center: Vector2 = Vector2(cx, cy)
-
-		# Small soft triangle ears behind the head oval.
-		var left_ear: PackedVector2Array = PackedVector2Array([
-			head_center + Vector2(-rx * 0.85, -ry * 0.20),
-			head_center + Vector2(-rx * 0.72, -ry * 1.35),
-			head_center + Vector2(-rx * 0.12, -ry * 0.78),
-		])
-		var right_ear: PackedVector2Array = PackedVector2Array([
-			head_center + Vector2(rx * 0.12, -ry * 0.78),
-			head_center + Vector2(rx * 0.72, -ry * 1.35),
-			head_center + Vector2(rx * 0.85, -ry * 0.20),
-		])
-		draw_colored_polygon(left_ear, _fur)
-		draw_colored_polygon(right_ear, _fur)
-		draw_polyline(_close_poly(left_ear), _ink, lw, true)
-		draw_polyline(_close_poly(right_ear), _ink, lw, true)
-
-		# Round cozy cat head.
-		var head_pts: PackedVector2Array = _ellipse_points(head_center, rx, ry, 24)
-		draw_colored_polygon(head_pts, _fur)
-		draw_polyline(_close_poly(head_pts), _ink, lw, true)
-
-		# Rosy sleepy cheeks.
-		var blush: Color = Color(_cheek.r, _cheek.g, _cheek.b, 0.55)
-		draw_circle(head_center + Vector2(-rx * 0.54, ry * 0.22), rx * 0.17, blush)
-		draw_circle(head_center + Vector2(rx * 0.54, ry * 0.22), rx * 0.17, blush)
-
-		# Closed peaceful curved sleeping eyes.
-		var eye_rx: float = rx * 0.22
-		var eye_ry: float = ry * 0.18
-		for side: float in [-1.0, 1.0]:
-			var ec: Vector2 = head_center + Vector2(side * rx * 0.36, -ry * 0.04)
-			var arc_pts: PackedVector2Array = PackedVector2Array()
-			for i: int in range(9):
-				var ang: float = lerpf(0.22, PI - 0.22, float(i) / 8.0)
-				arc_pts.append(ec + Vector2(cos(ang) * eye_rx, sin(ang) * eye_ry))
-			draw_polyline(arc_pts, _ink, lw * 0.9, true)
-
-		# Tiny pink nose dot.
-		draw_circle(head_center + Vector2(0.0, ry * 0.24), maxf(s * 0.04, 1.2), _cheek)
-
-		# Tiny floating "z" beside the head.
-		var font: Font = ThemeDB.fallback_font
-		if font != null:
-			var z_size: int = maxi(11, int(round(s * 0.40)))
-			var z_pos: Vector2 = Vector2(cx + rx * 0.85, cy - ry * 0.60)
-			var z_draw_col: Color = _positive if all_asleep else _z_col
-			draw_string(font, z_pos, "z", HORIZONTAL_ALIGNMENT_LEFT, -1.0, z_size, z_draw_col)
-
-	func _ellipse_points(center: Vector2, rx: float, ry: float, segments: int) -> PackedVector2Array:
-		var pts: PackedVector2Array = PackedVector2Array()
-		pts.resize(segments)
-		for i: int in range(segments):
-			var ang: float = float(i) / float(segments) * TAU
-			pts[i] = center + Vector2(cos(ang) * rx, sin(ang) * ry)
-		return pts
-
-	func _close_poly(pts: PackedVector2Array) -> PackedVector2Array:
-		var closed: PackedVector2Array = pts.duplicate()
-		if not closed.is_empty():
-			closed.append(closed[0])
-		return closed
+		var cat_tex: Texture2D = ArtAssetsScript.board_tex("sleep_cat")
+		if cat_tex != null:
+			ArtAssetsScript.draw_contain(self, cat_tex, Rect2(Vector2.ZERO, size))
+		if all_asleep:
+			var z_tex: Texture2D = ArtAssetsScript.vfx("zzz_1")
+			if z_tex != null:
+				var z_rect: Rect2 = Rect2(Vector2(size.x * 0.55, -size.y * 0.14), Vector2(size.x * 0.52, size.y * 0.52))
+				ArtAssetsScript.draw_contain(self, z_tex, z_rect)

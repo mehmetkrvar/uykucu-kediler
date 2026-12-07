@@ -2258,3 +2258,16 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
   applies exponential deceleration momentum, stops on hide/focus-out, and checks higher sibling `MOUSE_FILTER_STOP`
   overlays (e.g., `AlbumScreen.detail_overlay`, `CatHouseScreen.comfort_overlay`) so modals block scrolling behind them.
 - `tests/test_touch_scroll.gd`: 43 assertions simulating paired Android touch + emulated mouse sequences across all 5 screens.
+
+---
+
+# Illustrated Art Pack Integration (`ArtAssets`)
+
+- **Extractor pipeline**: `scripts/tools/extract_art_pack.py` extracts, cleanly alpha-mats (zero cream/navy halos on Day & Night), crops, and optimizes all 266 illustrated assets (~17.5 MB) from the design pack into `res://assets/art/` and `res://assets/icon/`, plus `docs/store_feature_graphic.png` (excluded from APK export).
+- **Centralized loader**: `scripts/core/art_assets.gd` (`class_name ArtAssets`, zero autoload dependencies) provides lazy texture caching, cached aspect-fitted pre-scaled button icons (`apply_button_icon`, preserving full natural colors without theme dark-tinting), `draw_contain` / `draw_cover`, and 9-slice `StyleBoxTexture` caching (`nine_patch_style`, `draw_nine_patch`).
+- **Integrated asset groups**:
+  - App icons (`icon_{192,256,512,1024}.png`, adaptive foreground/background/monochrome `432px`, bilingual textless `splash.png`) and bilingual Day/Night logos (`logo_{tr,en}{,_night}.png`).
+  - All 9 rooms Day & Night (`rooms/room_01..09_{day,night}.jpg`), 9 floor tiles (`floors/floor_01..09.png`), 6 pastel patterned blankets + `mystery`/`error`/`hint` states + 3-frame `poof_1..3.png`.
+  - All 6 tabby board states, 5 Pamuk guide poses (`idle`, `walk`, `yawn`, `talk`, `sad`), 6 special cat poses (`mystery`, `box`, `long`), 4 circular mechanic intro illustrations, all 40 collectible album cat portraits (`common_01..27`, `rare_01..09`, `legend_01..02`, `secret_01..02`) + locked/secret/heart cards.
+  - All 15 obstacle styles with variants, 9 room-owner thank-you props, board badges/special icons/sleep bar/loupe/ghost hand, VFX (`star_glow`, `sparkle`, `zzz`, `lamp_halo`, `golden_ring`, `gold_star`, `fish_sm/md/lg`, `medallion_pamuk`), Cat House rooms & Polaroid frame, Pajama Party 7 stages + grand reward cat, Zen header + 11 board shapes, Good Night background, and 50 UI/settings/slot/quest icons.
+- **Cleanup**: Deleted all 7 procedural `scripts/ui/room_art/room_art_*.gd` scripts, legacy SVG icon generator (`scripts/tools/render_icons.gd` + `assets/icon/*.svg`), and ~15,800 lines of obsolete procedural vector drawing across board, character, ceremony, and UI screens.

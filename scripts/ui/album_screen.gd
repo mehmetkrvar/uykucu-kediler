@@ -13,6 +13,7 @@ const CatViewScript = preload("res://scripts/board/cat_view.gd")
 const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
 const CatAlbumScript = preload("res://scripts/core/cat_album.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
+const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const FILTER_ALL: int = -1
@@ -236,6 +237,7 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -702,6 +704,7 @@ func _create_tile(entry: Dictionary, unlocked: bool, unseen: bool, golden: bool)
 		cv.name = "CatPortrait"
 		cv.custom_minimum_size = Vector2(TILE_CAT_SIZE, TILE_CAT_SIZE)
 		cv.show_badge = false
+		cv.album_cat_id = cid
 		cv.custom_look = CatCatalogScript.look(cid, golden)
 		cv.silhouette = not unlocked
 		cv.golden_aura = golden
@@ -760,6 +763,7 @@ func _refresh_detail_content() -> void:
 	else:
 		detail_cat_view.visible = true
 		detail_secret_mark.visible = false
+		detail_cat_view.album_cat_id = detail_cat_id
 		detail_cat_view.custom_look = CatCatalogScript.look(detail_cat_id, golden)
 		detail_cat_view.silhouette = not unlocked
 		detail_cat_view.golden_aura = golden
@@ -1260,6 +1264,11 @@ class _DotMark extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
+		if name == "UnseenDot":
+			var dot_tex: Texture2D = ArtAssetsScript.kit("notif_dot")
+			if dot_tex != null:
+				ArtAssetsScript.draw_contain(self, dot_tex, Rect2(Vector2.ZERO, size), Color.WHITE)
+				return
 		var c: Vector2 = size * 0.5
 		var r: float = minf(size.x, size.y) * 0.5
 		draw_circle(c, r, rim)
@@ -1274,19 +1283,9 @@ class _StarGlyph extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.46
-		var inner: float = r * 0.36
-		var pts: PackedVector2Array = PackedVector2Array([
-			c + Vector2(0.0, -r), c + Vector2(inner, -inner),
-			c + Vector2(r, 0.0), c + Vector2(inner, inner),
-			c + Vector2(0.0, r), c + Vector2(-inner, inner),
-			c + Vector2(-r, 0.0), c + Vector2(-inner, -inner),
-		])
-		draw_colored_polygon(pts, color)
-		var closed: PackedVector2Array = pts.duplicate()
-		closed.append(pts[0])
-		draw_polyline(closed, Color(outline.r, outline.g, outline.b, 0.65), 1.4, true)
+		var tex: Texture2D = ArtAssetsScript.icon("golden_shard") if name == "ShardStar" else ArtAssetsScript.vfx("gold_star")
+		if tex != null:
+			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2.ZERO, size), Color.WHITE)
 
 
 class _PawBadge extends Control:
@@ -1296,11 +1295,9 @@ class _PawBadge extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var c: Vector2 = size * 0.5
-		var u: float = minf(size.x, size.y) * 0.5
-		draw_circle(c + Vector2(0.0, u * 0.30), u * 0.38, color)
-		for toe: Vector2 in [Vector2(-0.58, -0.10), Vector2(-0.22, -0.48), Vector2(0.22, -0.48), Vector2(0.58, -0.10)]:
-			draw_circle(c + toe * u, u * 0.19, color)
+		var tex: Texture2D = ArtAssetsScript.icon("album")
+		if tex != null:
+			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2.ZERO, size), Color.WHITE)
 
 
 class _SecretMark extends Control:
@@ -1311,17 +1308,9 @@ class _SecretMark extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.38
-		draw_circle(c, r, Color(fill.r, fill.g, fill.b, 0.55))
-		draw_arc(c, r, 0.0, TAU, 28, Color(ink.r, ink.g, ink.b, 0.35), 2.2, true)
-		var font: Font = ThemeDB.fallback_font
-		var fsize: int = maxi(int(r * 1.15), 22)
-		var text: String = "?"
-		var ts: Vector2 = font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
-		var ascent: float = font.get_ascent(fsize)
-		var pos: Vector2 = Vector2(c.x - ts.x * 0.5, c.y + ascent * 0.36)
-		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(ink.r, ink.g, ink.b, 0.78))
+		var tex: Texture2D = ArtAssetsScript.album_cat("card_secret")
+		if tex != null:
+			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2.ZERO, size), Color.WHITE)
 
 
 class _HeartsRow extends Control:
@@ -1335,19 +1324,12 @@ class _HeartsRow extends Control:
 
 	func _draw() -> void:
 		var step: float = size.x / float(maxi(total, 1))
-		var r: float = minf(step * 0.34, size.y * 0.38)
+		var sz: float = minf(step * 0.86, size.y * 0.94)
+		var full_tex: Texture2D = ArtAssetsScript.album_cat("heart_full")
+		var empty_tex: Texture2D = ArtAssetsScript.album_cat("heart_empty")
 		for i: int in range(total):
 			var cx: float = step * (float(i) + 0.5)
-			var cy: float = size.y * 0.52
-			var col: Color = fill_color if i < filled else empty_color
-			_draw_heart(Vector2(cx, cy), r, col)
-
-	func _draw_heart(c: Vector2, r: float, col: Color) -> void:
-		draw_circle(c + Vector2(-r * 0.45, -r * 0.22), r * 0.52, col)
-		draw_circle(c + Vector2(r * 0.45, -r * 0.22), r * 0.52, col)
-		var tri: PackedVector2Array = PackedVector2Array([
-			c + Vector2(-r * 0.94, -r * 0.04),
-			c + Vector2(r * 0.94, -r * 0.04),
-			c + Vector2(0.0, r * 0.92),
-		])
-		draw_colored_polygon(tri, col)
+			var cy: float = size.y * 0.5
+			var tex: Texture2D = full_tex if i < filled else empty_tex
+			if tex != null:
+				ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2(cx - sz * 0.5, cy - sz * 0.5), Vector2(sz, sz)), Color.WHITE)
