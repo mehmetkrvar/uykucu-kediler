@@ -1057,12 +1057,11 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 			var mask: int = _cell_edge_mask(level, p)
 			BoardDecorScript.draw_floor_cell(self, floor_style, r, p, floor_cols, c_rad, is_night, mask, room_index)
 
+	var border_col: Color = Color("#19132B") if is_night else Color("#4A3B32")
 	if not has_voids:
 		var border_pts: PackedVector2Array = _rounded_rect_points(b_rect, rad, rad, rad, rad)
-		var border_col: Color = Color(outline.r, outline.g, outline.b, 0.24 if is_night else 0.16)
-		draw_polyline(_close_polyline(border_pts), border_col, 2.2, true)
+		draw_polyline(_close_polyline(border_pts), border_col, 4.0, true)
 	else:
-		var border_col: Color = Color(outline.r, outline.g, outline.b, 0.24 if is_night else 0.16)
 		for y: int in range(level.height):
 			for x: int in range(level.width):
 				var p: Vector2i = Vector2i(x, y)
@@ -1070,13 +1069,13 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 					continue
 				var cr: Rect2 = layout.cell_rect(p)
 				if not level.in_bounds(p + Vector2i(0, -1)) or level.cell(p + Vector2i(0, -1)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.position.x, cr.position.y), Vector2(cr.end.x, cr.position.y), border_col, 2.2, true)
+					draw_line(Vector2(cr.position.x, cr.position.y), Vector2(cr.end.x, cr.position.y), border_col, 4.0, true)
 				if not level.in_bounds(p + Vector2i(0, 1)) or level.cell(p + Vector2i(0, 1)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.position.x, cr.end.y), Vector2(cr.end.x, cr.end.y), border_col, 2.2, true)
+					draw_line(Vector2(cr.position.x, cr.end.y), Vector2(cr.end.x, cr.end.y), border_col, 4.0, true)
 				if not level.in_bounds(p + Vector2i(-1, 0)) or level.cell(p + Vector2i(-1, 0)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.position.x, cr.position.y), Vector2(cr.position.x, cr.end.y), border_col, 2.2, true)
+					draw_line(Vector2(cr.position.x, cr.position.y), Vector2(cr.position.x, cr.end.y), border_col, 4.0, true)
 				if not level.in_bounds(p + Vector2i(1, 0)) or level.cell(p + Vector2i(1, 0)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.end.x, cr.position.y), Vector2(cr.end.x, cr.end.y), border_col, 2.2, true)
+					draw_line(Vector2(cr.end.x, cr.position.y), Vector2(cr.end.x, cr.end.y), border_col, 4.0, true)
 
 
 func _cell_edge_mask(level: LevelDataScript, p: Vector2i) -> int:
@@ -1569,9 +1568,12 @@ func _draw_single_blanket(
 	elif is_wrong and not show_mistake_edge:
 		night_tint = Color(night_tint.r * 0.94, night_tint.g * 0.90, night_tint.b * 0.90, clamped_alpha * 0.92)
 
-	var margin: float = minf(34.0, minf(r.size.x, r.size.y) * 0.30)
+	var min_side: float = minf(r.size.x, r.size.y)
+	var q_px: int = clampi(int(roundf(min_side / 16.0)) * 16, 64, 240)
+	var margin: float = minf(26.0, min_side * 0.25)
 	if tex != null:
-		ArtAssetsScript.draw_nine_patch(self, tex, r, margin, night_tint, false)
+		var fit_tex: Texture2D = ArtAssetsScript.sized_texture(tex, q_px, true)
+		ArtAssetsScript.draw_nine_patch(self, fit_tex, r, margin, night_tint, false)
 	else:
 		var base_col: Color = _palette_blanket_color(color_index)
 		base_col.a = clamped_alpha

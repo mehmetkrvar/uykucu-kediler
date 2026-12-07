@@ -587,8 +587,9 @@ func _apply_palette() -> void:
 	var grid_col: Color = Palette.color("grid")
 	var positive_col: Color = Palette.color("positive")
 	var lamp_col: Color = Palette.color("lamp")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.78)
 	var faint_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.55)
 
@@ -603,26 +604,10 @@ func _apply_palette() -> void:
 	for i: int in week_labels.size():
 		week_labels[i].add_theme_color_override("font_color", text_col if (i + 1) == weekday else faint_text)
 
-	var pill: StyleBoxFlat = _make_rounded_box(grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	pill.content_margin_left = 22.0
-	pill.content_margin_right = 24.0
-	pill.content_margin_top = 14.0
-	pill.content_margin_bottom = 14.0
-	_fish_counter.add_theme_stylebox_override("panel", pill)
-
-	var card: StyleBoxFlat = _make_rounded_box(grid_col, CARD_CORNER_RADIUS, border_col, 2, shadow_col, 10, Vector2(0.0, 4.0))
-	_set_box_margins(card, 22.0, 20.0)
-	info_card.add_theme_stylebox_override("panel", card)
-
-	var freeze_fill: Color = bg_col.lerp(grid_col, 0.55)
-	var freeze_box: StyleBoxFlat = _make_rounded_box(freeze_fill, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	_set_box_margins(freeze_box, 20.0, 16.0)
-	freeze_card.add_theme_stylebox_override("panel", freeze_box)
-
-	var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
-		shadow_col, 10, Vector2(0.0, 4.0))
-	_set_box_margins(toast_box, 28.0, 14.0)
-	toast_pill.add_theme_stylebox_override("panel", toast_box)
+	ArtAssetsScript.style_card_panel(_fish_counter, is_night, card_fill, 22.0, 14.0, PILL_CORNER_RADIUS)
+	ArtAssetsScript.style_card_panel(info_card, is_night, card_fill, 22.0, 20.0, CARD_CORNER_RADIUS)
+	ArtAssetsScript.style_card_panel(freeze_card, is_night, Color("#352D52") if is_night else Color("#FFF3E0"), 20.0, 16.0, PILL_CORNER_RADIUS)
+	ArtAssetsScript.style_card_panel(toast_pill, is_night, card_fill, 28.0, 14.0, PILL_CORNER_RADIUS)
 
 	var ink: Color = Color(text_col.r, text_col.g, text_col.b, 0.5 if is_night else 0.4)
 	var dot: _Dot = _info_dot as _Dot
@@ -666,12 +651,10 @@ func _apply_palette() -> void:
 	if _buy_fish_icon != null:
 		_buy_fish_icon.queue_redraw()
 
-	var main_text: Color = bg_col if is_night else text_col
-	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), main_text, shadow_col, 28.0)
-	_apply_button_palette(share_button, positive_col, positive_col.darkened(0.12), main_text, shadow_col, 24.0)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
-	var buy_fill: Color = bg_col.lerp(grid_col, 0.25) if is_night else bg_col
-	_apply_button_palette(freeze_buy_button, buy_fill, border_col, text_col, shadow_col, 20.0)
+	ArtAssetsScript.style_primary_button(play_button, is_night, 28.0, 18.0, 36)
+	ArtAssetsScript.style_primary_button(share_button, is_night, 24.0, 18.0, 36)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 24.0, 16.0, BUTTON_CORNER_RADIUS)
+	ArtAssetsScript.style_secondary_button(freeze_buy_button, is_night, card_fill, 20.0, 14.0, BUTTON_CORNER_RADIUS)
 	var buy_alpha: float = 0.45 if freeze_buy_button.disabled else 1.0
 	_buy_row.modulate = Color(1.0, 1.0, 1.0, buy_alpha)
 

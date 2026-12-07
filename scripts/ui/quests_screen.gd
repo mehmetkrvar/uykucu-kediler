@@ -329,51 +329,44 @@ func _apply_palette() -> void:
 	var text_col: Color = _palette_color("text")
 	var grid_col: Color = _palette_color("grid")
 	var pos_col: Color = _palette_color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var on_accent: Color = bg_col if is_night else text_col
 
 	_background.color = bg_col
 	title_label.add_theme_color_override("font_color", text_col)
 	sub_label.add_theme_color_override("font_color", soft_text)
 	fish_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col)
-
-	var f_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-	_set_margins(f_style, 18.0, 12.0)
-	fish_counter.add_theme_stylebox_override("panel", f_style)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 18.0, 14.0, 26)
+	ArtAssetsScript.style_card_panel(fish_counter, is_night, card_fill, 18.0, 12.0, 24)
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
 	for r: Dictionary in _quest_refs:
 		var card: PanelContainer = r["card"] as PanelContainer
-		var c_fill: Color = grid_col.lightened(0.04) if is_night else bg_col.lightened(0.28)
-		var c_style: StyleBoxFlat = _make_box(c_fill, 26, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-		_set_margins(c_style, 20.0, 18.0)
-		card.add_theme_stylebox_override("panel", c_style)
+		ArtAssetsScript.style_card_panel(card, is_night, card_fill, 20.0, 18.0, 26)
 		var tier: int = int(r["tier"])
 		var tier_col: Color = _palette_blanket_color(1 if tier == 0 else (3 if tier == 1 else 2))
 		(r["tier_lbl"] as Label).add_theme_color_override("font_color", tier_col.darkened(0.32) if not is_night else tier_col)
 		(r["name_lbl"] as Label).add_theme_color_override("font_color", text_col)
 		(r["prog_lbl"] as Label).add_theme_color_override("font_color", soft_text)
 		var bar: _QuestBar = r["bar"] as _QuestBar
-		bar.track_color = bg_col if not is_night else bg_col.lightened(0.08)
+		bar.track_color = Color("#31294E") if is_night else Color("#FFF3E0")
+		bar.border_color = border_col
 		bar.fill_color = pos_col
 		bar.queue_redraw()
 		var btn: Button = r["btn"] as Button
 		if bool(r["ready"]):
-			_apply_button_palette(btn, pos_col, pos_col.darkened(0.12), on_accent, shadow_col)
+			ArtAssetsScript.style_primary_button(btn, is_night, 18.0, 12.0, 24)
 		else:
-			_apply_button_palette(btn, grid_col, border_col, text_col, Color(0, 0, 0, 0))
+			ArtAssetsScript.style_secondary_button(btn, is_night, Color("#463C6A") if is_night else Color("#FFF3E0"), 18.0, 12.0, 24)
 
-	var b_fill: Color = _palette_blanket_color(4).lerp(grid_col, 0.55 if is_night else 0.45)
-	var b_style: StyleBoxFlat = _make_box(b_fill, 28, border_col, 2, shadow_col, 8, Vector2(0.0, 4.0))
-	_set_margins(b_style, 22.0, 20.0)
-	bonus_card.add_theme_stylebox_override("panel", b_style)
+	var b_fill: Color = Color("#463E74") if is_night else Color("#FFF4DE")
+	ArtAssetsScript.style_card_panel(bonus_card, is_night, b_fill, 22.0, 20.0, 28)
 	bonus_title_label.add_theme_color_override("font_color", text_col)
 	bonus_progress_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(bonus_button, pos_col, pos_col.darkened(0.12), on_accent, shadow_col)
+	ArtAssetsScript.style_primary_button(bonus_button, is_night, 22.0, 14.0, 28)
 
 
 func _on_back_pressed() -> void:
@@ -515,7 +508,8 @@ func _format_tr(k: String, v: int) -> String:
 
 class _QuestBar extends Control:
 	var ratio: float = 0.0
-	var track_color: Color = Color("#F3E3CC")
+	var track_color: Color = Color("#FFF3E0")
+	var border_color: Color = Color("#4A3B32")
 	var fill_color: Color = Color("#7BC47F")
 
 	func _draw() -> void:
@@ -525,10 +519,14 @@ class _QuestBar extends Control:
 		var sb: StyleBoxFlat = StyleBoxFlat.new()
 		sb.bg_color = track_color
 		sb.set_corner_radius_all(int(r.size.y * 0.5))
+		sb.set_border_width_all(2)
+		sb.border_color = border_color
 		draw_style_box(sb, r)
-		var fw: float = clampf(ratio, 0.0, 1.0) * r.size.x
+		var inset: float = 3.0
+		var inner_h: float = maxf(2.0, r.size.y - inset * 2.0)
+		var fw: float = clampf(ratio, 0.0, 1.0) * maxf(0.0, r.size.x - inset * 2.0)
 		if fw > 2.0:
 			var fb: StyleBoxFlat = StyleBoxFlat.new()
 			fb.bg_color = fill_color
-			fb.set_corner_radius_all(int(r.size.y * 0.5))
-			draw_style_box(fb, Rect2(Vector2.ZERO, Vector2(maxf(fw, r.size.y), r.size.y)))
+			fb.set_corner_radius_all(int(inner_h * 0.5))
+			draw_style_box(fb, Rect2(Vector2(inset, inset), Vector2(maxf(fw, inner_h), inner_h)))

@@ -834,26 +834,21 @@ func _apply_palette() -> void:
 	var grid_col: Color = _palette_color("grid")
 	var positive_col: Color = _palette_color("positive")
 	var lamp_col: Color = PaletteScript.NIGHT["lamp"] as Color
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var btn_on_accent_text: Color = bg_col if is_night else text_col
+	var btn_on_accent_text: Color = Color("#2C241E")
 
 	_background.color = bg_col
 	title_label.add_theme_color_override("font_color", text_col)
 	progress_label.add_theme_color_override("font_color", text_col)
 	shard_label.add_theme_color_override("font_color", text_col)
 
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 20.0)
-
-	var pill_style: StyleBoxFlat = _make_box(grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 5, Vector2(0.0, 2.0))
-	_set_margins(pill_style, 16.0, 10.0)
-	progress_pill.add_theme_stylebox_override("panel", pill_style)
-
-	var shard_fill: Color = _palette_blanket_color(4).lerp(grid_col, 0.55 if is_night else 0.45)
-	var shard_style: StyleBoxFlat = _make_box(shard_fill, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 5, Vector2(0.0, 2.0))
-	_set_margins(shard_style, 16.0, 10.0)
-	shard_pill.add_theme_stylebox_override("panel", shard_style)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 20.0, 14.0, BUTTON_CORNER_RADIUS)
+	ArtAssetsScript.style_card_panel(progress_pill, is_night, card_fill, 16.0, 10.0, PILL_CORNER_RADIUS)
+	var shard_fill: Color = Color("#463E74") if is_night else Color("#FFF4DE")
+	ArtAssetsScript.style_card_panel(shard_pill, is_night, shard_fill, 16.0, 10.0, PILL_CORNER_RADIUS)
 
 	var paw: _PawBadge = _progress_paw as _PawBadge
 	if paw != null:
@@ -881,9 +876,9 @@ func _apply_palette() -> void:
 		var active: bool = (rarity == active_filter)
 		if active:
 			var accent: Color = _rarity_color(rarity)
-			_apply_button_palette(btn, accent, accent.darkened(0.14), btn_on_accent_text, shadow_col, 8.0, 20, 10.0)
+			_apply_button_palette(btn, accent, border_col, btn_on_accent_text, shadow_col, 8.0, 20, 10.0)
 		else:
-			_apply_button_palette(btn, grid_col, border_col, soft_text, Color(0, 0, 0, 0), 8.0, 20, 10.0)
+			_apply_button_palette(btn, card_fill, border_col, text_col, Color(0, 0, 0, 0), 8.0, 20, 10.0)
 
 	# Tiles.
 	var gold_border: Color = lamp_col if is_night else Color("#E0A834")
@@ -894,15 +889,15 @@ func _apply_palette() -> void:
 		var rarity: int = int(refs["rarity"])
 		var unlocked: bool = bool(refs["unlocked"])
 		var golden: bool = bool(refs["golden"])
-		var card_fill: Color
+		var tile_fill: Color
 		if unlocked:
-			card_fill = grid_col.lightened(0.06) if is_night else bg_col.lightened(0.32)
+			tile_fill = card_fill
 		else:
-			card_fill = grid_col.darkened(0.08) if is_night else grid_col.lerp(bg_col, 0.35)
-		var tile_border: Color = gold_border if golden else (_rarity_color(rarity).darkened(0.08) if unlocked else border_col)
-		var bw: int = 3 if golden else 2
-		var nbox: StyleBoxFlat = _make_box(card_fill, TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 6 if unlocked else 2, Vector2(0.0, 3.0))
-		var pbox: StyleBoxFlat = _make_box(card_fill.darkened(0.06), TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 2, Vector2(0.0, 1.0))
+			tile_fill = Color("#31294E") if is_night else Color("#F5E7D2")
+		var tile_border: Color = gold_border if golden else border_col
+		var bw: int = 3
+		var nbox: StyleBoxFlat = _make_box(tile_fill, TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 6 if unlocked else 2, Vector2(0.0, 3.0))
+		var pbox: StyleBoxFlat = _make_box(tile_fill.darkened(0.06), TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 2, Vector2(0.0, 1.0))
 		tile.add_theme_stylebox_override("normal", nbox)
 		tile.add_theme_stylebox_override("hover", nbox)
 		tile.add_theme_stylebox_override("pressed", pbox)
@@ -912,11 +907,11 @@ func _apply_palette() -> void:
 		(refs["name"] as Label).add_theme_color_override("font_color", text_col if unlocked else soft_text)
 		var pip: _DotMark = refs["pip"] as _DotMark
 		pip.color = _rarity_color(rarity)
-		pip.rim = card_fill
+		pip.rim = tile_fill
 		pip.queue_redraw()
 		var udot: _DotMark = refs["unseen"] as _DotMark
 		udot.color = unseen_col
-		udot.rim = card_fill
+		udot.rim = tile_fill
 		udot.queue_redraw()
 		var gstar: _StarGlyph = refs["gold_star"] as _StarGlyph
 		gstar.color = gold_border
@@ -950,13 +945,11 @@ func _apply_detail_palette(
 	else:
 		detail_backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.48)
 
-	var paper: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col.lightened(0.28)
-	var card_style: StyleBoxFlat = _make_box(paper, CARD_CORNER_RADIUS, border_col, 2, shadow_col, 14, Vector2(0.0, 6.0))
-	_set_margins(card_style, 26.0, 24.0)
-	detail_card.add_theme_stylebox_override("panel", card_style)
+	var paper: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	ArtAssetsScript.style_card_panel(detail_card, is_night, paper, 26.0, 24.0, CARD_CORNER_RADIUS)
 
-	var inset_fill: Color = grid_col.darkened(0.05) if is_night else grid_col.lerp(bg_col, 0.35)
-	var inset_style: StyleBoxFlat = _make_box(inset_fill, 20, border_col, 1, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	var inset_fill: Color = Color("#31294E") if is_night else Color("#FFF3E0")
+	var inset_style: StyleBoxFlat = _make_box(inset_fill, 20, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
 	_set_margins(inset_style, 18.0, 14.0)
 	detail_info_card.add_theme_stylebox_override("panel", inset_style)
 	detail_fact_card.add_theme_stylebox_override("panel", inset_style.duplicate() as StyleBoxFlat)
@@ -992,9 +985,9 @@ func _apply_detail_palette(
 		hearts.empty_color = inset_fill.lerp(text_col, 0.22)
 		hearts.queue_redraw()
 
-	var btn_text: Color = bg_col if is_night else text_col
-	_apply_button_palette(detail_golden_button, gold_col, gold_col.darkened(0.16), btn_text, shadow_col, 20.0)
-	_apply_button_palette(detail_close_button, positive_col, positive_col.darkened(0.12), btn_text, shadow_col, 24.0)
+	var btn_text: Color = Color("#2C241E")
+	_apply_button_palette(detail_golden_button, gold_col, border_col, btn_text, shadow_col, 20.0)
+	ArtAssetsScript.style_primary_button(detail_close_button, is_night, 24.0, 16.0, BUTTON_CORNER_RADIUS)
 
 
 func _rarity_color(rarity: int) -> Color:
@@ -1022,11 +1015,11 @@ func _apply_button_palette(
 	radius: int = BUTTON_CORNER_RADIUS,
 	margin_y: float = 16.0
 ) -> void:
-	var nbox: StyleBoxFlat = _make_box(fill, radius, border, 2, shadow_color, 6, Vector2(0.0, 3.0))
+	var nbox: StyleBoxFlat = _make_box(fill, radius, border, 3, shadow_color, 6, Vector2(0.0, 3.0))
 	_set_margins(nbox, margin_x, margin_y)
-	var pbox: StyleBoxFlat = _make_box(fill.darkened(0.08), radius, border.darkened(0.10), 2, shadow_color, 2, Vector2(0.0, 1.0))
+	var pbox: StyleBoxFlat = _make_box(fill.darkened(0.08), radius, border, 3, shadow_color, 2, Vector2(0.0, 1.0))
 	_set_margins(pbox, margin_x, margin_y)
-	var dbox: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.48), radius, Color(border.r, border.g, border.b, 0.48), 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	var dbox: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.48), radius, Color(border.r, border.g, border.b, 0.48), 3, Color(0, 0, 0, 0), 0, Vector2.ZERO)
 	_set_margins(dbox, margin_x, margin_y)
 	button.add_theme_stylebox_override("normal", nbox)
 	button.add_theme_stylebox_override("hover", nbox)

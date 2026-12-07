@@ -373,22 +373,9 @@ func _apply_palette() -> void:
 			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.46)
 
 	if card != null:
-		var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
-		var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
-		var card_box: StyleBoxFlat = _make_rounded_box(
-			card_fill,
-			CARD_CORNER_RADIUS,
-			border_col,
-			2,
-			card_shadow,
-			18,
-			Vector2(0.0, 8.0)
+		ArtAssetsScript.style_card_panel(
+			card, is_night, Color("#3C335C") if is_night else Color("#FFF9EE"), 28.0, 28.0, CARD_CORNER_RADIUS
 		)
-		card_box.content_margin_left = 28.0
-		card_box.content_margin_top = 28.0
-		card_box.content_margin_right = 28.0
-		card_box.content_margin_bottom = 28.0
-		card.add_theme_stylebox_override("panel", card_box)
 
 	if title_label != null:
 		title_label.add_theme_color_override("font_color", text_col)
@@ -398,15 +385,7 @@ func _apply_palette() -> void:
 		text_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.88))
 
 	if ok_button != null:
-		var btn_text_col: Color = bg_col if is_night else text_col
-		_apply_button_palette(
-			ok_button,
-			positive_col,
-			positive_col.darkened(0.12),
-			btn_text_col,
-			shadow_col,
-			28.0
-		)
+		ArtAssetsScript.style_primary_button(ok_button, is_night, 28.0, 18.0, 34)
 
 	if _illustration != null:
 		var ink_col: Color = PaletteScript.DAY["text"]

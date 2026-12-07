@@ -278,19 +278,6 @@ def build_icons_and_logos():
     mono_out.paste(mono_im, ((432 - mono_im.width) // 2, (432 - mono_im.height) // 2), mono_im)
     save_png(mono_out, os.path.join(ICON, "adaptive_mono_432.png"))
 
-    # Boot Splash (720x1280): bilingual textless cozy cream (#FFF6EC) with fairy lights + sleeping cats + moon
-    ls = load_rgb("01_ikon_logo_ve_giris_ekranlari/loading_screen_tr.jpg")  # 768x1376
-    splash = Image.new("RGB", (720, 1280), (255, 246, 236))
-    # Top fairy lights strip (y 0..145)
-    lights = extract_box(ls, (0, 0, 768, 150), tol_hard=14, tol_soft=36, trim=False)
-    lights = lights.resize((720, int(round(150 * 720 / 768.0))), Image.LANCZOS)
-    splash.paste(lights, (0, 0), lights)
-    # Center sleeping tabby + Pamuk + moon + Zzz (y 450..1085)
-    cats_hero = extract_box(ls, (20, 455, 748, 1095), tol_hard=14, tol_soft=38, trim=True)
-    cats_hero.thumbnail((640, 640), Image.LANCZOS)
-    splash.paste(cats_hero, ((720 - cats_hero.width) // 2, (1280 - cats_hero.height) // 2 - 20), cats_hero)
-    save_png(splash, os.path.join(ICON, "splash.png"))
-
     # Logos TR and EN (transparent PNGs — both Day dark-brown AND Night light-cream variants!)
     logos = load_rgb("01_ikon_logo_ve_giris_ekranlari/game_logos_tr_en.jpg")
     logo_tr = extract_box(logos, (80, 110, 1190, 395), tol_hard=16, tol_soft=44, punch_holes=True, hole_tol=18, trim=True)
@@ -337,7 +324,6 @@ def build_icons_and_logos():
         (os.path.join(ICON, "adaptive_bg_432.png"), "adaptive_bg"),
         (os.path.join(ICON, "adaptive_fg_432.png"), "adaptive_fg"),
         (os.path.join(ICON, "adaptive_mono_432.png"), "adaptive_mono"),
-        (os.path.join(ICON, "splash.png"), "splash"),
         (os.path.join(ART, "logos", "logo_tr.png"), "logo_tr"),
         (os.path.join(ART, "logos", "logo_tr_night.png"), "logo_tr_night"),
         (os.path.join(ART, "logos", "logo_en.png"), "logo_en"),

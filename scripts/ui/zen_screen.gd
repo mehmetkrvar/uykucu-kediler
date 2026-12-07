@@ -353,12 +353,12 @@ func _apply_palette() -> void:
 	var is_night: bool = _is_night_mode()
 	var bg_col: Color = _palette_color("bg")
 	var text_col: Color = _palette_color("text")
-	var grid_col: Color = _palette_color("grid")
-	var pos_col: Color = _palette_color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var idle_fill: Color = Color("#463C6A") if is_night else Color("#FFF3E0")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var on_accent: Color = bg_col if is_night else text_col
+	var on_accent: Color = Color("#2C241E")
 
 	_background.color = bg_col
 	title_label.add_theme_color_override("font_color", text_col)
@@ -366,21 +366,12 @@ func _apply_palette() -> void:
 	solved_label.add_theme_color_override("font_color", text_col)
 	locked_label.add_theme_color_override("font_color", text_col)
 	tier_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col)
-
-	var p_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-	_set_margins(p_style, 18.0, 12.0)
-	solved_pill.add_theme_stylebox_override("panel", p_style)
-
-	var card_fill: Color = grid_col.lightened(0.04) if is_night else bg_col.lightened(0.28)
-	var l_style: StyleBoxFlat = _make_box(card_fill, 26, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	_set_margins(l_style, 26.0, 28.0)
-	locked_card.add_theme_stylebox_override("panel", l_style)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 18.0, 14.0, 26)
+	ArtAssetsScript.style_card_panel(solved_pill, is_night, card_fill, 18.0, 12.0, 24)
+	ArtAssetsScript.style_card_panel(locked_card, is_night, card_fill, 26.0, 28.0, 26)
 
 	for c: PanelContainer in _section_cards:
-		var cs: StyleBoxFlat = _make_box(card_fill, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-		_set_margins(cs, 18.0, 16.0)
-		c.add_theme_stylebox_override("panel", cs)
+		ArtAssetsScript.style_card_panel(c, is_night, card_fill, 18.0, 16.0, 24)
 	for lbl: Label in _section_titles:
 		lbl.add_theme_color_override("font_color", text_col)
 
@@ -389,26 +380,26 @@ func _apply_palette() -> void:
 	for i: int in range(ZenModeScript.SIZE_PRESETS.size()):
 		var sz: Vector2i = ZenModeScript.SIZE_PRESETS[i]
 		var active: bool = (sz.x == cur_w and sz.y == cur_h)
-		_apply_button_palette(size_buttons[i], _palette_blanket_color(1) if active else grid_col,
-			border_col, on_accent if active else soft_text, Color(0, 0, 0, 0), 16, 8.0)
+		_apply_button_palette(size_buttons[i], _palette_blanket_color(1) if active else idle_fill,
+			border_col, on_accent if active else text_col, Color(0, 0, 0, 0), 16, 8.0)
 
-	_apply_button_palette(tier_minus_button, grid_col, border_col, text_col, shadow_col, 20, 8.0)
-	_apply_button_palette(tier_plus_button, grid_col, border_col, text_col, shadow_col, 20, 8.0)
+	_apply_button_palette(tier_minus_button, idle_fill, border_col, text_col, shadow_col, 20, 8.0)
+	_apply_button_palette(tier_plus_button, idle_fill, border_col, text_col, shadow_col, 20, 8.0)
 
 	var active_kinds: Array = config["kinds"] as Array
 	for k: String in ZenModeScript.ALLOWED_KINDS:
 		var active: bool = active_kinds.has(k)
-		_apply_button_palette(kind_buttons[k] as Button, _palette_blanket_color(3) if active else grid_col,
-			border_col, on_accent if active else soft_text, Color(0, 0, 0, 0), 16, 8.0)
+		_apply_button_palette(kind_buttons[k] as Button, _palette_blanket_color(3) if active else idle_fill,
+			border_col, on_accent if active else text_col, Color(0, 0, 0, 0), 16, 8.0)
 
 	var cur_shape: String = str(config["shape"])
 	for sn_v: Variant in shape_buttons.keys():
 		var sn: String = str(sn_v)
 		var active: bool = (sn == cur_shape)
-		_apply_button_palette(shape_buttons[sn] as Button, _palette_blanket_color(2) if active else grid_col,
-			border_col, on_accent if active else soft_text, Color(0, 0, 0, 0), 16, 8.0)
+		_apply_button_palette(shape_buttons[sn] as Button, _palette_blanket_color(2) if active else idle_fill,
+			border_col, on_accent if active else text_col, Color(0, 0, 0, 0), 16, 8.0)
 
-	_apply_button_palette(play_button, pos_col, pos_col.darkened(0.12), on_accent, shadow_col)
+	ArtAssetsScript.style_primary_button(play_button, is_night, 24.0, 16.0, 32)
 
 
 func _on_back_pressed() -> void:

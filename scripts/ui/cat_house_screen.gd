@@ -981,14 +981,15 @@ func _apply_palette() -> void:
 	var text_col: Color = _palette_color("text")
 	var grid_col: Color = _palette_color("grid")
 	var positive_col: Color = _palette_color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var on_accent: Color = bg_col if is_night else text_col
+	var on_accent: Color = Color("#2C241E")
 
 	_background.color = bg_col
 	fish_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 14.0)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 14.0, 12.0, 24)
 	_apply_button_palette(comfort_button, _palette_blanket_color(0), border_col, on_accent, shadow_col, 14.0)
 	_apply_button_palette(photo_button, _palette_blanket_color(3), border_col, on_accent, shadow_col, 14.0)
 
@@ -998,9 +999,7 @@ func _apply_palette() -> void:
 		dot.rim = bg_col
 		dot.queue_redraw()
 
-	var f_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-	_set_margins(f_style, 16.0, 10.0)
-	fish_counter.add_theme_stylebox_override("panel", f_style)
+	ArtAssetsScript.style_card_panel(fish_counter, is_night, card_fill, 16.0, 10.0, 24)
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
@@ -1008,25 +1007,23 @@ func _apply_palette() -> void:
 	for rid: String in CatalogScript.ROOM_ORDER:
 		var btn: Button = room_tab_buttons[rid] as Button
 		if rid == active_room:
-			_apply_button_palette(btn, positive_col, positive_col.darkened(0.12), on_accent, shadow_col, 12.0, 22, 10.0)
+			_apply_button_palette(btn, Color("#D68E6F") if is_night else Color("#F5A582"), border_col, on_accent, shadow_col, 12.0, 22, 10.0)
 		else:
-			_apply_button_palette(btn, grid_col, border_col, soft_text, Color(0, 0, 0, 0), 12.0, 22, 10.0)
+			_apply_button_palette(btn, card_fill, border_col, text_col, Color(0, 0, 0, 0), 12.0, 22, 10.0)
 
-	var frame_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 3, shadow_col, 8, Vector2(0.0, 4.0))
+	var frame_style: StyleBoxFlat = _make_box(card_fill, 24, border_col, 3, shadow_col, 8, Vector2(0.0, 4.0))
 	room_frame.add_theme_stylebox_override("panel", frame_style)
 
-	var lock_style: StyleBoxFlat = _make_box(bg_col.lerp(grid_col, 0.55), 22, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
-	_set_margins(lock_style, 24.0, 24.0)
-	bedroom_lock_overlay.add_theme_stylebox_override("panel", lock_style)
+	ArtAssetsScript.style_card_panel(bedroom_lock_overlay, is_night, card_fill, 24.0, 24.0, 22)
 	bedroom_lock_label.add_theme_color_override("font_color", text_col)
 	_apply_button_palette(buy_bedroom_button, _palette_blanket_color(4), border_col, on_accent, shadow_col, 20.0)
 
 	# Mode buttons.
 	var furn_active: bool = (active_mode == PanelMode.FURNITURE)
-	_apply_button_palette(mode_furniture_button, _palette_blanket_color(1) if furn_active else grid_col,
-		border_col, on_accent if furn_active else soft_text, shadow_col if furn_active else Color(0, 0, 0, 0), 12.0, 20, 8.0)
-	_apply_button_palette(mode_cats_button, _palette_blanket_color(5) if not furn_active else grid_col,
-		border_col, on_accent if not furn_active else soft_text, shadow_col if not furn_active else Color(0, 0, 0, 0), 12.0, 20, 8.0)
+	_apply_button_palette(mode_furniture_button, _palette_blanket_color(1) if furn_active else card_fill,
+		border_col, on_accent if furn_active else text_col, shadow_col if furn_active else Color(0, 0, 0, 0), 12.0, 20, 8.0)
+	_apply_button_palette(mode_cats_button, _palette_blanket_color(5) if not furn_active else card_fill,
+		border_col, on_accent if not furn_active else text_col, shadow_col if not furn_active else Color(0, 0, 0, 0), 12.0, 20, 8.0)
 
 	# Slot buttons.
 	for slot: String in CatalogScript.SLOTS:
@@ -1035,33 +1032,30 @@ func _apply_palette() -> void:
 		if active:
 			_apply_button_palette(sbtn, _palette_blanket_color(2), border_col, on_accent, shadow_col, 12.0, 18, 6.0)
 		else:
-			_apply_button_palette(sbtn, grid_col, border_col, soft_text, Color(0, 0, 0, 0), 12.0, 18, 6.0)
+			_apply_button_palette(sbtn, card_fill, border_col, text_col, Color(0, 0, 0, 0), 12.0, 18, 6.0)
 
 	# Furniture option cards.
 	for iid_v: Variant in _option_refs.keys():
 		var r: Dictionary = _option_refs[iid_v] as Dictionary
 		var btn: Button = r["btn"] as Button
 		var is_eq: bool = bool(r["equipped"])
-		var fill: Color = positive_col.lerp(bg_col, 0.65) if is_eq else (grid_col.lightened(0.06) if is_night else bg_col.lightened(0.28))
-		var b_col: Color = positive_col if is_eq else border_col
-		_apply_button_palette(btn, fill, b_col, text_col, shadow_col, 10.0, 20, 8.0)
+		var fill: Color = (Color("#345047") if is_night else Color("#E4F6E6")) if is_eq else card_fill
+		_apply_button_palette(btn, fill, border_col, text_col, shadow_col, 10.0, 20, 8.0)
 		(r["name"] as Label).add_theme_color_override("font_color", text_col)
 		(r["comf"] as Label).add_theme_color_override("font_color", soft_text)
 		(r["status"] as Label).add_theme_color_override("font_color", positive_col.darkened(0.25 if not is_night else 0.0) if is_eq else text_col)
 
 	# Cats picker cards.
-	var empty_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-	_set_margins(empty_style, 24.0, 24.0)
-	cats_empty_card.add_theme_stylebox_override("panel", empty_style)
+	ArtAssetsScript.style_card_panel(cats_empty_card, is_night, card_fill, 24.0, 24.0, 24)
 	cats_empty_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(cats_open_album_button, positive_col, positive_col.darkened(0.12), on_accent, shadow_col, 20.0)
+	ArtAssetsScript.style_primary_button(cats_open_album_button, is_night, 20.0, 14.0, 24)
 
 	for cid_v: Variant in _cat_refs.keys():
 		var cr: Dictionary = _cat_refs[cid_v] as Dictionary
 		var cbtn: Button = cr["btn"] as Button
 		var in_this: bool = bool(cr["in_this"])
-		var fill: Color = positive_col.lerp(bg_col, 0.62) if in_this else (grid_col.lightened(0.05) if is_night else bg_col.lightened(0.28))
-		_apply_button_palette(cbtn, fill, positive_col if in_this else border_col, text_col, shadow_col, 6.0, 20, 6.0)
+		var fill: Color = (Color("#345047") if is_night else Color("#E4F6E6")) if in_this else card_fill
+		_apply_button_palette(cbtn, fill, border_col, text_col, shadow_col, 6.0, 20, 6.0)
 		(cr["name"] as Label).add_theme_color_override("font_color", text_col)
 		(cr["badge"] as Label).add_theme_color_override("font_color", soft_text)
 
@@ -1072,9 +1066,9 @@ func _apply_palette() -> void:
 		if f == cur_f:
 			_apply_button_palette(fb, _palette_blanket_color(4), border_col, on_accent, shadow_col, 8.0, 18, 8.0)
 		else:
-			_apply_button_palette(fb, grid_col, border_col, soft_text, Color(0, 0, 0, 0), 8.0, 18, 8.0)
-	_apply_button_palette(exit_photo_button, grid_col, border_col, text_col, shadow_col, 16.0)
-	_apply_button_palette(snap_button, positive_col, positive_col.darkened(0.12), on_accent, shadow_col, 20.0)
+			_apply_button_palette(fb, card_fill, border_col, text_col, Color(0, 0, 0, 0), 8.0, 18, 8.0)
+	ArtAssetsScript.style_secondary_button(exit_photo_button, is_night, card_fill, 16.0, 14.0, 24)
+	ArtAssetsScript.style_primary_button(snap_button, is_night, 20.0, 14.0, 24)
 
 	# Comfort modal.
 	if is_night:
@@ -1082,15 +1076,12 @@ func _apply_palette() -> void:
 		comfort_backdrop.color = Color(nd.r, nd.g, nd.b, 0.72)
 	else:
 		comfort_backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.48)
-	var paper: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col.lightened(0.28)
-	var c_style: StyleBoxFlat = _make_box(paper, 28, border_col, 2, shadow_col, 14, Vector2(0.0, 6.0))
-	_set_margins(c_style, 26.0, 24.0)
-	comfort_card.add_theme_stylebox_override("panel", c_style)
+	ArtAssetsScript.style_card_panel(comfort_card, is_night, card_fill, 26.0, 24.0, 28)
 	for lbl: Label in [comfort_modal_title, comfort_score_label, comfort_milestones_label]:
 		lbl.add_theme_color_override("font_color", text_col)
 	comfort_breakdown_label.add_theme_color_override("font_color", soft_text)
 	_apply_button_palette(claim_bonus_button, _palette_blanket_color(4), border_col, on_accent, shadow_col, 18.0)
-	_apply_button_palette(comfort_close_button, positive_col, positive_col.darkened(0.12), on_accent, shadow_col, 18.0)
+	ArtAssetsScript.style_primary_button(comfort_close_button, is_night, 18.0, 14.0, 24)
 
 	var t_style: StyleBoxFlat = _make_box(text_col, 20, border_col, 1, shadow_col, 6, Vector2(0.0, 3.0))
 	_set_margins(t_style, 22.0, 12.0)
@@ -1108,11 +1099,11 @@ func _apply_button_palette(
 	radius: int = 24,
 	margin_y: float = 12.0
 ) -> void:
-	var nbox: StyleBoxFlat = _make_box(fill, radius, border, 2, shadow_color, 5, Vector2(0.0, 3.0))
+	var nbox: StyleBoxFlat = _make_box(fill, radius, border, 3, shadow_color, 5, Vector2(0.0, 3.0))
 	_set_margins(nbox, margin_x, margin_y)
-	var pbox: StyleBoxFlat = _make_box(fill.darkened(0.08), radius, border.darkened(0.1), 2, shadow_color, 2, Vector2(0.0, 1.0))
+	var pbox: StyleBoxFlat = _make_box(fill.darkened(0.08), radius, border, 3, shadow_color, 2, Vector2(0.0, 1.0))
 	_set_margins(pbox, margin_x, margin_y)
-	var dbox: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.50), radius, Color(border.r, border.g, border.b, 0.50), 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	var dbox: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.50), radius, Color(border.r, border.g, border.b, 0.50), 3, Color(0, 0, 0, 0), 0, Vector2.ZERO)
 	_set_margins(dbox, margin_x, margin_y)
 	button.add_theme_stylebox_override("normal", nbox)
 	button.add_theme_stylebox_override("hover", nbox)

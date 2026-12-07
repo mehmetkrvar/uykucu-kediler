@@ -206,6 +206,15 @@ static func good_night_bg() -> Texture2D:
 	return tex("screens/good_night_bg.jpg")
 
 
+static func loading_bg(locale: String) -> Texture2D:
+	var lang: String = "tr" if locale.to_lower().begins_with("tr") else "en"
+	return tex("screens/loading_bg_%s.jpg" % lang)
+
+
+static func loading_kitten() -> Texture2D:
+	return tex("screens/loading_kitten.png")
+
+
 ## Draws a texture centered inside `rect` preserving its aspect ratio. Returns the destination rect.
 static func draw_contain(
 	canvas: CanvasItem,
@@ -344,6 +353,128 @@ static func apply_button_icon(btn: Button, texture: Texture2D, max_px: int = 28,
 	btn.add_theme_color_override("icon_hover_pressed_color", Color(0.95, 0.95, 0.95, 1.0))
 	btn.add_theme_color_override("icon_focus_color", Color.WHITE)
 	btn.add_theme_color_override("icon_disabled_color", Color(1.0, 1.0, 1.0, 0.45))
+
+
+## Storybook outline color matching the illustrated UI kit (espresso in Day, deep indigo or cream in Night).
+static func outline_color(is_night: bool, light_rim: bool = false) -> Color:
+	if is_night:
+		return Color("#E9DEC9") if light_rim else Color("#19132B")
+	return Color("#4A3B32")
+
+
+## Builds a hand-drawn storybook rounded StyleBoxFlat with crisp bold outline and warm drop bevel.
+static func make_storybook_box(
+	fill: Color,
+	border: Color,
+	radius: int = 28,
+	border_w: int = 3,
+	shadow_col: Color = Color(0.29, 0.23, 0.20, 0.22),
+	shadow_sz: int = 6,
+	shadow_off: Vector2 = Vector2(0.0, 4.0),
+	mx: float = 20.0,
+	my: float = 16.0
+) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = fill
+	box.set_corner_radius_all(radius)
+	box.corner_detail = 12
+	box.anti_aliasing = true
+	box.anti_aliasing_size = 1.0
+	box.set_border_width_all(border_w)
+	box.border_color = border
+	box.shadow_color = shadow_col
+	box.shadow_size = shadow_sz
+	box.shadow_offset = shadow_off
+	box.content_margin_left = mx
+	box.content_margin_right = mx
+	box.content_margin_top = my
+	box.content_margin_bottom = my
+	return box
+
+
+## Applies the warm peach-coral primary button style (matching main_menu_day & result_card mockups).
+static func style_primary_button(
+	btn: Button,
+	is_night: bool,
+	margin_x: float = 26.0,
+	margin_y: float = 18.0,
+	radius: int = 36
+) -> void:
+	if btn == null:
+		return
+	var fill: Color = Color("#D68E6F") if is_night else Color("#F5A582")
+	var border: Color = outline_color(is_night, false)
+	var text_col: Color = Color("#231B36") if is_night else Color("#4A3B32")
+	var sh: Color = Color(0.06, 0.04, 0.14, 0.42) if is_night else Color(0.29, 0.23, 0.20, 0.26)
+	var nbox: StyleBoxFlat = make_storybook_box(fill, border, radius, 3, sh, 6, Vector2(0.0, 5.0), margin_x, margin_y)
+	var hbox: StyleBoxFlat = make_storybook_box(fill.lightened(0.05), border, radius, 3, sh, 7, Vector2(0.0, 5.0), margin_x, margin_y)
+	var pbox: StyleBoxFlat = make_storybook_box(fill.darkened(0.08), border, radius, 3, sh, 2, Vector2(0.0, 2.0), margin_x, margin_y)
+	var dbox: StyleBoxFlat = make_storybook_box(Color(fill.r, fill.g, fill.b, 0.50), Color(border.r, border.g, border.b, 0.45), radius, 3, Color(0, 0, 0, 0), 0, Vector2.ZERO, margin_x, margin_y)
+	btn.add_theme_stylebox_override("normal", nbox)
+	btn.add_theme_stylebox_override("hover", hbox)
+	btn.add_theme_stylebox_override("pressed", pbox)
+	btn.add_theme_stylebox_override("hover_pressed", pbox.duplicate() as StyleBoxFlat)
+	btn.add_theme_stylebox_override("disabled", dbox)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", text_col)
+	btn.add_theme_color_override("font_pressed_color", text_col.darkened(0.10))
+	btn.add_theme_color_override("font_hover_pressed_color", text_col.darkened(0.10))
+	btn.add_theme_color_override("font_focus_color", text_col)
+	btn.add_theme_color_override("font_disabled_color", Color(text_col.r, text_col.g, text_col.b, 0.48))
+
+
+## Applies the cozy cream / twilight-indigo storybook secondary button style with crisp 3px outline.
+static func style_secondary_button(
+	btn: Button,
+	is_night: bool,
+	fill_override: Color = Color(0, 0, 0, 0),
+	margin_x: float = 18.0,
+	margin_y: float = 14.0,
+	radius: int = 30,
+	light_rim_night: bool = false
+) -> void:
+	if btn == null:
+		return
+	var fill: Color = fill_override if fill_override.a > 0.01 else (Color("#423964") if is_night else Color("#FFF9EE"))
+	var border: Color = outline_color(is_night, light_rim_night)
+	var text_col: Color = (Color("#F3E8D8") if fill.get_luminance() < 0.48 else Color("#2A223D")) if is_night else Color("#4A3B32")
+	var sh: Color = Color(0.06, 0.04, 0.14, 0.36) if is_night else Color(0.29, 0.23, 0.20, 0.20)
+	var nbox: StyleBoxFlat = make_storybook_box(fill, border, radius, 3, sh, 5, Vector2(0.0, 4.0), margin_x, margin_y)
+	var hbox: StyleBoxFlat = make_storybook_box(fill.lightened(0.05), border, radius, 3, sh, 6, Vector2(0.0, 4.0), margin_x, margin_y)
+	var pbox: StyleBoxFlat = make_storybook_box(fill.darkened(0.07), border, radius, 3, sh, 2, Vector2(0.0, 1.0), margin_x, margin_y)
+	var dbox: StyleBoxFlat = make_storybook_box(Color(fill.r, fill.g, fill.b, 0.55), Color(border.r, border.g, border.b, 0.42), radius, 3, Color(0, 0, 0, 0), 0, Vector2.ZERO, margin_x, margin_y)
+	btn.add_theme_stylebox_override("normal", nbox)
+	btn.add_theme_stylebox_override("hover", hbox)
+	btn.add_theme_stylebox_override("pressed", pbox)
+	btn.add_theme_stylebox_override("hover_pressed", pbox.duplicate() as StyleBoxFlat)
+	btn.add_theme_stylebox_override("disabled", dbox)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", text_col)
+	btn.add_theme_color_override("font_pressed_color", text_col.darkened(0.10))
+	btn.add_theme_color_override("font_hover_pressed_color", text_col.darkened(0.10))
+	btn.add_theme_color_override("font_focus_color", text_col)
+	btn.add_theme_color_override("font_disabled_color", Color(text_col.r, text_col.g, text_col.b, 0.45))
+
+
+## Applies the cozy storybook card/panel style with crisp 3px outline & soft bevel shadow.
+static func style_card_panel(
+	panel: Control,
+	is_night: bool,
+	fill_override: Color = Color(0, 0, 0, 0),
+	mx: float = 20.0,
+	my: float = 18.0,
+	radius: int = 30,
+	light_rim_night: bool = false
+) -> void:
+	if panel == null:
+		return
+	var fill: Color = fill_override if fill_override.a > 0.01 else (Color("#3C335C") if is_night else Color("#FFF9EE"))
+	var border: Color = outline_color(is_night, light_rim_night)
+	var sh: Color = Color(0.06, 0.04, 0.14, 0.38) if is_night else Color(0.29, 0.23, 0.20, 0.18)
+	var box: StyleBoxFlat = make_storybook_box(fill, border, radius, 3, sh, 8, Vector2(0.0, 5.0), mx, my)
+	panel.add_theme_stylebox_override("panel", box)
 
 
 ## Helper to create an aspect-fitted TextureRect for UI buttons, headers, and cards.

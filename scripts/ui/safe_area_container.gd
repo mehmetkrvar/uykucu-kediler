@@ -79,24 +79,6 @@ func apply_safe_area() -> void:
 			top_margin += ceili(float(inset_top) * scale_y)
 			right_margin += ceili(float(inset_right) * scale_x)
 			bottom_margin += ceili(float(inset_bottom) * scale_y)
-		else:
-			var window_rect: Rect2i = Rect2i(
-				DisplayServer.window_get_position(),
-				DisplayServer.window_get_size()
-			)
-			if window_rect.has_area():
-				var clipped: Rect2i = safe_area.intersection(window_rect)
-				if clipped.has_area():
-					var scale_x: float = viewport_size.x / float(window_rect.size.x)
-					var scale_y: float = viewport_size.y / float(window_rect.size.y)
-					var inset_left: int = maxi(0, clipped.position.x - window_rect.position.x)
-					var inset_top: int = maxi(0, clipped.position.y - window_rect.position.y)
-					var inset_right: int = maxi(0, window_rect.end.x - clipped.end.x)
-					var inset_bottom: int = maxi(0, window_rect.end.y - clipped.end.y)
-					left_margin += ceili(float(inset_left) * scale_x)
-					top_margin += ceili(float(inset_top) * scale_y)
-					right_margin += ceili(float(inset_right) * scale_x)
-					bottom_margin += ceili(float(inset_bottom) * scale_y)
 
 	_set_margins(left_margin, top_margin, right_margin, bottom_margin)
 

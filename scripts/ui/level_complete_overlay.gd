@@ -33,7 +33,7 @@ const FISH_COUNTER_FONT_SIZE: int = 30
 const PERFECT_FONT_SIZE: int = 24
 const REWARD_FONT_SIZE: int = 34
 const BONUS_CHIP_FONT_SIZE: int = 22
-const MEDALLION_SIZE: Vector2 = Vector2(96.0, 96.0)
+const MEDALLION_SIZE: Vector2 = Vector2(136.0, 136.0)
 const PILL_FISH_SIZE: Vector2 = Vector2(36.0, 24.0)
 const REWARD_FISH_SIZE: Vector2 = Vector2(44.0, 30.0)
 const FLY_FISH_SIZE: Vector2 = Vector2(38.0, 24.0)
@@ -1089,10 +1089,8 @@ func _apply_palette() -> void:
 	var is_night: bool = _is_night_mode()
 	var bg_col: Color = _palette_color("bg")
 	var text_col: Color = _palette_color("text")
-	var grid_col: Color = _palette_color("grid")
 	var positive_col: Color = _palette_color("positive")
-	var border_col: Color = grid_col.lightened(0.16) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.16)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
 	var honey_col: Color = _palette_blanket_color(FishIconScript.BODY_BLANKET_INDEX)
 	var lamp_col: Color = _palette_color("lamp")
 
@@ -1104,31 +1102,22 @@ func _apply_palette() -> void:
 	if backdrop != null:
 		if is_night:
 			var night_dim: Color = bg_col.darkened(0.55)
-			backdrop.color = Color(night_dim.r, night_dim.g, night_dim.b, 0.64)
+			backdrop.color = Color(night_dim.r, night_dim.g, night_dim.b, 0.68)
 		else:
-			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.40)
+			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.42)
 
 	if card != null:
-		var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
-		var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
-		var card_box: StyleBoxFlat = _make_rounded_box(
-			card_fill,
-			CARD_CORNER_RADIUS,
-			border_col,
-			2,
-			card_shadow,
-			18,
-			Vector2(0.0, 8.0)
-		)
+		var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+		var card_shadow: Color = Color(0.06, 0.04, 0.14, 0.44) if is_night else Color(0.29, 0.23, 0.20, 0.24)
 		var pad_x: float = 20.0 if _current_card_width() < 400.0 else 30.0
-		card_box.content_margin_left = pad_x
-		card_box.content_margin_top = 30.0
-		card_box.content_margin_right = pad_x
-		card_box.content_margin_bottom = 28.0
+		var card_box: StyleBoxFlat = ArtAssetsScript.make_storybook_box(
+			card_fill, border_col, CARD_CORNER_RADIUS, 3, card_shadow, 16, Vector2(0.0, 8.0), pad_x, 28.0
+		)
+		card_box.content_margin_top = 26.0
 		card.add_theme_stylebox_override("panel", card_box)
 
 	if _medallion != null:
-		var halo_col: Color = Color(positive_col.r, positive_col.g, positive_col.b, 0.24 if is_night else 0.22)
+		var halo_col: Color = Color(honey_col.r, honey_col.g, honey_col.b, 0.26 if is_night else 0.24)
 		var fur_col: Color = _palette_blanket_color(4)
 		var cheek_col: Color = _palette_blanket_color(5)
 		var face_ink: Color = bg_col if is_night else text_col
@@ -1160,12 +1149,12 @@ func _apply_palette() -> void:
 		perfect_label.add_theme_color_override("font_color", perfect_text_col)
 
 	if _reward_row_box != null:
-		var reward_fill: Color = grid_col.lerp(bg_col, 0.25) if is_night else grid_col.lerp(bg_col, 0.42)
+		var reward_fill: Color = Color("#31294E") if is_night else Color("#FFF3E0")
 		var reward_box: StyleBoxFlat = _make_rounded_box(
 			reward_fill,
 			REWARD_BOX_CORNER_RADIUS,
 			border_col,
-			2,
+			3,
 			Color(0.0, 0.0, 0.0, 0.0),
 			0,
 			Vector2.ZERO
@@ -1185,7 +1174,7 @@ func _apply_palette() -> void:
 		var chip_box: StyleBoxFlat = _make_rounded_box(
 			honey_col,
 			CHIP_CORNER_RADIUS,
-			honey_col.darkened(0.14),
+			border_col,
 			2,
 			Color(0.0, 0.0, 0.0, 0.0),
 			0,
@@ -1198,26 +1187,13 @@ func _apply_palette() -> void:
 		_perfect_bonus_chip.add_theme_stylebox_override("panel", chip_box)
 
 	if _perfect_bonus_label != null:
-		var chip_text_col: Color = bg_col if is_night else text_col
+		var chip_text_col: Color = Color("#3B2D24")
 		_perfect_bonus_label.add_theme_color_override("font_color", chip_text_col)
 
 	if _fish_pill != null:
-		var pill_fill: Color = bg_col.lerp(grid_col, 0.40) if is_night else bg_col
-		var pill_shadow: Color = Color(0.0, 0.0, 0.0, 0.34) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.20)
-		var pill_box: StyleBoxFlat = _make_rounded_box(
-			pill_fill,
-			PILL_CORNER_RADIUS,
-			border_col,
-			2,
-			pill_shadow,
-			8,
-			Vector2(0.0, 4.0)
+		ArtAssetsScript.style_card_panel(
+			_fish_pill, is_night, Color("#3C335C") if is_night else Color("#FFF9EE"), 18.0, 10.0, PILL_CORNER_RADIUS
 		)
-		pill_box.content_margin_left = 18.0
-		pill_box.content_margin_top = 10.0
-		pill_box.content_margin_right = 22.0
-		pill_box.content_margin_bottom = 10.0
-		_fish_pill.add_theme_stylebox_override("panel", pill_box)
 
 	if _pill_fish_icon != null:
 		_pill_fish_icon.queue_redraw()
@@ -1225,25 +1201,10 @@ func _apply_palette() -> void:
 		fish_counter_label.add_theme_color_override("font_color", text_col)
 
 	if next_button != null:
-		var next_text_col: Color = bg_col if is_night else text_col
-		_apply_button_palette(
-			next_button,
-			positive_col,
-			positive_col.darkened(0.12),
-			next_text_col,
-			shadow_col,
-			28.0
-		)
+		ArtAssetsScript.style_primary_button(next_button, is_night, 28.0, 18.0, 36)
 
 	if menu_button != null:
-		_apply_button_palette(
-			menu_button,
-			grid_col,
-			border_col,
-			text_col,
-			shadow_col,
-			24.0
-		)
+		ArtAssetsScript.style_secondary_button(menu_button, is_night, Color(0, 0, 0, 0), 24.0, 16.0, 30)
 
 
 func _apply_button_palette(

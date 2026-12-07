@@ -185,8 +185,8 @@ func _place_daily_marks() -> void:
 		daily_new_badge.reset_size()
 		var badge_size: Vector2 = daily_new_badge.get_combined_minimum_size()
 		daily_new_badge.size = badge_size
-		# Inside the button's top-right corner: above it the tier pill can sit right there.
-		daily_new_badge.position = Vector2(maxf(0.0, w - badge_size.x - 8.0), 6.0)
+		# Perched cleanly on the button's top-right rim so it never covers the label text.
+		daily_new_badge.position = Vector2(maxf(0.0, w - badge_size.x - 10.0), -12.0)
 	if daily_dot != null:
 		daily_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
 		daily_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
@@ -260,6 +260,8 @@ func _refresh_routine() -> void:
 	routine_card.visible = show_card
 	if room_placeholder != null:
 		room_placeholder.custom_minimum_size.y = ROUTINE_VIGNETTE_MIN_HEIGHT if show_card else VIGNETTE_MIN_HEIGHT
+	if _logo_rect != null:
+		_logo_rect.custom_minimum_size.y = 74.0 if show_card else 88.0
 	if not show_card:
 		routine_done = false
 		return
@@ -285,6 +287,12 @@ func _build_ui() -> void:
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 
+	var menu_sky: NightSky = NightSky.new()
+	menu_sky.name = "MenuNightSky"
+	menu_sky.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(menu_sky)
+
 	safe_area_container = SafeAreaContainerScript.new()
 	safe_area_container.name = "SafeAreaContainer"
 	add_child(safe_area_container)
@@ -293,7 +301,7 @@ func _build_ui() -> void:
 	content.name = "Content"
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 24)
+	content.add_theme_constant_override("separation", 16)
 	safe_area_container.add_child(content)
 
 	_build_top_bar(content)
@@ -388,12 +396,12 @@ func _build_center(content: VBoxContainer) -> void:
 	center_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	center_section.size_flags_stretch_ratio = 3.0
 	center_section.alignment = BoxContainer.ALIGNMENT_CENTER
-	center_section.add_theme_constant_override("separation", 20)
+	center_section.add_theme_constant_override("separation", 14)
 	content.add_child(center_section)
 
 	_logo_rect = TextureRect.new()
 	_logo_rect.name = "LogoRect"
-	_logo_rect.custom_minimum_size = Vector2(0.0, 96.0)
+	_logo_rect.custom_minimum_size = Vector2(0.0, 88.0)
 	_logo_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -477,6 +485,10 @@ func _build_center(content: VBoxContainer) -> void:
 	_room_art = _RoomArt.new()
 	_room_art.name = "RoomArt"
 	_room_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_room_art.offset_left = 3.0
+	_room_art.offset_top = 3.0
+	_room_art.offset_right = -3.0
+	_room_art.offset_bottom = -3.0
 	_room_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	room_placeholder.add_child(_room_art)
 
@@ -519,7 +531,7 @@ func _build_bottom(content: VBoxContainer) -> void:
 	bottom_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bottom_section.size_flags_stretch_ratio = 1.0
 	bottom_section.alignment = BoxContainer.ALIGNMENT_END
-	bottom_section.add_theme_constant_override("separation", 16)
+	bottom_section.add_theme_constant_override("separation", 12)
 	content.add_child(bottom_section)
 
 	play_button = Button.new()
@@ -850,10 +862,9 @@ func _apply_palette() -> void:
 	var text_col: Color = Palette.color("text")
 	var grid_col: Color = Palette.color("grid")
 	var positive_col: Color = Palette.color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
-	if is_night:
-		shadow_col = Color(0.0, 0.0, 0.0, 0.28)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.36) if is_night else Color(0.29, 0.23, 0.20, 0.20)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.78)
 
 	_background.color = bg_col
@@ -863,122 +874,97 @@ func _apply_palette() -> void:
 	room_name_label.add_theme_color_override("font_color", text_col)
 	room_progress_label.add_theme_color_override("font_color", soft_text)
 
-	var fish_pill_style: StyleBoxFlat = _make_rounded_box(
-		grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	fish_pill_style.content_margin_left = 22.0
-	fish_pill_style.content_margin_top = 14.0
-	fish_pill_style.content_margin_right = 24.0
-	fish_pill_style.content_margin_bottom = 14.0
-	_fish_counter.add_theme_stylebox_override("panel", fish_pill_style)
+	ArtAssetsScript.style_card_panel(_fish_counter, is_night, card_fill, 22.0, 14.0, PILL_CORNER_RADIUS)
 
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
-	# Room card: soft rounded panel with the vignette framed inside it.
-	var card_style: StyleBoxFlat = _make_rounded_box(
-		grid_col, PANEL_CORNER_RADIUS, border_col, 2, shadow_col, 10, Vector2(0.0, 4.0))
-	_set_box_margins(card_style, 18.0, 18.0)
+	# Room card: bold storybook cream/indigo frame with cozy vignette inside.
+	var card_style: StyleBoxFlat = ArtAssetsScript.make_storybook_box(
+		card_fill, border_col, PANEL_CORNER_RADIUS, 3, shadow_col, 8, Vector2(0.0, 5.0), 18.0, 18.0
+	)
 	card_style.content_margin_bottom = 22.0
 	room_card.add_theme_stylebox_override("panel", card_style)
 
 	var wall_col: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
 	var art_style: StyleBoxFlat = _make_rounded_box(
-		wall_col, ART_CORNER_RADIUS, border_col, 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
+		wall_col, ART_CORNER_RADIUS, border_col, 3, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
 	room_placeholder.add_theme_stylebox_override("panel", art_style)
 	if _room_art != null:
 		_room_art.queue_redraw()
 
 	var bar: _RoomBar = room_progress_bar as _RoomBar
 	if bar != null:
-		bar.track_color = bg_col
+		bar.track_color = Color("#31294E") if is_night else Color("#FFF9EE")
 		bar.border_color = border_col
 		bar.fill_color = positive_col
 		bar.queue_redraw()
 
-	var chip_col: Color = Palette.blanket_color(TIER_CHIP_BLANKET_INDEX)
-	var chip_style: StyleBoxFlat = _make_rounded_box(
-		chip_col, 22, chip_col.darkened(0.12), 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
-	chip_style.content_margin_left = 22.0
-	chip_style.content_margin_right = 22.0
-	chip_style.content_margin_top = 6.0
-	chip_style.content_margin_bottom = 6.0
-	tier_chip.add_theme_stylebox_override("panel", chip_style)
-	tier_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
+	ArtAssetsScript.style_card_panel(tier_chip, is_night, Color("#423964") if is_night else Color("#FFF9EE"), 22.0, 6.0, 22)
+	tier_label.add_theme_color_override("font_color", text_col)
 
-	var play_text_col: Color = bg_col if is_night else text_col
-	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), play_text_col, shadow_col, 28.0)
+	ArtAssetsScript.style_primary_button(play_button, is_night, 28.0, 18.0, 38)
 
-	var use_custom_button_style: bool = is_night or theme == null
 	var secondary_buttons: Array[Button] = [house_button, settings_button, daily_puzzle_button, album_button]
 	for btn: Button in secondary_buttons:
 		var mx: float = 14.0 if (btn == daily_puzzle_button or btn == album_button) else 18.0
-		if use_custom_button_style:
-			_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, mx)
-		else:
-			_clear_button_overrides(btn)
-			if btn == daily_puzzle_button:
-				_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, 14.0)
+		ArtAssetsScript.style_secondary_button(btn, is_night, Color(0, 0, 0, 0), mx, 16.0, BUTTON_CORNER_RADIUS)
 	if quests_button != null:
-		_apply_button_palette(quests_button, Palette.blanket_color(4).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
-		_apply_button_palette(pajama_button, Palette.blanket_color(2).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
+		ArtAssetsScript.style_secondary_button(quests_button, is_night, Color(0, 0, 0, 0), 10.0, 12.0, 24)
+		ArtAssetsScript.style_secondary_button(pajama_button, is_night, Color(0, 0, 0, 0), 10.0, 12.0, 24)
 	_apply_locked_looks()
 	if lock_toast != null:
-		var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
-			shadow_col, 8, Vector2(0.0, 3.0))
-		toast_box.content_margin_left = 28.0
-		toast_box.content_margin_right = 28.0
-		toast_box.content_margin_top = 14.0
-		toast_box.content_margin_bottom = 14.0
-		lock_toast.add_theme_stylebox_override("panel", toast_box)
+		ArtAssetsScript.style_card_panel(lock_toast, is_night, card_fill, 28.0, 14.0, PILL_CORNER_RADIUS)
 		lock_toast_label.add_theme_color_override("font_color", text_col)
 		var zen_on: bool = ZenMode.is_unlocked(GameState.current_level)
-		_apply_button_palette(zen_button, Palette.blanket_color(1).lerp(grid_col, 0.35) if zen_on else grid_col,
-			border_col, text_col if zen_on else Color(text_col.r, text_col.g, text_col.b, 0.58), shadow_col, 12.0)
+		ArtAssetsScript.style_secondary_button(zen_button, is_night, Color(0, 0, 0, 0), 10.0, 12.0, 24)
+		if zen_button != null:
+			zen_button.modulate.a = 1.0 if zen_on else LOCKED_ALPHA
 
 	_apply_daily_palette(is_night, bg_col, text_col)
 	_apply_routine_palette(is_night, bg_col, text_col, grid_col, border_col, shadow_col)
 
 
-func _apply_routine_palette(is_night: bool, bg_col: Color, text_col: Color, grid_col: Color, border_col: Color,
+func _apply_routine_palette(is_night: bool, _bg_col: Color, text_col: Color, _grid_col: Color, border_col: Color,
 		shadow_col: Color) -> void:
 	if routine_card == null:
 		return
 	var lamp_col: Color = Palette.color("lamp")
-	# A quiet, slightly deeper card than the room card, with a faint warm lamp rim.
-	var fill: Color = grid_col.lerp(bg_col, 0.45) if is_night else grid_col.lerp(Palette.blanket_color(2), 0.18)
-	var rim: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.38) if is_night else border_col
-	var card_style: StyleBoxFlat = _make_rounded_box(fill, PANEL_CORNER_RADIUS, rim, 2, shadow_col, 8, Vector2(0.0, 3.0))
-	card_style.content_margin_left = 20.0
+	# Deep starry indigo card in Night (matching main_menu_night_bedtime mockup) or warm butter cream in Day.
+	var fill: Color = Color("#463E74") if is_night else Color("#FFF4DE")
+	var card_style: StyleBoxFlat = ArtAssetsScript.make_storybook_box(
+		fill, border_col, PANEL_CORNER_RADIUS, 3, shadow_col, 8, Vector2(0.0, 4.0), 20.0, 12.0
+	)
 	card_style.content_margin_right = 14.0
-	card_style.content_margin_top = 12.0
-	card_style.content_margin_bottom = 12.0
 	routine_card.add_theme_stylebox_override("panel", card_style)
 	routine_title_label.add_theme_color_override("font_color", text_col)
-	routine_sub_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.74))
+	routine_sub_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.78))
 	var moon: _RoutineMoon = routine_moon as _RoutineMoon
 	if moon != null:
 		moon.moon_color = lamp_col if is_night else lamp_col.darkened(0.12)
 		moon.cut_color = fill
 		moon.ink = Color(text_col.r, text_col.g, text_col.b, 0.35)
 		moon.queue_redraw()
-	var btn_fill: Color = Palette.blanket_color(ROUTINE_BUTTON_BLANKET_INDEX)
-	_apply_button_palette(routine_button, btn_fill, btn_fill.darkened(0.12), bg_col if is_night else text_col,
-		shadow_col, 24.0)
+	var gold_fill: Color = Color("#F5D37E")
+	ArtAssetsScript.style_secondary_button(routine_button, is_night, gold_fill, 22.0, 14.0, 24)
+	routine_button.add_theme_color_override("font_color", Color("#3B2D24"))
+	routine_button.add_theme_color_override("font_hover_color", Color("#3B2D24"))
+	routine_button.add_theme_color_override("font_pressed_color", Color("#2B1F18"))
 
 
 func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> void:
 	if daily_lock_label == null:
 		return
 	daily_lock_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.62))
-	var badge_col: Color = Palette.blanket_color(DAILY_BADGE_BLANKET_INDEX)
+	var badge_col: Color = Color("#F5A582")
 	var badge_style: StyleBoxFlat = _make_rounded_box(
-		badge_col, 18, badge_col.darkened(0.15), 2, Color(0.0, 0.0, 0.0, 0.18), 4, Vector2(0.0, 2.0))
+		badge_col, 18, ArtAssetsScript.outline_color(is_night, false), 2, Color(0.0, 0.0, 0.0, 0.18), 4, Vector2(0.0, 2.0))
 	badge_style.content_margin_left = 14.0
 	badge_style.content_margin_right = 14.0
 	badge_style.content_margin_top = 4.0
 	badge_style.content_margin_bottom = 4.0
 	daily_new_badge.add_theme_stylebox_override("panel", badge_style)
-	daily_new_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
+	daily_new_label.add_theme_color_override("font_color", Color("#4A3B32"))
 	var dot: _DailyDot = daily_dot as _DailyDot
 	if dot != null:
 		dot.color = badge_col.darkened(0.05 if is_night else 0.2)
@@ -1398,12 +1384,12 @@ class _RoomBar extends Control:
 		track.bg_color = track_color
 		track.set_corner_radius_all(radius)
 		track.corner_detail = 10
-		track.set_border_width_all(2)
+		track.set_border_width_all(3)
 		track.border_color = border_color
 		draw_style_box(track, Rect2(Vector2.ZERO, size))
 		if ratio <= 0.0:
 			return
-		var inset: float = 3.0
+		var inset: float = 4.0
 		var inner_w: float = size.x - inset * 2.0
 		var fill_w: float = maxf(inner_w * ratio, h - inset * 2.0)
 		var fill: StyleBoxFlat = StyleBoxFlat.new()

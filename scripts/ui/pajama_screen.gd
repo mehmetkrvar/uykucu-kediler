@@ -286,10 +286,10 @@ func _apply_palette() -> void:
 	var is_night: bool = _is_night_mode()
 	var bg_col: Color = _palette_color("bg")
 	var text_col: Color = _palette_color("text")
-	var grid_col: Color = _palette_color("grid")
 	var pos_col: Color = _palette_color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
+	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
+	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
+	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
 	var on_accent: Color = bg_col if is_night else text_col
 
@@ -297,11 +297,8 @@ func _apply_palette() -> void:
 	title_label.add_theme_color_override("font_color", text_col)
 	progress_label.add_theme_color_override("font_color", soft_text)
 	fish_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col)
-
-	var f_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-	_set_margins(f_style, 18.0, 12.0)
-	fish_counter.add_theme_stylebox_override("panel", f_style)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 18.0, 14.0, 26)
+	ArtAssetsScript.style_card_panel(fish_counter, is_night, card_fill, 18.0, 12.0, 24)
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
@@ -310,9 +307,14 @@ func _apply_palette() -> void:
 		var btn: Button = r["btn"] as Button
 		var sel: bool = bool(r["selected"])
 		var done: bool = bool(r["done"])
-		var fill: Color = accent.lerp(bg_col, 0.55) if sel else (grid_col.lightened(0.04) if is_night else bg_col.lightened(0.28))
-		var b_col: Color = accent.darkened(0.15) if sel else (pos_col if done else border_col)
-		_apply_button_palette(btn, fill, b_col, text_col, shadow_col if sel else Color(0, 0, 0, 0))
+		var fill: Color = (Color("#534685") if is_night else Color("#EFE4FF")) if sel else card_fill
+		var b_col: Color = border_col
+		var nb: StyleBoxFlat = ArtAssetsScript.make_storybook_box(fill, b_col, 24, 3, shadow_col if sel else Color(0, 0, 0, 0), 5 if sel else 0, Vector2(0.0, 3.0), 18.0, 12.0)
+		var pb: StyleBoxFlat = ArtAssetsScript.make_storybook_box(fill.darkened(0.07), b_col, 24, 3, shadow_col, 2, Vector2(0.0, 1.0), 18.0, 12.0)
+		btn.add_theme_stylebox_override("normal", nb)
+		btn.add_theme_stylebox_override("hover", nb)
+		btn.add_theme_stylebox_override("pressed", pb)
+		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		(r["name"] as Label).add_theme_color_override("font_color", text_col)
 		(r["meta"] as Label).add_theme_color_override("font_color", soft_text)
 		(r["right"] as Label).add_theme_color_override("font_color", pos_col.darkened(0.2 if not is_night else 0.0) if done else text_col)
@@ -321,14 +323,12 @@ func _apply_palette() -> void:
 		badge.ink = on_accent
 		badge.queue_redraw()
 
-	var g_fill: Color = _palette_blanket_color(4).lerp(grid_col, 0.55 if is_night else 0.45)
-	var g_style: StyleBoxFlat = _make_box(g_fill, 24, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	_set_margins(g_style, 20.0, 14.0)
-	grand_card.add_theme_stylebox_override("panel", g_style)
+	var g_fill: Color = Color("#463E74") if is_night else Color("#FFF4DE")
+	ArtAssetsScript.style_card_panel(grand_card, is_night, g_fill, 20.0, 14.0, 24)
 	grand_title_label.add_theme_color_override("font_color", text_col)
 	grand_desc_label.add_theme_color_override("font_color", soft_text)
 
-	_apply_button_palette(play_button, pos_col, pos_col.darkened(0.12), on_accent, shadow_col)
+	ArtAssetsScript.style_primary_button(play_button, is_night, 24.0, 16.0, 32)
 
 
 func _on_back_pressed() -> void:
