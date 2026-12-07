@@ -10,7 +10,6 @@ const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const LevelDataScript = preload("res://scripts/core/level_data.gd")
 const BoardStateScript = preload("res://scripts/core/board_state.gd")
 const RuleCheckerScript = preload("res://scripts/core/rule_checker.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 
 const DEFAULT_MUSIC: float = 0.8
 const DEFAULT_SFX: float = 1.0
@@ -321,7 +320,7 @@ static func dyslexia_variation() -> FontVariation:
 	if _dyslexia_font_cache != null:
 		return _dyslexia_font_cache
 	var v: FontVariation = FontVariation.new()
-	v.base_font = ArtAssetsScript.ui_font("semibold")
+	v.base_font = ThemeDB.fallback_font
 	v.variation_embolden = 0.18
 	v.spacing_glyph = 2
 	v.spacing_space = 4

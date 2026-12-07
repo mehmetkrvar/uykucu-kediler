@@ -1,8 +1,6 @@
 extends SceneTree
 
 const PALETTE_SCRIPT: GDScript = preload("res://scripts/autoload/palette.gd")
-const FONT_SEMIBOLD_PATH: String = "res://assets/fonts/Nunito-SemiBold.ttf"
-const FONT_BOLD_PATH: String = "res://assets/fonts/Nunito-Bold.ttf"
 
 const OUTPUT_PATH: String = "res://ui/theme/main_theme.tres"
 const DEFAULT_FONT_SIZE: int = 34
@@ -38,27 +36,24 @@ func _initialize() -> void:
 
 func _build_theme() -> Theme:
 	var day: Dictionary = PALETTE_SCRIPT.DAY
-	var cream: Color = Color("#FFF9EE")
+	var cream: Color = day["bg"]
 	var brown: Color = day["text"]
-	var outline: Color = Color("#4A3B32")
+	var grid: Color = day["grid"]
 
 	var theme: Theme = Theme.new()
-	var semi_font: Font = ResourceLoader.load(FONT_SEMIBOLD_PATH) as Font if ResourceLoader.exists(FONT_SEMIBOLD_PATH) else null
-	var bold_font: Font = ResourceLoader.load(FONT_BOLD_PATH) as Font if ResourceLoader.exists(FONT_BOLD_PATH) else semi_font
-	if semi_font != null:
-		theme.default_font = semi_font
+	# Default font left unset; Nunito will be loaded from res://assets/fonts/ later.
 	theme.default_font_size = DEFAULT_FONT_SIZE
 
-	var vertical_margin: float = _compute_button_vertical_margin(bold_font)
-	_configure_button(theme, cream, brown, outline, vertical_margin, bold_font)
-	_configure_label(theme, cream, brown, semi_font)
-	_configure_panels(theme, cream, brown, outline)
+	var vertical_margin: float = _compute_button_vertical_margin()
+	_configure_button(theme, cream, brown, grid, vertical_margin)
+	_configure_label(theme, cream, brown)
+	_configure_panels(theme, cream, brown, grid)
 
 	return theme
 
 
-func _compute_button_vertical_margin(font: Font) -> float:
-	var fallback_font: Font = font if font != null else ThemeDB.fallback_font
+func _compute_button_vertical_margin() -> float:
+	var fallback_font: Font = ThemeDB.fallback_font
 	var line_height: float = 0.0
 	if fallback_font != null:
 		line_height = fallback_font.get_height(DEFAULT_FONT_SIZE)
@@ -67,14 +62,14 @@ func _compute_button_vertical_margin(font: Font) -> float:
 	return maxf(BUTTON_MIN_MARGIN_Y, ceilf((BUTTON_MIN_HEIGHT - line_height) * 0.5))
 
 
-func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color, margin_y: float, bold_font: Font) -> void:
+func _configure_button(theme: Theme, cream: Color, brown: Color, grid: Color, margin_y: float) -> void:
 	var normal_style: StyleBoxFlat = _make_rounded_box(
 		cream,
 		BUTTON_CORNER_RADIUS,
-		outline,
-		3,
-		Color(brown.r, brown.g, brown.b, 0.22),
-		6,
+		grid,
+		2,
+		Color(brown.r, brown.g, brown.b, 0.16),
+		8,
 		Vector2(0.0, 4.0)
 	)
 	_set_content_margins(normal_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
@@ -82,10 +77,10 @@ func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color,
 	var hover_style: StyleBoxFlat = _make_rounded_box(
 		cream.lightened(0.03),
 		BUTTON_CORNER_RADIUS,
-		outline,
-		3,
-		Color(brown.r, brown.g, brown.b, 0.25),
-		7,
+		grid.darkened(0.05),
+		2,
+		Color(brown.r, brown.g, brown.b, 0.20),
+		10,
 		Vector2(0.0, 5.0)
 	)
 	_set_content_margins(hover_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
@@ -93,19 +88,19 @@ func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color,
 	var pressed_style: StyleBoxFlat = _make_rounded_box(
 		cream.lerp(brown, 0.08),
 		BUTTON_CORNER_RADIUS,
-		outline,
-		3,
-		Color(brown.r, brown.g, brown.b, 0.14),
+		grid.darkened(0.10),
 		2,
+		Color(brown.r, brown.g, brown.b, 0.12),
+		3,
 		Vector2(0.0, 1.0)
 	)
 	_set_content_margins(pressed_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
 
 	var disabled_style: StyleBoxFlat = _make_rounded_box(
-		Color(cream.r, cream.g, cream.b, 0.62),
+		Color(cream.r, cream.g, cream.b, 0.65),
 		BUTTON_CORNER_RADIUS,
-		Color(outline.r, outline.g, outline.b, 0.45),
-		3,
+		Color(grid.r, grid.g, grid.b, 0.65),
+		2,
 		Color(brown.r, brown.g, brown.b, 0.0),
 		0,
 		Vector2.ZERO
@@ -140,38 +135,34 @@ func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color,
 	theme.set_color("font_disabled_color", "Button", disabled_text)
 	theme.set_color("font_outline_color", "Button", cream)
 
-	theme.set_color("icon_normal_color", "Button", Color.WHITE)
-	theme.set_color("icon_hover_color", "Button", Color.WHITE)
-	theme.set_color("icon_pressed_color", "Button", Color(0.95, 0.95, 0.95, 1.0))
-	theme.set_color("icon_hover_pressed_color", "Button", Color(0.95, 0.95, 0.95, 1.0))
-	theme.set_color("icon_focus_color", "Button", Color.WHITE)
-	theme.set_color("icon_disabled_color", "Button", Color(1.0, 1.0, 1.0, 0.45))
+	theme.set_color("icon_normal_color", "Button", brown)
+	theme.set_color("icon_hover_color", "Button", brown)
+	theme.set_color("icon_pressed_color", "Button", pressed_text)
+	theme.set_color("icon_hover_pressed_color", "Button", pressed_text)
+	theme.set_color("icon_focus_color", "Button", brown)
+	theme.set_color("icon_disabled_color", "Button", disabled_text)
 
 	theme.set_constant("h_separation", "Button", 12)
 	theme.set_constant("align_to_largest_stylebox", "Button", 1)
 	theme.set_font_size("font_size", "Button", DEFAULT_FONT_SIZE)
-	if bold_font != null:
-		theme.set_font("font", "Button", bold_font)
 
 
-func _configure_label(theme: Theme, cream: Color, brown: Color, semi_font: Font) -> void:
+func _configure_label(theme: Theme, cream: Color, brown: Color) -> void:
 	theme.set_color("font_color", "Label", brown)
 	theme.set_color("font_shadow_color", "Label", Color(brown.r, brown.g, brown.b, 0.0))
 	theme.set_color("font_outline_color", "Label", cream)
 	theme.set_font_size("font_size", "Label", DEFAULT_FONT_SIZE)
-	if semi_font != null:
-		theme.set_font("font", "Label", semi_font)
 
 
-func _configure_panels(theme: Theme, cream: Color, brown: Color, outline: Color) -> void:
+func _configure_panels(theme: Theme, cream: Color, brown: Color, grid: Color) -> void:
 	var panel_container_style: StyleBoxFlat = _make_rounded_box(
 		cream,
 		PANEL_CORNER_RADIUS,
-		outline,
-		3,
-		Color(brown.r, brown.g, brown.b, 0.18),
-		8,
-		Vector2(0.0, 5.0)
+		grid,
+		2,
+		Color(brown.r, brown.g, brown.b, 0.14),
+		10,
+		Vector2(0.0, 4.0)
 	)
 	_set_content_margins(
 		panel_container_style,
@@ -184,11 +175,11 @@ func _configure_panels(theme: Theme, cream: Color, brown: Color, outline: Color)
 	var panel_style: StyleBoxFlat = _make_rounded_box(
 		cream,
 		PANEL_CORNER_RADIUS,
-		outline,
-		3,
-		Color(brown.r, brown.g, brown.b, 0.18),
-		8,
-		Vector2(0.0, 5.0)
+		grid,
+		2,
+		Color(brown.r, brown.g, brown.b, 0.14),
+		10,
+		Vector2(0.0, 4.0)
 	)
 
 	theme.set_stylebox("panel", "PanelContainer", panel_container_style)

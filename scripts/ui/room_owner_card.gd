@@ -6,8 +6,6 @@ extends Control
 
 signal closed
 
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
-
 const CARD_WIDTH_RATIO := 0.82
 const CARD_MAX_WIDTH := 600.0
 const TILT_DEG := -2.5
@@ -40,9 +38,6 @@ func is_open() -> bool:
 func open(index: int) -> void:
 	room_index = clampi(index, 0, 23)
 	_ensure_ui()
-	if _card is _Paper:
-		(_card as _Paper).room_index = room_index
-		_card.queue_redraw()
 	_refresh_texts()
 	_is_open = true
 	visible = true
@@ -141,8 +136,6 @@ func _ensure_ui() -> void:
 	close_button.name = "CloseButton"
 	close_button.custom_minimum_size = Vector2(0.0, BUTTON_HEIGHT)
 	close_button.add_theme_font_size_override("font_size", 32)
-	ArtAssetsScript.apply_button_icon(close_button, ArtAssetsScript.icon("close_x"), 24, 8)
-	ArtAssetsScript.style_primary_button(close_button, false, 24.0, 16.0, 30)
 	close_button.pressed.connect(close)
 	box.add_child(close_button)
 
@@ -174,11 +167,9 @@ func _reduce_motion() -> bool:
 	return settings is Dictionary and bool((settings as Dictionary).get("reduce_motion", false))
 
 
-## Cream paper with faint ruled lines, a soft shadow and the room's illustrated thank-you prop.
+## Cream paper with faint ruled lines, a soft shadow and a little paw stamp in the corner.
 class _Paper:
 	extends Control
-
-	var room_index: int = 0
 
 	func _draw() -> void:
 		var r: Rect2 = Rect2(Vector2.ZERO, size)
@@ -200,12 +191,13 @@ class _Paper:
 		while y < size.y - 140.0:
 			draw_line(Vector2(36.0, y), Vector2(size.x - 36.0, y), line_col, 2.0)
 			y += 46.0
-		var prop_tex: Texture2D = ArtAssetsScript.thanks_prop(room_index)
-		if prop_tex != null:
-			ArtAssetsScript.draw_contain(self, prop_tex, Rect2(Vector2(28.0, 20.0), Vector2(76.0, 76.0)), Color.WHITE)
-		var heart_tex: Texture2D = ArtAssetsScript.icon("heart")
-		if heart_tex != null:
-			ArtAssetsScript.draw_contain(self, heart_tex, Rect2(Vector2(size.x - 86.0, 30.0), Vector2(46.0, 46.0)), Color(1.0, 1.0, 1.0, 0.85))
-		var door_tex: Texture2D = ArtAssetsScript.kit("doorway")
-		if door_tex != null:
-			ArtAssetsScript.draw_contain(self, door_tex, Rect2(Vector2(24.0, size.y - 168.0), Vector2(48.0, 64.0)), Color(1.0, 1.0, 1.0, 0.72))
+		# Paw stamp (top-left) and a tiny heart (top-right).
+		var paw_c: Vector2 = Vector2(64.0, 58.0)
+		var ink: Color = Color("#E7A3A3")
+		draw_circle(paw_c + Vector2(0, 8), 15.0, ink)
+		for t: Vector2 in [Vector2(-16, -10), Vector2(-6, -20), Vector2(6, -20), Vector2(16, -10)]:
+			draw_circle(paw_c + t, 6.5, ink)
+		var hc: Vector2 = Vector2(size.x - 64.0, 56.0)
+		draw_circle(hc + Vector2(-7, -4), 9.0, ink)
+		draw_circle(hc + Vector2(7, -4), 9.0, ink)
+		draw_colored_polygon(PackedVector2Array([hc + Vector2(-15.5, 0), hc + Vector2(15.5, 0), hc + Vector2(0, 17)]), ink)

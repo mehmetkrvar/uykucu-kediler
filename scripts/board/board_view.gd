@@ -18,7 +18,6 @@ const SolverScript = preload("res://scripts/core/solver.gd")
 const RoomThemeScript = preload("res://scripts/core/room_theme.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const BoardDecorScript = preload("res://scripts/board/board_decor.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const RoomEffectsScript = preload("res://scripts/board/room_effects.gd")
 
 signal layout_changed
@@ -1023,61 +1022,121 @@ func _has_void_cells(level: LevelDataScript) -> bool:
 
 
 func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_night: bool) -> void:
-	var b_rect: Rect2 = layout.board_rect()
-	var rad: float = minf(FLOOR_CORNER_RADIUS, layout.cell_size * 0.28)
-	var has_voids: bool = _has_void_cells(level)
-	var floor_style: StringName = RoomThemeScript.floor_style(room_index)
-	var floor_cols: PackedColorArray = RoomThemeScript.floor_colors(room_index, is_night)
+	var style: StringName = RoomThemeScript.floor_style(room_index)
+	var colors: PackedColorArray = RoomThemeScript.floor_colors(room_index, is_night)
+	var base_col: Color = colors[0] if colors.size() >= 1 else grid_col
+	var alt_col: Color = colors[1] if colors.size() >= 2 else base_col
+	var border_col: Color = base_col.lightened(0.14) if is_night else base_col.darkened(0.12)
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.10)
+	var radius: float = minf(FLOOR_CORNER_RADIUS, layout.cell_size * 0.25)
+	var seam_col: Color = alt_col.darkened(0.11) if is_night else alt_col.darkened(0.06)
+	seam_col.a = 0.65 if is_night else 0.72
+	var is_decor: bool = BoardDecorScript.draws_floor(style)
 
-	# Soft ambient shadow beneath the board (or per-cell when the board has cutout void cells).
-	var shadow_col: Color = Color(0.05, 0.04, 0.12, 0.24) if is_night else Color(outline.r, outline.g, outline.b, 0.09)
-	if not has_voids:
-		var shadow_rect: Rect2 = b_rect.grow(3.0)
-		shadow_rect.position.y += 5.0
-		draw_colored_polygon(_rounded_rect_points(shadow_rect, rad + 2.0, rad + 2.0, rad + 2.0, rad + 2.0), shadow_col)
-	else:
-		for y: int in range(level.height):
-			for x: int in range(level.width):
-				var p: Vector2i = Vector2i(x, y)
-				if level.cell(p) == LevelDataScript.CELL_VOID:
-					continue
-				var sr: Rect2 = layout.cell_rect(p)
-				sr.position.y += 5.0
-				var sr_rad: Vector4 = _cell_outer_radii(level, p, rad)
-				draw_colored_polygon(_rounded_rect_points(sr, sr_rad.x, sr_rad.y, sr_rad.z, sr_rad.w), shadow_col)
+	if not _has_void_cells(level):
+		var br: Rect2 = layout.board_rect()
+		var shadow_pts: PackedVector2Array = _rounded_rect_points(
+			Rect2(br.position + Vector2(0.0, 4.0), br.size),
+			radius,
+			radius,
+			radius,
+			radius
+		)
+		draw_colored_polygon(shadow_pts, shadow_col)
+		var floor_pts: PackedVector2Array = _rounded_rect_points(br, radius, radius, radius, radius)
+		draw_colored_polygon(floor_pts, base_col)
 
-	# Illustrated floor tiles across all 9 rooms via unified BoardDecor.
+		if style == RoomThemeScript.FLOOR_CHECKER:
+			for y: int in range(level.height):
+				for x: int in range(level.width):
+					if (x + y) % 2 == 0:
+						continue
+					var p: Vector2i = Vector2i(x, y)
+					var r: Rect2 = layout.cell_rect(p)
+					var cr: Vector4 = _cell_outer_radii(level, p, radius)
+					var tile_pts: PackedVector2Array = _rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w)
+					draw_colored_polygon(tile_pts, alt_col)
+		elif is_decor:
+			_draw_decor_floor_cells(level, style, PackedColorArray([base_col, alt_col]), radius, is_night)
+		else:
+			for y: int in range(level.height):
+				for x: int in range(level.width):
+					var p: Vector2i = Vector2i(x, y)
+					var r: Rect2 = layout.cell_rect(p)
+					var cr: Vector4 = _cell_outer_radii(level, p, radius)
+					_draw_parquet_cell(p, r, cr, alt_col, seam_col)
+
+		var outer_col: Color = Color(outline.r, outline.g, outline.b, 0.56) if high_contrast_grid and not is_night else (Color(0.95, 0.90, 0.83, 0.56) if high_contrast_grid else border_col)
+		var outer_w: float = 2.6 if high_contrast_grid else 2.0
+		draw_polyline(_close_polyline(floor_pts), outer_col, outer_w, true)
+		return
+
+	# Shaped board with void cells: draw only non-void cells with rounded outer corners.
 	for y: int in range(level.height):
 		for x: int in range(level.width):
 			var p: Vector2i = Vector2i(x, y)
 			if level.cell(p) == LevelDataScript.CELL_VOID:
 				continue
 			var r: Rect2 = layout.cell_rect(p)
-			var c_rad: Vector4 = _cell_outer_radii(level, p, rad)
-			var mask: int = _cell_edge_mask(level, p)
-			BoardDecorScript.draw_floor_cell(self, floor_style, r, p, floor_cols, c_rad, is_night, mask, room_index)
+			var cr: Vector4 = _cell_outer_radii(level, p, radius)
+			var shadow_pts: PackedVector2Array = _rounded_rect_points(
+				Rect2(r.position + Vector2(0.0, 3.0), r.size),
+				cr.x,
+				cr.y,
+				cr.z,
+				cr.w
+			)
+			draw_colored_polygon(shadow_pts, shadow_col)
 
-	var border_col: Color = Color("#19132B") if is_night else Color("#4A3B32")
-	if not has_voids:
-		var border_pts: PackedVector2Array = _rounded_rect_points(b_rect, rad, rad, rad, rad)
-		draw_polyline(_close_polyline(border_pts), border_col, 4.0, true)
-	else:
-		for y: int in range(level.height):
-			for x: int in range(level.width):
-				var p: Vector2i = Vector2i(x, y)
-				if level.cell(p) == LevelDataScript.CELL_VOID:
-					continue
-				var cr: Rect2 = layout.cell_rect(p)
-				if not level.in_bounds(p + Vector2i(0, -1)) or level.cell(p + Vector2i(0, -1)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.position.x, cr.position.y), Vector2(cr.end.x, cr.position.y), border_col, 4.0, true)
-				if not level.in_bounds(p + Vector2i(0, 1)) or level.cell(p + Vector2i(0, 1)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.position.x, cr.end.y), Vector2(cr.end.x, cr.end.y), border_col, 4.0, true)
-				if not level.in_bounds(p + Vector2i(-1, 0)) or level.cell(p + Vector2i(-1, 0)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.position.x, cr.position.y), Vector2(cr.position.x, cr.end.y), border_col, 4.0, true)
-				if not level.in_bounds(p + Vector2i(1, 0)) or level.cell(p + Vector2i(1, 0)) == LevelDataScript.CELL_VOID:
-					draw_line(Vector2(cr.end.x, cr.position.y), Vector2(cr.end.x, cr.end.y), border_col, 4.0, true)
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) == LevelDataScript.CELL_VOID:
+				continue
+			var r: Rect2 = layout.cell_rect(p)
+			var cr: Vector4 = _cell_outer_radii(level, p, radius)
+			var tile_pts: PackedVector2Array = _rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w)
+			if style == RoomThemeScript.FLOOR_CHECKER:
+				var tile_col: Color = alt_col if ((x + y) % 2 == 1) else base_col
+				draw_colored_polygon(tile_pts, tile_col)
+			elif is_decor:
+				draw_colored_polygon(tile_pts, base_col)
+			else:
+				draw_colored_polygon(tile_pts, base_col)
+				_draw_parquet_cell(p, r, cr, alt_col, seam_col)
+
+	# Day 16 floors: textures go on after every base tile, so a border that reaches into a neighbour
+	# (carpet, concave corners) is not painted over by that neighbour's base.
+	if is_decor:
+		_draw_decor_floor_cells(level, style, PackedColorArray([base_col, alt_col]), radius, is_night)
 
 
+## Day 16: carpet / grass / knit / straw / tile / tatami texture on every non-void cell via BoardDecor.
+func _draw_decor_floor_cells(
+	level: LevelDataScript,
+	style: StringName,
+	colors: PackedColorArray,
+	radius: float,
+	is_night: bool
+) -> void:
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) == LevelDataScript.CELL_VOID:
+				continue
+			BoardDecorScript.draw_floor_cell(
+				self,
+				style,
+				layout.cell_rect(p),
+				p,
+				colors,
+				_cell_outer_radii(level, p, radius),
+				is_night,
+				_cell_edge_mask(level, p)
+			)
+
+
+## BoardDecor.EDGE_* bits for the neighbours of p that are void or outside the board.
 func _cell_edge_mask(level: LevelDataScript, p: Vector2i) -> int:
 	var mask: int = 0
 	var offsets: Array[Vector2i] = [
@@ -1106,6 +1165,29 @@ func _cell_outer_radii(level: LevelDataScript, p: Vector2i, radius: float) -> Ve
 		radius if (dn_void and rt_void) else 0.0,
 		radius if (dn_void and lf_void) else 0.0
 	)
+
+
+func _draw_parquet_cell(
+	p: Vector2i,
+	r: Rect2,
+	cr: Vector4,
+	alt_col: Color,
+	seam_col: Color
+) -> void:
+	# Chef (Day 14): planks run along the cell rows, so every seam lies on a grid line. Lines inside a cell
+	# looked like extra grid lines and made the puzzle harder to read. Every other row is a touch darker,
+	# with a faint short wood-grain mark well away from the cell edges.
+	if r.size.x <= 4.0 or r.size.y <= 4.0:
+		return
+	if p.y % 2 == 1:
+		draw_colored_polygon(_rounded_rect_points(r, cr.x, cr.y, cr.z, cr.w), alt_col)
+	if r.size.x < 36.0:
+		return
+	var grain: Color = seam_col
+	grain.a *= 0.45
+	var gy: float = r.position.y + r.size.y * (0.32 if (p.x + p.y) % 2 == 0 else 0.68)
+	var gx: float = r.position.x + r.size.x * (0.22 if p.x % 2 == 0 else 0.42)
+	draw_line(Vector2(gx, gy), Vector2(gx + r.size.x * 0.34, gy), grain, 1.0, true)
 
 
 func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -> void:
@@ -1246,37 +1328,47 @@ func _draw_obstacles(level: LevelDataScript, outline: Color, is_night: bool) -> 
 			if level.cell(p) != LevelDataScript.CELL_OBSTACLE:
 				continue
 			var cell_r: Rect2 = layout.cell_rect(p)
-			var s: float = minf(cell_r.size.x, cell_r.size.y)
-			if s <= 4.0:
-				continue
-
 			_draw_obstacle_tile_base(cell_r, outline, is_night)
 
-			var anim: _ObstacleWiggle = _obstacle_wiggles.get(p, null)
-			var flash_alpha: float = 0.0
 			var has_xform: bool = false
-			if anim != null:
-				if anim.reduce_motion:
-					var rt: float = clampf(anim.elapsed / maxf(anim.duration, 0.001), 0.0, 1.0)
-					flash_alpha = sin(rt * PI) * (0.28 if is_night else 0.36)
+			var flash_alpha: float = 0.0
+			if _obstacle_wiggles.has(p):
+				var wiggle: _ObstacleWiggle = _obstacle_wiggles[p]
+				var wt: float = clampf(wiggle.elapsed / maxf(wiggle.duration, 0.001), 0.0, 1.0)
+				if wiggle.reduce_motion:
+					flash_alpha = sin(wt * PI) * (1.0 - wt * 0.3) * (0.42 if is_night else 0.52)
 				else:
-					var t: float = clampf(anim.elapsed / maxf(anim.duration, 0.001), 0.0, 1.0)
-					var decay: float = pow(1.0 - t, 1.35)
-					var wave: float = sin(t * TAU * 1.5) * decay * anim.tilt_sign
-					var ang: float = wave * OBSTACLE_TILT_MAX_RAD
-					var hop_y: float = -sin(t * PI) * s * OBSTACLE_HOP_RATIO
-					var pivot: Vector2 = Vector2(cell_r.get_center().x, cell_r.end.y - s * 0.14 + hop_y)
-					var xf: Transform2D = (
-						Transform2D(0.0, pivot)
-						* Transform2D(ang, Vector2.ZERO)
-						* Transform2D(0.0, -pivot)
+					var s: float = minf(cell_r.size.x, cell_r.size.y)
+					var hop_norm: float = clampf(sin(wt * PI) * (1.0 - wt) * 1.72, 0.0, 1.0)
+					var hop_y: float = s * OBSTACLE_HOP_RATIO * hop_norm
+					var spring: float = clampf(
+						sin(wt * TAU * 2.0) * exp(-2.2 * wt) * (1.0 - wt) * 1.5,
+						-1.0,
+						1.0
 					)
-					draw_set_transform_matrix(xf)
+					var tilt_rad: float = spring * OBSTACLE_TILT_MAX_RAD * wiggle.tilt_sign
+					var pivot: Vector2 = Vector2(
+						cell_r.get_center().x,
+						cell_r.position.y + cell_r.size.y * 0.78
+					)
+					var xform_pos: Vector2 = pivot + Vector2(0.0, -hop_y) - pivot.rotated(tilt_rad)
+					draw_set_transform(xform_pos, tilt_rad, Vector2.ONE)
 					has_xform = true
 
 			var style: StringName = RoomThemeScript.obstacle_style_at(room_index, p)
-			var variant: int = posmod(p.x * 7 + p.y * 13 + (p.x >> 1) * 3, 1024)
-			BoardDecorScript.draw_obstacle(self, style, cell_r, outline, is_night, variant)
+			match style:
+				RoomThemeScript.OBSTACLE_TEAPOT:
+					_draw_teapot(cell_r, p, outline, is_night)
+				RoomThemeScript.OBSTACLE_CUP:
+					_draw_cup(cell_r, p, outline, is_night)
+				RoomThemeScript.OBSTACLE_PLANT:
+					_draw_potted_plant(cell_r, outline, is_night)
+				_:
+					if BoardDecorScript.draws_obstacle(style):
+						var variant: int = posmod(p.x * 7 + p.y * 13 + (p.x >> 1) * 3, 1024)
+						BoardDecorScript.draw_obstacle(self, style, cell_r, outline, is_night, variant)
+					else:
+						_draw_potted_plant(cell_r, outline, is_night)
 
 			if has_xform:
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -1306,6 +1398,421 @@ func _draw_obstacle_flash(cell_r: Rect2, flash_alpha: float, is_night: bool) -> 
 	var flash_base: Color = _lamp_color().lightened(0.35) if is_night else Color(1.0, 0.99, 0.94)
 	var flash_col: Color = Color(flash_base.r, flash_base.g, flash_base.b, flash_alpha)
 	draw_colored_polygon(_rounded_rect_points(inset_r, tile_rad, tile_rad, tile_rad, tile_rad), flash_col)
+
+
+func _draw_potted_plant(cell_r: Rect2, outline: Color, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	var cx: float = cell_r.get_center().x
+	var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
+	var lw: float = clampf(s * 0.026, 1.4, 2.8)
+
+	var pot_col: Color = Color("#D98C6C")
+	var pot_rim_col: Color = Color("#E59F80")
+	var soil_col: Color = Color("#7A5945")
+	var leaf_dark: Color = Color("#6CAE75")
+	var leaf_light: Color = Color("#8CC98A")
+	var bud_col: Color = Color("#FFF0C9")
+
+	if is_night:
+		var lamp: Color = Color("#FFD98E")
+		pot_col = pot_col.lerp(lamp, 0.08).darkened(0.14)
+		pot_rim_col = pot_rim_col.lerp(lamp, 0.08).darkened(0.14)
+		leaf_dark = leaf_dark.lerp(lamp, 0.06).darkened(0.16)
+		leaf_light = leaf_light.lerp(lamp, 0.08).darkened(0.12)
+
+	# Ground shadow under pot.
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16)
+	draw_colored_polygon(_ellipse_points(Vector2(cx, top_y + s * 0.855), s * 0.23, s * 0.052, 20), shadow_col)
+
+	# Leaf cluster behind pot rim.
+	var stem_base: Vector2 = Vector2(cx, top_y + s * 0.56)
+	_draw_leaf(stem_base, Vector2(cx - s * 0.24, top_y + s * 0.34), s * 0.115, leaf_dark, outline, lw)
+	_draw_leaf(stem_base, Vector2(cx + s * 0.24, top_y + s * 0.34), s * 0.115, leaf_dark, outline, lw)
+	_draw_leaf(stem_base, Vector2(cx - s * 0.15, top_y + s * 0.21), s * 0.105, leaf_light, outline, lw)
+	_draw_leaf(stem_base, Vector2(cx + s * 0.15, top_y + s * 0.21), s * 0.105, leaf_light, outline, lw)
+	_draw_leaf(stem_base, Vector2(cx, top_y + s * 0.15), s * 0.11, leaf_light.lightened(0.08), outline, lw)
+
+	# Tiny warm coral-cream blossom tucked on the right leaf.
+	var flower_c: Vector2 = Vector2(cx + s * 0.085, top_y + s * 0.255)
+	var petal_r: float = maxf(s * 0.032, 2.0)
+	var petal_col: Color = Color("#F8C5CC")
+	if is_night:
+		petal_col = petal_col.darkened(0.08)
+	for i: int in range(5):
+		var ang: float = float(i) * (TAU / 5.0) - PI * 0.5
+		var pc: Vector2 = flower_c + Vector2(cos(ang), sin(ang)) * (petal_r * 0.85)
+		draw_circle(pc, petal_r, petal_col)
+		draw_arc(pc, petal_r, 0.0, TAU, 12, outline, maxf(lw * 0.5, 0.9), true)
+	draw_circle(flower_c, petal_r * 0.65, bud_col)
+
+	# Soil peek inside top of pot.
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, top_y + s * 0.57), s * 0.18, s * 0.04, 16),
+		soil_col
+	)
+
+	# Terracotta pot body (tapered trapezoid).
+	var pot_top_y: float = top_y + s * 0.61
+	var pot_bot_y: float = top_y + s * 0.84
+	var pot_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(cx - s * 0.19, pot_top_y),
+		Vector2(cx + s * 0.19, pot_top_y),
+		Vector2(cx + s * 0.14, pot_bot_y),
+		Vector2(cx - s * 0.14, pot_bot_y),
+	])
+	draw_colored_polygon(pot_pts, pot_col)
+	# Subtle highlight stripe on left side of pot.
+	draw_line(
+		Vector2(cx - s * 0.11, pot_top_y + s * 0.04),
+		Vector2(cx - s * 0.085, pot_bot_y - s * 0.04),
+		pot_rim_col.lightened(0.22),
+		maxf(s * 0.032, 2.0),
+		true
+	)
+	draw_polyline(_close_polyline(pot_pts), outline, lw, true)
+
+	# Pot rim lip.
+	var rim_r: Rect2 = Rect2(
+		Vector2(cx - s * 0.225, top_y + s * 0.545),
+		Vector2(s * 0.45, s * 0.082)
+	)
+	var rim_rad: float = minf(rim_r.size.y * 0.42, 5.0)
+	var rim_pts: PackedVector2Array = _rounded_rect_points(rim_r, rim_rad, rim_rad, rim_rad, rim_rad)
+	draw_colored_polygon(rim_pts, pot_rim_col)
+	draw_polyline(_close_polyline(rim_pts), outline, lw, true)
+
+
+func _draw_leaf(
+	base: Vector2,
+	tip: Vector2,
+	half_width: float,
+	fill: Color,
+	outline: Color,
+	lw: float
+) -> void:
+	var dir: Vector2 = tip - base
+	var len_val: float = dir.length()
+	if len_val < 1.0:
+		return
+	var u: Vector2 = dir / len_val
+	var n: Vector2 = Vector2(-u.y, u.x)
+
+	var pts: PackedVector2Array = PackedVector2Array()
+	var segs: int = 8
+	for i: int in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var bulge: float = sin(t * PI) * half_width
+		pts.append(base.lerp(tip, t) + n * bulge)
+	for i: int in range(segs - 1, 0, -1):
+		var t: float = float(i) / float(segs)
+		var bulge: float = sin(t * PI) * half_width
+		pts.append(base.lerp(tip, t) - n * bulge)
+
+	draw_colored_polygon(pts, fill)
+	draw_line(base.lerp(tip, 0.16), base.lerp(tip, 0.78), fill.darkened(0.20), maxf(lw * 0.65, 1.0), true)
+	draw_polyline(_close_polyline(pts), outline, lw, true)
+
+
+func _draw_teapot(cell_r: Rect2, cell: Vector2i, outline: Color, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	if s <= 4.0:
+		return
+	var cx: float = cell_r.get_center().x
+	var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
+	var lw: float = clampf(s * 0.026, 1.4, 2.8)
+
+	var is_blue: bool = ((cell.x ^ (cell.y >> 1)) & 1) == 0
+	var body_col: Color = Color("#FFF7EB")
+	var shade_col: Color = Color("#EFE0CA")
+	var lid_col: Color = Color("#FAF0DF")
+	var pat_col: Color = Color("#7FB2D6") if is_blue else Color("#E396AE")
+	var pat_soft: Color = Color("#B7D4E8") if is_blue else Color("#F2C2D1")
+	var gloss_col: Color = Color(1.0, 1.0, 1.0, 0.58)
+
+	if is_night:
+		var lamp: Color = _lamp_color()
+		body_col = body_col.lerp(lamp, 0.10).darkened(0.16)
+		shade_col = shade_col.lerp(lamp, 0.10).darkened(0.18)
+		lid_col = lid_col.lerp(lamp, 0.10).darkened(0.16)
+		pat_col = pat_col.lerp(lamp, 0.08).darkened(0.15)
+		pat_soft = pat_soft.lerp(lamp, 0.08).darkened(0.15)
+		gloss_col = Color(lamp.r, lamp.g, lamp.b, 0.26)
+
+	# Ground shadow under kettle.
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, top_y + s * 0.855), s * 0.27, s * 0.054, 20),
+		shadow_col
+	)
+
+	# Curved porcelain spout on the left (drawn behind body).
+	var sp0: Vector2 = Vector2(cx - s * 0.16, top_y + s * 0.68)
+	var sp1: Vector2 = Vector2(cx - s * 0.30, top_y + s * 0.62)
+	var sp2: Vector2 = Vector2(cx - s * 0.37, top_y + s * 0.43)
+	var spout_upper: PackedVector2Array = PackedVector2Array()
+	var spout_lower: PackedVector2Array = PackedVector2Array()
+	var spout_steps: int = 8
+	for i: int in range(spout_steps + 1):
+		var t: float = float(i) / float(spout_steps)
+		var inv: float = 1.0 - t
+		var pt: Vector2 = sp0 * (inv * inv) + sp1 * (2.0 * inv * t) + sp2 * (t * t)
+		var deriv: Vector2 = (sp1 - sp0) * (2.0 * inv) + (sp2 - sp1) * (2.0 * t)
+		var dlen: float = maxf(deriv.length(), 0.001)
+		var tang: Vector2 = deriv / dlen
+		var norm: Vector2 = Vector2(-tang.y, tang.x)
+		var half_w: float = lerpf(s * 0.068, s * 0.028, t)
+		spout_upper.append(pt - norm * half_w)
+		spout_lower.append(pt + norm * half_w)
+	var spout_pts: PackedVector2Array = PackedVector2Array()
+	for i: int in range(spout_upper.size()):
+		spout_pts.append(spout_upper[i])
+	for i: int in range(spout_lower.size() - 1, -1, -1):
+		spout_pts.append(spout_lower[i])
+	draw_colored_polygon(spout_pts, body_col)
+	draw_polyline(_close_polyline(spout_pts), outline, lw, true)
+
+	# Curved handle loop on the right (drawn behind body).
+	var h0: Vector2 = Vector2(cx + s * 0.17, top_y + s * 0.475)
+	var h1: Vector2 = Vector2(cx + s * 0.43, top_y + s * 0.46)
+	var h2: Vector2 = Vector2(cx + s * 0.41, top_y + s * 0.72)
+	var h3: Vector2 = Vector2(cx + s * 0.17, top_y + s * 0.725)
+	var handle_pts: PackedVector2Array = PackedVector2Array()
+	var handle_steps: int = 12
+	for i: int in range(handle_steps + 1):
+		var t: float = float(i) / float(handle_steps)
+		var inv: float = 1.0 - t
+		var pt: Vector2 = (
+			h0 * (inv * inv * inv)
+			+ h1 * (3.0 * inv * inv * t)
+			+ h2 * (3.0 * inv * t * t)
+			+ h3 * (t * t * t)
+		)
+		handle_pts.append(pt)
+	var handle_w: float = maxf(s * 0.056, 2.4)
+	draw_polyline(handle_pts, outline, handle_w + lw * 2.0, true)
+	draw_polyline(handle_pts, body_col, handle_w, true)
+
+	# Small pedestal foot under belly.
+	var foot_r: Rect2 = Rect2(
+		Vector2(cx - s * 0.155, top_y + s * 0.785),
+		Vector2(s * 0.31, s * 0.062)
+	)
+	var foot_rad: float = minf(foot_r.size.y * 0.45, 4.0)
+	var foot_pts: PackedVector2Array = _rounded_rect_points(foot_r, foot_rad, foot_rad, foot_rad, foot_rad)
+	draw_colored_polygon(foot_pts, shade_col)
+	draw_polyline(_close_polyline(foot_pts), outline, lw, true)
+
+	# Round plump cream porcelain kettle body.
+	var body_center: Vector2 = Vector2(cx, top_y + s * 0.615)
+	var body_rx: float = s * 0.265
+	var body_ry: float = s * 0.215
+	var body_pts: PackedVector2Array = _ellipse_points(body_center, body_rx, body_ry, 26)
+	draw_colored_polygon(body_pts, body_col)
+
+	# Gentle lower belly shading for cozy roundness.
+	var belly_shade: PackedVector2Array = PackedVector2Array()
+	var shade_segs: int = 14
+	for i: int in range(shade_segs + 1):
+		var ang: float = lerpf(0.18 * PI, 0.88 * PI, float(i) / float(shade_segs))
+		belly_shade.append(body_center + Vector2(cos(ang) * body_rx * 0.95, sin(ang) * body_ry * 0.95))
+	for i: int in range(shade_segs, -1, -1):
+		var ang: float = lerpf(0.18 * PI, 0.88 * PI, float(i) / float(shade_segs))
+		belly_shade.append(body_center + Vector2(cos(ang) * body_rx * 0.84, sin(ang) * body_ry * 0.78))
+	draw_colored_polygon(belly_shade, Color(shade_col.r, shade_col.g, shade_col.b, 0.65))
+
+	# Soft blue or rose painted porcelain pattern across the belly.
+	var band_pts: PackedVector2Array = PackedVector2Array()
+	var band_segs: int = 10
+	for i: int in range(band_segs + 1):
+		var u: float = lerpf(-0.84, 0.84, float(i) / float(band_segs))
+		var bx: float = cx + u * body_rx
+		var by: float = body_center.y + s * 0.025 + (1.0 - u * u) * s * 0.026
+		band_pts.append(Vector2(bx, by))
+	draw_polyline(band_pts, pat_soft, maxf(s * 0.026, 1.5), true)
+
+	# Little floral medallion in the middle plus two dainty side dots.
+	var motif_c: Vector2 = Vector2(cx, body_center.y + s * 0.042)
+	var dot_r: float = maxf(s * 0.028, 1.5)
+	for i: int in range(4):
+		var ang: float = float(i) * (PI * 0.5) + PI * 0.25
+		draw_circle(motif_c + Vector2(cos(ang), sin(ang)) * (dot_r * 0.92), dot_r * 0.78, pat_col)
+	draw_circle(motif_c, dot_r * 0.55, body_col)
+	draw_circle(Vector2(cx - s * 0.135, body_center.y + s * 0.032), maxf(s * 0.024, 1.4), pat_col)
+	draw_circle(Vector2(cx + s * 0.135, body_center.y + s * 0.032), maxf(s * 0.024, 1.4), pat_col)
+
+	# Porcelain glaze specular highlight on upper-left belly.
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx - s * 0.11, body_center.y - s * 0.085), s * 0.055, s * 0.028, 12),
+		gloss_col
+	)
+	draw_polyline(_close_polyline(body_pts), outline, lw, true)
+
+	# Domed lid sitting on top of the kettle.
+	var lid_base_y: float = top_y + s * 0.425
+	var dome_pts: PackedVector2Array = PackedVector2Array()
+	var dome_segs: int = 12
+	for i: int in range(dome_segs + 1):
+		var ang: float = lerpf(PI, TAU, float(i) / float(dome_segs))
+		dome_pts.append(Vector2(cx + cos(ang) * s * 0.15, lid_base_y + sin(ang) * s * 0.085))
+	draw_colored_polygon(dome_pts, lid_col)
+	draw_polyline(_close_polyline(dome_pts), outline, lw, true)
+
+	# Lid collar rim with a soft painted stripe.
+	var rim_r: Rect2 = Rect2(
+		Vector2(cx - s * 0.175, lid_base_y - s * 0.024),
+		Vector2(s * 0.35, s * 0.054)
+	)
+	var rim_rad: float = minf(rim_r.size.y * 0.45, 4.0)
+	var rim_pts: PackedVector2Array = _rounded_rect_points(rim_r, rim_rad, rim_rad, rim_rad, rim_rad)
+	draw_colored_polygon(rim_pts, lid_col)
+	draw_line(
+		Vector2(rim_r.position.x + rim_rad, rim_r.get_center().y),
+		Vector2(rim_r.end.x - rim_rad, rim_r.get_center().y),
+		pat_col,
+		maxf(s * 0.018, 1.2),
+		true
+	)
+	draw_polyline(_close_polyline(rim_pts), outline, lw, true)
+
+	# Cute round lid knob on top.
+	var knob_c: Vector2 = Vector2(cx, top_y + s * 0.31)
+	var knob_r: float = maxf(s * 0.044, 2.2)
+	draw_circle(knob_c, knob_r, pat_col)
+	draw_circle(knob_c + Vector2(-knob_r * 0.28, -knob_r * 0.25), knob_r * 0.32, gloss_col)
+	draw_arc(knob_c, knob_r, 0.0, TAU, 16, outline, lw, true)
+
+
+func _draw_cup(cell_r: Rect2, cell: Vector2i, outline: Color, is_night: bool) -> void:
+	var s: float = minf(cell_r.size.x, cell_r.size.y)
+	if s <= 4.0:
+		return
+	var cx: float = cell_r.get_center().x
+	var top_y: float = cell_r.position.y + (cell_r.size.y - s) * 0.5
+	var lw: float = clampf(s * 0.026, 1.4, 2.8)
+
+	var is_blue: bool = ((cell.x ^ (cell.y >> 1)) & 1) == 0
+	var body_col: Color = Color("#FFF7EB")
+	var shade_col: Color = Color("#EFE0CA")
+	var pat_col: Color = Color("#7FB2D6") if is_blue else Color("#E396AE")
+	var pat_soft: Color = Color("#B7D4E8") if is_blue else Color("#F2C2D1")
+	var tea_col: Color = Color("#C98952")
+	var gloss_col: Color = Color(1.0, 1.0, 1.0, 0.55)
+
+	if is_night:
+		var lamp: Color = _lamp_color()
+		body_col = body_col.lerp(lamp, 0.10).darkened(0.16)
+		shade_col = shade_col.lerp(lamp, 0.10).darkened(0.18)
+		pat_col = pat_col.lerp(lamp, 0.08).darkened(0.15)
+		pat_soft = pat_soft.lerp(lamp, 0.08).darkened(0.15)
+		tea_col = tea_col.lerp(lamp, 0.08).darkened(0.18)
+		gloss_col = Color(lamp.r, lamp.g, lamp.b, 0.25)
+
+	# Ground shadow under saucer.
+	var shadow_col: Color = Color(outline.r, outline.g, outline.b, 0.16)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, top_y + s * 0.855), s * 0.30, s * 0.052, 20),
+		shadow_col
+	)
+
+	# Saucer plate.
+	var saucer_c: Vector2 = Vector2(cx, top_y + s * 0.775)
+	var saucer_rx: float = s * 0.335
+	var saucer_ry: float = s * 0.095
+	var saucer_pts: PackedVector2Array = _ellipse_points(saucer_c, saucer_rx, saucer_ry, 26)
+	draw_colored_polygon(saucer_pts, body_col)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx, saucer_c.y - s * 0.004), saucer_rx * 0.64, saucer_ry * 0.60, 18),
+		shade_col
+	)
+	var saucer_accent: PackedVector2Array = PackedVector2Array()
+	var acc_segs: int = 12
+	for i: int in range(acc_segs + 1):
+		var ang: float = lerpf(0.12 * PI, 0.88 * PI, float(i) / float(acc_segs))
+		saucer_accent.append(saucer_c + Vector2(cos(ang) * saucer_rx * 0.86, sin(ang) * saucer_ry * 0.78))
+	draw_polyline(saucer_accent, pat_soft, maxf(s * 0.016, 1.1), true)
+	draw_polyline(_close_polyline(saucer_pts), outline, lw, true)
+
+	# Little cup handle on the right (drawn behind cup body).
+	var h0: Vector2 = Vector2(cx + s * 0.17, top_y + s * 0.50)
+	var h1: Vector2 = Vector2(cx + s * 0.365, top_y + s * 0.49)
+	var h2: Vector2 = Vector2(cx + s * 0.35, top_y + s * 0.675)
+	var h3: Vector2 = Vector2(cx + s * 0.145, top_y + s * 0.675)
+	var handle_pts: PackedVector2Array = PackedVector2Array()
+	var handle_steps: int = 10
+	for i: int in range(handle_steps + 1):
+		var t: float = float(i) / float(handle_steps)
+		var inv: float = 1.0 - t
+		var pt: Vector2 = (
+			h0 * (inv * inv * inv)
+			+ h1 * (3.0 * inv * inv * t)
+			+ h2 * (3.0 * inv * t * t)
+			+ h3 * (t * t * t)
+		)
+		handle_pts.append(pt)
+	var handle_w: float = maxf(s * 0.048, 2.2)
+	draw_polyline(handle_pts, outline, handle_w + lw * 2.0, true)
+	draw_polyline(handle_pts, body_col, handle_w, true)
+
+	# Rounded tapered teacup body.
+	var rim_y: float = top_y + s * 0.455
+	var rim_rx: float = s * 0.215
+	var rim_ry: float = s * 0.066
+	var bot_y: float = top_y + s * 0.755
+	var cup_pts: PackedVector2Array = PackedVector2Array()
+	var wall_steps: int = 6
+	for i: int in range(wall_steps + 1):
+		var t: float = float(i) / float(wall_steps)
+		var y_pos: float = lerpf(rim_y, bot_y - s * 0.055, t)
+		var w_frac: float = lerpf(1.0, 0.68, t * t)
+		cup_pts.append(Vector2(cx - rim_rx * w_frac, y_pos))
+	var bot_segs: int = 8
+	for i: int in range(1, bot_segs):
+		var ang: float = lerpf(PI, 0.0, float(i) / float(bot_segs))
+		cup_pts.append(Vector2(cx + cos(ang) * rim_rx * 0.68, (bot_y - s * 0.055) + sin(ang) * s * 0.055))
+	for i: int in range(wall_steps, -1, -1):
+		var t: float = float(i) / float(wall_steps)
+		var y_pos: float = lerpf(rim_y, bot_y - s * 0.055, t)
+		var w_frac: float = lerpf(1.0, 0.68, t * t)
+		cup_pts.append(Vector2(cx + rim_rx * w_frac, y_pos))
+	draw_colored_polygon(cup_pts, body_col)
+
+	# Subtle painted porcelain band plus dainty center motif on the cup.
+	var cup_band: PackedVector2Array = PackedVector2Array()
+	var cb_segs: int = 8
+	for i: int in range(cb_segs + 1):
+		var u: float = lerpf(-0.84, 0.84, float(i) / float(cb_segs))
+		var bx: float = cx + u * rim_rx * 0.90
+		var by: float = top_y + s * 0.595 + (1.0 - u * u) * s * 0.022
+		cup_band.append(Vector2(bx, by))
+	draw_polyline(cup_band, pat_soft, maxf(s * 0.024, 1.3), true)
+	draw_circle(Vector2(cx, top_y + s * 0.612), maxf(s * 0.028, 1.6), pat_col)
+	draw_circle(Vector2(cx - s * 0.095, top_y + s * 0.602), maxf(s * 0.018, 1.1), pat_col)
+	draw_circle(Vector2(cx + s * 0.095, top_y + s * 0.602), maxf(s * 0.018, 1.1), pat_col)
+
+	# Soft specular highlight on the left side of the cup.
+	draw_line(
+		Vector2(cx - rim_rx * 0.56, top_y + s * 0.555),
+		Vector2(cx - rim_rx * 0.44, top_y + s * 0.675),
+		gloss_col,
+		maxf(s * 0.030, 1.6),
+		true
+	)
+	draw_polyline(_close_polyline(cup_pts), outline, lw, true)
+
+	# Cup top opening rim and warm amber tea inside.
+	var rim_c: Vector2 = Vector2(cx, rim_y)
+	var rim_pts: PackedVector2Array = _ellipse_points(rim_c, rim_rx, rim_ry, 22)
+	draw_colored_polygon(rim_pts, body_col)
+	var tea_c: Vector2 = Vector2(cx, rim_y + s * 0.008)
+	draw_colored_polygon(
+		_ellipse_points(tea_c, rim_rx * 0.80, rim_ry * 0.72, 18),
+		tea_col
+	)
+	draw_colored_polygon(
+		_ellipse_points(Vector2(cx - rim_rx * 0.25, tea_c.y - rim_ry * 0.14), rim_rx * 0.24, rim_ry * 0.18, 10),
+		Color(gloss_col.r, gloss_col.g, gloss_col.b, gloss_col.a * 0.75)
+	)
+	draw_polyline(_close_polyline(rim_pts), outline, lw, true)
 
 
 func _draw_steam(is_night: bool) -> void:
@@ -1437,30 +1944,44 @@ func _draw_remove_ghost_bodies(outline: Color, text_col: Color, is_night: bool) 
 
 
 func _draw_remove_ghost_puffs(is_night: bool) -> void:
-	if _remove_ghosts.is_empty():
-		return
 	for ghost: _RemoveGhost in _remove_ghosts:
 		if ghost.reduce_motion or ghost.elapsed < 0.0 or ghost.puff_origins.is_empty():
 			continue
-		var u: float = clampf(ghost.elapsed / maxf(ghost.duration, 0.001), 0.0, 1.0)
-		var ease_out: float = 1.0 - pow(1.0 - u, 2.0)
-		var frame_idx: int = clampi(int(u * 3.0), 0, 2)
-		var ptex: Texture2D = ArtAssetsScript.poof(frame_idx)
-		var alpha: float = (1.0 - u) * (0.85 if is_night else 0.94)
-		if alpha <= 0.01:
+		var t: float = clampf(ghost.elapsed / maxf(ghost.duration, 0.001), 0.0, 1.0)
+		var ease_t: float = 1.0 - (1.0 - t) * (1.0 - t)
+		var fade_in: float = minf(t / 0.16, 1.0)
+		var puff_alpha: float = fade_in * (1.0 - t) * (0.58 if is_night else 0.72)
+		if puff_alpha <= 0.005:
 			continue
-		var tint: Color = Color(0.92, 0.90, 0.98, alpha) if is_night else Color(1.0, 1.0, 1.0, alpha)
-		var count: int = mini(ghost.puff_origins.size(), ghost.puff_dirs.size())
+
+		var br: Rect2 = layout.rect_to_local(ghost.rect).grow(-BLANKET_INSET)
+		if br.size.x <= 4.0 or br.size.y <= 4.0:
+			continue
+		var center: Vector2 = br.get_center()
+		var half_size: Vector2 = br.size * 0.5
+		var unit: float = minf(layout.cell_size, minf(br.size.x, br.size.y))
+		var blanket_col: Color = _palette_blanket_color(ghost.color_index)
+		var cloud_base: Color
+		if is_night:
+			cloud_base = _palette_color("text", Color("#F1E4D3")).lerp(blanket_col, 0.22)
+		else:
+			cloud_base = _palette_color("bg", Color("#FFF6EC")).lightened(0.65).lerp(blanket_col, 0.16)
+		var halo_col: Color = Color(cloud_base.r, cloud_base.g, cloud_base.b, puff_alpha * 0.38)
+		var core_col: Color = Color(cloud_base.r, cloud_base.g, cloud_base.b, puff_alpha)
+
+		var count: int = ghost.puff_origins.size()
 		for i: int in range(count):
-			var travel: float = ghost.puff_travels[i] if i < ghost.puff_travels.size() else 28.0
-			var base_r: float = ghost.puff_radii[i] if i < ghost.puff_radii.size() else 8.0
-			var pos: Vector2 = ghost.puff_origins[i] + ghost.puff_dirs[i] * (travel * ease_out)
-			var sz: float = maxf(18.0, base_r * lerpf(2.2, 3.8, u))
-			var pr: Rect2 = Rect2(pos - Vector2(sz, sz) * 0.5, Vector2(sz, sz))
-			if ptex != null:
-				ArtAssetsScript.draw_contain(self, ptex, pr, tint)
-			else:
-				draw_circle(pos, base_r * lerpf(0.7, 1.4, u), Color(1.0, 0.98, 0.94, alpha * 0.7))
+			var orig: Vector2 = ghost.puff_origins[i]
+			var dir_vec: Vector2 = ghost.puff_dirs[i]
+			var pos: Vector2 = (
+				center
+				+ Vector2(orig.x * half_size.x, orig.y * half_size.y)
+				+ dir_vec * (ghost.puff_travels[i] * unit * ease_t)
+			)
+			var puff_r: float = clampf(unit * ghost.puff_radii[i], 6.0, 20.0) * lerpf(0.6, 1.2, ease_t)
+			if puff_r > 0.5:
+				draw_circle(pos, puff_r * 1.35, halo_col)
+				draw_circle(pos, puff_r, core_col)
 
 
 func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
@@ -1503,9 +2024,9 @@ func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 
 
 func _draw_single_blanket(
-	rect_grid: Rect2i,
+	cell_r: Rect2i,
 	color_index: int,
-	fixed: bool,
+	is_fixed: bool,
 	verdict: int,
 	outline: Color,
 	text_col: Color,
@@ -1516,77 +2037,86 @@ func _draw_single_blanket(
 	ripple_elapsed: float = 0.0,
 	show_mistake_edge: bool = false
 ) -> void:
-	var raw_r: Rect2 = layout.rect_to_local(rect_grid).grow(-BLANKET_INSET)
-	if raw_r.size.x <= 4.0 or raw_r.size.y <= 4.0:
+	if anim_alpha <= 0.002 or anim_scale <= 0.01:
 		return
-	var clamped_alpha: float = clampf(anim_alpha, 0.0, 1.0)
-	if clamped_alpha <= 0.005:
+	var raw_r: Rect2 = layout.rect_to_local(cell_r)
+	var br: Rect2 = raw_r.grow(-BLANKET_INSET)
+	if br.size.x <= 4.0 or br.size.y <= 4.0:
 		return
 
-	var has_no_cat: bool = (verdict == RuleCheckerScript.Verdict.NO_CAT)
-	var has_mystery: bool = false
-	if state != null:
-		for c_data: CatDataScript in state.cats_in(rect_grid):
-			if c_data.kind == CatDataScript.Kind.MYSTERY:
-				has_mystery = true
-				break
+	var has_scale: bool = not is_equal_approx(anim_scale, 1.0)
+	if has_scale:
+		var center: Vector2 = br.get_center()
+		draw_set_transform(center * (1.0 - anim_scale), 0.0, Vector2(anim_scale, anim_scale))
 
-	var r: Rect2 = raw_r
-	if not is_equal_approx(anim_scale, 1.0):
-		var c: Vector2 = raw_r.get_center()
-		var ns: Vector2 = raw_r.size * anim_scale
-		r = Rect2(c - ns * 0.5, ns)
-	if ripple_t >= 0.0 and ripple_t < 1.0:
-		var swell: float = sin(ripple_elapsed * 20.0) * (1.0 - ripple_t) * minf(2.6, minf(r.size.x, r.size.y) * 0.02)
-		r = r.grow(swell)
+	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(br.size.x, br.size.y) * 0.24)
+	var base_col: Color = _palette_blanket_color(color_index)
+	var is_no_cat: bool = verdict == RuleCheckerScript.Verdict.NO_CAT
+	var is_multi_cat: bool = verdict == RuleCheckerScript.Verdict.MULTI_CAT
+	var fill_col: Color = _desaturate_blanket_color(base_col, is_night) if is_no_cat else base_col
+	var draw_fill: Color = Color(fill_col.r, fill_col.g, fill_col.b, fill_col.a * anim_alpha)
 
-	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(r.size.x, r.size.y) * 0.24)
-	var shadow_r: Rect2 = r
-	shadow_r.position.y += 3.0
-	var shadow_col: Color = Color(
-		outline.r, outline.g, outline.b, (0.20 if is_night else 0.11) * clamped_alpha
-	)
-	draw_colored_polygon(_rounded_rect_points(shadow_r, rad, rad, rad, rad), shadow_col)
-
-	var is_wrong: bool = (
-		verdict == RuleCheckerScript.Verdict.WRONG_AREA
-		or verdict == RuleCheckerScript.Verdict.WRONG_SHAPE
-		or verdict == RuleCheckerScript.Verdict.RULE_BROKEN
-		or verdict == RuleCheckerScript.Verdict.MULTI_CAT
-	)
-	var tex: Texture2D = null
-	if show_mistake_edge or (is_wrong and verdict == RuleCheckerScript.Verdict.MULTI_CAT):
-		tex = ArtAssetsScript.blanket_state("error")
-	elif has_mystery and not fixed:
-		tex = ArtAssetsScript.blanket_state("mystery")
+	var use_ripple: bool = ripple_t >= 0.0 and ripple_t < 1.0 and br.size.x >= 16.0 and br.size.y >= 16.0
+	var blanket_pts: PackedVector2Array
+	if use_ripple:
+		blanket_pts = _rippled_rounded_rect_points(br, rad, ripple_t, ripple_elapsed)
 	else:
-		tex = ArtAssetsScript.blanket(color_index)
+		blanket_pts = _rounded_rect_points(br, rad, rad, rad, rad)
+	var closed_pts: PackedVector2Array = _close_polyline(blanket_pts)
 
-	var night_tint: Color = Color(0.84, 0.82, 0.90, clamped_alpha) if is_night else Color(1.0, 1.0, 1.0, clamped_alpha)
-	if has_no_cat:
-		night_tint = Color(night_tint.r * 0.88, night_tint.g * 0.88, night_tint.b * 0.90, clamped_alpha * 0.82)
-	elif is_wrong and not show_mistake_edge:
-		night_tint = Color(night_tint.r * 0.94, night_tint.g * 0.90, night_tint.b * 0.90, clamped_alpha * 0.92)
+	# Plush soft shadow beneath blanket.
+	var shadow_pts: PackedVector2Array = _rounded_rect_points(
+		Rect2(br.position + Vector2(0.0, 2.5), br.size),
+		rad,
+		rad,
+		rad,
+		rad
+	)
+	draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, (0.16 if is_night else 0.12) * anim_alpha))
 
-	var min_side: float = minf(r.size.x, r.size.y)
-	var q_px: int = clampi(int(roundf(min_side / 16.0)) * 16, 64, 240)
-	var margin: float = minf(26.0, min_side * 0.25)
-	if tex != null:
-		var fit_tex: Texture2D = ArtAssetsScript.sized_texture(tex, q_px, true)
-		ArtAssetsScript.draw_nine_patch(self, fit_tex, r, margin, night_tint, false)
+	# Main pastel blanket fill (soft desaturated grey when NO_CAT).
+	draw_colored_polygon(blanket_pts, draw_fill)
+
+	# Subtle per-color-index pattern clipped neatly inside the blanket.
+	var pat_alpha: float = (0.55 if is_no_cat else 1.0) * anim_alpha
+	_draw_blanket_pattern(br, rad, color_index, fill_col, is_night, pat_alpha)
+
+	# Subtle quilted inner stitch line.
+	var stitch_inset: float = minf(5.5, minf(br.size.x, br.size.y) * 0.12)
+	var stitch_r: Rect2 = br.grow(-stitch_inset)
+	var stitch_rad: float = maxf(rad - stitch_inset * 0.7, 2.0)
+	var stitch_alpha: float = ((0.14 if is_night else 0.24) if is_no_cat else (0.22 if is_night else 0.36)) * anim_alpha
+	var stitch_col: Color = Color(1.0, 1.0, 1.0, stitch_alpha)
+	_draw_dashed_rounded_rect(stitch_r, stitch_rad, stitch_col, 1.3, 6.0, 5.0)
+
+	# Outer blanket border: 3 px Palette warning border for MULTI_CAT, warm border otherwise.
+	if is_multi_cat:
+		var warn_col: Color = _palette_color("warning", Color("#E57373"))
+		var warn_halo: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.26 if is_night else 0.22) * anim_alpha)
+		var warn_line: Color = Color(warn_col.r, warn_col.g, warn_col.b, warn_col.a * anim_alpha)
+		draw_polyline(closed_pts, warn_halo, 5.0, true)
+		draw_polyline(closed_pts, warn_line, 3.0, true)
 	else:
-		var base_col: Color = _palette_blanket_color(color_index)
-		base_col.a = clamped_alpha
-		draw_colored_polygon(_rounded_rect_points(r, rad, rad, rad, rad), base_col)
+		var border_base: Color = fill_col.darkened(0.24 if is_night else 0.20)
+		var border_col: Color = Color(border_base.r, border_base.g, border_base.b, border_base.a * anim_alpha)
+		var border_w: float = 2.6 if is_fixed else 1.8
+		draw_polyline(closed_pts, border_col, border_w, true)
 
-	if has_no_cat and not show_mistake_edge:
-		var hint_tex: Texture2D = ArtAssetsScript.blanket_state("hint")
-		if hint_tex != null:
-			var no_cat_tint: Color = Color(text_col.r, text_col.g, text_col.b, 0.36 * clamped_alpha)
-			ArtAssetsScript.draw_nine_patch(self, hint_tex, r.grow(-2.0), minf(18.0, margin), no_cat_tint, false)
-	if fixed:
-		var pts: PackedVector2Array = _rounded_rect_points(r.grow(-1.0), rad, rad, rad, rad)
-		draw_polyline(_close_polyline(pts), Color(outline.r, outline.g, outline.b, 0.32 * clamped_alpha), 2.4, true)
+	# Help setting 15.3 (show_mistakes): dotted warning edge on wrong blankets 1.5 s after placement.
+	if show_mistake_edge and not is_fixed:
+		var warn_base: Color = _palette_color("warning", Color("#E57373"))
+		var dot_base: Color = warn_base.lightened(0.06) if is_night else warn_base.darkened(0.10)
+		var dot_col: Color = Color(dot_base.r, dot_base.g, dot_base.b, 0.96 * anim_alpha)
+		var halo_base: Color = _palette_color("grid", Color("#3A3155")).darkened(0.25) if is_night else _palette_color("bg", Color("#FFF6EC")).lightened(0.65)
+		var halo_col: Color = Color(halo_base.r, halo_base.g, halo_base.b, 0.82 * anim_alpha)
+		_draw_dotted_rounded_rect(br, rad, dot_col, halo_col, 2.7, 10.5)
+
+	# Small "?" marker in the middle of a NO_CAT blanket.
+	if is_no_cat:
+		_draw_no_cat_marker(br, fill_col, outline, text_col, is_night, anim_alpha)
+
+	if has_scale:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_sure_glow(is_night: bool) -> void:
@@ -1616,20 +2146,39 @@ func _draw_hint_rect(is_night: bool) -> void:
 	var hr: Rect2 = layout.rect_to_local(hint_rect).grow(-BLANKET_INSET)
 	if hr.size.x <= 4.0 or hr.size.y <= 4.0:
 		return
-	var pulse: float = 0.72 + 0.28 * sin(_hint_pulse_time * HINT_PULSE_SPEED) if _is_hint_pulsing() else 0.88
-	var lamp: Color = _lamp_color()
-	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(hr.size.x, hr.size.y) * 0.24)
-	var pts: PackedVector2Array = _rounded_rect_points(hr, rad, rad, rad, rad)
-	var glow_a: float = (0.14 if is_night else 0.16) * pulse
-	draw_colored_polygon(pts, Color(lamp.r, lamp.g, lamp.b, glow_a))
 
-	var htex: Texture2D = ArtAssetsScript.blanket_state("hint")
-	if htex != null:
-		var margin: float = minf(24.0, minf(hr.size.x, hr.size.y) * 0.28)
-		ArtAssetsScript.draw_nine_patch(self, htex, hr, margin, Color(1.0, 1.0, 1.0, 0.85 * pulse), false)
+	var pulse: float = 0.65 if _should_reduce_motion() else (0.5 + 0.5 * sin(_hint_pulse_time * HINT_PULSE_SPEED))
+	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(hr.size.x, hr.size.y) * 0.24)
+	var lamp_col: Color = _lamp_color()
+	var outline: Color = _outline_color()
+	var warm_white: Color
+	if is_night:
+		warm_white = _palette_color("text", Color("#F1E4D3")).lightened(0.28)
 	else:
-		var closed_pts: PackedVector2Array = _close_polyline(pts)
-		draw_polyline(closed_pts, Color(lamp.r, lamp.g, lamp.b, 0.90 * pulse), 3.4, true)
+		warm_white = _palette_color("bg", Color("#FFF6EC")).lightened(0.68)
+
+	# Gentle warm interior tint so the target footprint reads clearly on both day and night floors.
+	var fill_pts: PackedVector2Array = _rounded_rect_points(hr, rad, rad, rad, rad)
+	var fill_alpha: float = lerpf(0.11, 0.21, pulse) if is_night else lerpf(0.10, 0.19, pulse)
+	draw_colored_polygon(fill_pts, Color(lamp_col.r, lamp_col.g, lamp_col.b, fill_alpha))
+
+	var dash_len: float = 13.0
+	var gap_len: float = 8.0
+	if is_night:
+		var halo_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.24, 0.42, pulse))
+		var main_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.84, 1.0, pulse))
+		var core_col: Color = Color(warm_white.r, warm_white.g, warm_white.b, lerpf(0.55, 0.85, pulse))
+		_draw_dashed_rounded_rect(hr, rad, halo_col, lerpf(7.4, 9.2, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, main_col, lerpf(3.6, 4.4, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, core_col, 1.8, dash_len, gap_len)
+	else:
+		var contrast_col: Color = Color(outline.r, outline.g, outline.b, lerpf(0.26, 0.38, pulse))
+		var lamp_warm: Color = lamp_col.darkened(0.10)
+		var main_col: Color = Color(lamp_warm.r, lamp_warm.g, lamp_warm.b, lerpf(0.84, 1.0, pulse))
+		var core_col: Color = Color(warm_white.r, warm_white.g, warm_white.b, lerpf(0.80, 0.96, pulse))
+		_draw_dashed_rounded_rect(hr, rad, contrast_col, lerpf(6.6, 7.8, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, main_col, lerpf(4.4, 5.2, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(hr, rad, core_col, 2.2, dash_len, gap_len)
 
 
 func _draw_hint_cat(is_night: bool) -> void:
@@ -1725,6 +2274,219 @@ func _ease_out_back(t: float) -> float:
 	return 1.0 + c3 * u * u * u + c1 * u * u
 
 
+func _rippled_rounded_rect_points(
+	br: Rect2,
+	rad: float,
+	ripple_t: float,
+	ripple_elapsed: float
+) -> PackedVector2Array:
+	var base_pts: PackedVector2Array = _close_polyline(_rounded_rect_points(br, rad, rad, rad, rad))
+	if base_pts.size() < 4:
+		return _rounded_rect_points(br, rad, rad, rad, rad)
+
+	var seg_count: int = base_pts.size() - 1
+	var seg_lens: PackedFloat32Array = PackedFloat32Array()
+	seg_lens.resize(seg_count)
+	var total_len: float = 0.0
+	for i: int in range(seg_count):
+		var seg_l: float = base_pts[i].distance_to(base_pts[i + 1])
+		seg_lens[i] = seg_l
+		total_len += seg_l
+	if total_len <= 1.0:
+		return _rounded_rect_points(br, rad, rad, rad, rad)
+
+	var sample_count: int = clampi(int(roundf(total_len / 10.0)), 36, 96)
+	var sampled: PackedVector2Array = PackedVector2Array()
+	sampled.resize(sample_count)
+	var seg_idx: int = 0
+	var seg_start_dist: float = 0.0
+	for s_i: int in range(sample_count):
+		var target_dist: float = (float(s_i) / float(sample_count)) * total_len
+		while seg_idx < seg_count - 1 and seg_start_dist + seg_lens[seg_idx] < target_dist:
+			seg_start_dist += seg_lens[seg_idx]
+			seg_idx += 1
+		var cur_seg_len: float = seg_lens[seg_idx]
+		var local_t: float = 0.0
+		if cur_seg_len > 0.0001:
+			local_t = clampf((target_dist - seg_start_dist) / cur_seg_len, 0.0, 1.0)
+		sampled[s_i] = base_pts[seg_idx].lerp(base_pts[seg_idx + 1], local_t)
+
+	var fade: float = (1.0 - ripple_t) * (1.0 - ripple_t)
+	var max_amp: float = minf(3.0, minf(br.size.x, br.size.y) * 0.04)
+	var amp: float = max_amp * fade
+	var wave_cycles: float = 5.0
+	var out_pts: PackedVector2Array = PackedVector2Array()
+	out_pts.resize(sample_count)
+	for s_i: int in range(sample_count):
+		var prev_pt: Vector2 = sampled[(s_i - 1 + sample_count) % sample_count]
+		var next_pt: Vector2 = sampled[(s_i + 1) % sample_count]
+		var tang: Vector2 = next_pt - prev_pt
+		var tang_len: float = tang.length()
+		var outward: Vector2 = Vector2.ZERO
+		if tang_len > 0.0001:
+			outward = Vector2(tang.y / tang_len, -tang.x / tang_len)
+		var u: float = float(s_i) / float(sample_count)
+		var phase: float = u * TAU * wave_cycles - ripple_elapsed * 14.0
+		out_pts[s_i] = sampled[s_i] + outward * (sin(phase) * amp)
+	return out_pts
+
+
+func _desaturate_blanket_color(col: Color, is_night: bool) -> Color:
+	var lum: float = col.get_luminance()
+	if is_night:
+		var grey_val: float = clampf(lum * 0.66, 0.36, 0.50)
+		var night_grey: Color = Color(grey_val, grey_val * 0.98, grey_val * 1.05, col.a)
+		return night_grey.lerp(col, 0.14)
+	var day_grey_val: float = clampf(lum * 0.94, 0.72, 0.81)
+	var day_grey: Color = Color(day_grey_val, day_grey_val * 0.99, day_grey_val * 0.97, col.a)
+	return day_grey.lerp(col, 0.14)
+
+
+func _draw_no_cat_marker(
+	br: Rect2,
+	fill_col: Color,
+	outline: Color,
+	text_col: Color,
+	is_night: bool,
+	alpha_scale: float = 1.0
+) -> void:
+	var font: Font = ThemeDB.fallback_font
+	if font == null:
+		return
+	var unit: float = minf(layout.cell_size, minf(br.size.x, br.size.y))
+	var font_size: int = clampi(int(round(unit * 0.28)), 14, 28)
+	var center: Vector2 = br.get_center()
+
+	# Subtle soft medallion behind "?" so blanket patterns never clutter the glyph.
+	var disc_r: float = clampf(float(font_size) * 0.68, 10.0, unit * 0.32)
+	var disc_col: Color
+	var glyph_col: Color
+	if is_night:
+		disc_col = fill_col.darkened(0.24)
+		disc_col.a = 0.72 * alpha_scale
+		glyph_col = Color(text_col.r, text_col.g, text_col.b, 0.88 * alpha_scale)
+	else:
+		disc_col = fill_col.lightened(0.26)
+		disc_col.a = 0.76 * alpha_scale
+		glyph_col = Color(outline.r, outline.g, outline.b, 0.72 * alpha_scale)
+
+	draw_circle(center, disc_r, disc_col)
+
+	var label: String = "?"
+	var text_size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+	var ascent: float = font.get_ascent(font_size)
+	var descent: float = font.get_descent(font_size)
+	var text_pos: Vector2 = Vector2(
+		center.x - text_size.x * 0.5,
+		center.y + (ascent - descent) * 0.44
+	)
+	draw_string_outline(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 1, glyph_col)
+	draw_string(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, glyph_col)
+
+
+func _draw_blanket_pattern(
+	br: Rect2,
+	radius: float,
+	color_index: int,
+	base_col: Color,
+	is_night: bool,
+	alpha_scale: float = 1.0
+) -> void:
+	var pad: float = maxf(radius * 0.45, 5.0)
+	var inner: Rect2 = br.grow(-pad)
+	if inner.size.x <= 4.0 or inner.size.y <= 4.0:
+		return
+
+	var pat_idx: int = posmod(color_index, PATTERN_COUNT)
+	var pat_col: Color = base_col.darkened(0.32 if is_night else 0.26)
+	pat_col.a = (0.24 if is_night else 0.20) * alpha_scale
+	var pat_light: Color = Color(1.0, 1.0, 1.0, (0.18 if is_night else 0.26) * alpha_scale)
+
+	match pat_idx:
+		0:
+			# Stripes (soft vertical stripes).
+			var step: float = 16.0
+			var stripe_w: float = 4.0
+			var x: float = inner.position.x + step * 0.5
+			while x < inner.end.x:
+				draw_line(Vector2(x, inner.position.y), Vector2(x, inner.end.y), pat_col, stripe_w, true)
+				x += step
+		1:
+			# Dots (staggered clean soft polka dots).
+			var step: float = 18.0
+			var dot_r: float = 3.0
+			var dot_col: Color = pat_light
+			dot_col.a = (0.28 if is_night else 0.38) * alpha_scale
+			var row: int = 0
+			var y: float = inner.position.y + step * 0.45
+			while y < inner.end.y:
+				var offset_x: float = (step * 0.5) if (row % 2 == 1) else 0.0
+				var x: float = inner.position.x + step * 0.45 + offset_x
+				while x < inner.end.x:
+					draw_circle(Vector2(x, y), dot_r, dot_col)
+					x += step
+				y += step * 0.85
+				row += 1
+		2:
+			# Small checks (subtle gingham squares).
+			var step: float = 18.0
+			var sq_size: float = 7.5
+			var check_col: Color = pat_col
+			check_col.a = (0.18 if is_night else 0.16) * alpha_scale
+			var row: int = 0
+			var y: float = inner.position.y + 3.0
+			while y + sq_size <= inner.end.y:
+				var col_idx: int = row % 2
+				var x: float = inner.position.x + 3.0 + float(col_idx) * step * 0.5
+				while x + sq_size <= inner.end.x:
+					draw_rect(Rect2(Vector2(x, y), Vector2(sq_size, sq_size)), check_col, true)
+					x += step
+				y += step * 0.5
+				row += 1
+		3:
+			# Diagonal lines (45-degree lines clipped cleanly to inner rect).
+			var step: float = 15.0
+			var diag_span: float = inner.size.x + inner.size.y
+			var d: float = step * 0.5
+			while d < diag_span:
+				var p0: Vector2 = Vector2(inner.position.x + d, inner.position.y)
+				var p1: Vector2 = Vector2(inner.position.x, inner.position.y + d)
+				var clipped: PackedVector2Array = _clip_segment_to_rect(p0, p1, inner)
+				if clipped.size() == 2:
+					draw_line(clipped[0], clipped[1], pat_col, 2.2, true)
+				d += step
+		4:
+			# Tiny hearts (staggered pattern).
+			var step: float = 22.0
+			var heart_r: float = 3.8
+			var row: int = 0
+			var y: float = inner.position.y + heart_r + 4.0
+			while y + heart_r < inner.end.y:
+				var offset_x: float = (step * 0.5) if (row % 2 == 1) else 0.0
+				var x: float = inner.position.x + heart_r + 4.0 + offset_x
+				while x + heart_r < inner.end.x:
+					_draw_tiny_heart(Vector2(x, y), heart_r, pat_col)
+					x += step
+				y += step * 0.82
+				row += 1
+		5:
+			# Waves (gentle horizontal sine ripples).
+			var row_step: float = 17.0
+			var wave_amp: float = 2.8
+			var wave_len: float = 20.0
+			var y: float = inner.position.y + wave_amp + 4.0
+			while y + wave_amp < inner.end.y:
+				var wave_pts: PackedVector2Array = PackedVector2Array()
+				var x: float = inner.position.x
+				while x <= inner.end.x:
+					var phase: float = (x - inner.position.x) / wave_len * TAU
+					wave_pts.append(Vector2(x, y + sin(phase) * wave_amp))
+					x += 3.0
+				if wave_pts.size() >= 2:
+					draw_polyline(wave_pts, pat_col, 1.9, true)
+				y += row_step
+
+
 func _preview_color_index(r: Rect2i) -> int:
 	if state == null:
 		return 0
@@ -1782,38 +2544,151 @@ func _draw_preview(is_night: bool) -> void:
 	var pts: PackedVector2Array = _rounded_rect_points(pr, rad, rad, rad, rad)
 	var closed_pts: PackedVector2Array = _close_polyline(pts)
 	var outline: Color = _outline_color()
+
 	var color_idx: int = _preview_color_index(preview_rect)
-	var btex: Texture2D = ArtAssetsScript.blanket(color_idx)
-	var margin: float = minf(24.0, minf(pr.size.x, pr.size.y) * 0.28)
+	var fabric_base: Color = _palette_blanket_color(color_idx)
 
 	if _preview_status == DragLogicScript.Status.BLOCKED:
 		var warn_col: Color = _palette_color("warning", Color("#E57373"))
-		if btex != null:
-			ArtAssetsScript.draw_nine_patch(self, btex, pr, margin, Color(1.0, 0.72, 0.72, 0.36), false)
-		draw_colored_polygon(pts, Color(warn_col.r, warn_col.g, warn_col.b, 0.22))
+		var blocked_fabric: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, 0.24 if is_night else 0.26)
+		draw_colored_polygon(pts, blocked_fabric)
+		_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.35)
+		var warn_tint: Color = Color(warn_col.r, warn_col.g, warn_col.b, 0.26 if is_night else 0.22)
+		draw_colored_polygon(pts, warn_tint)
 		draw_polyline(closed_pts, warn_col, 3.6, true)
 		return
 
-	if btex != null:
-		var pmod: Color = Color(0.90, 0.88, 0.94, 0.56) if is_night else Color(1.0, 1.0, 1.0, 0.54)
-		ArtAssetsScript.draw_nine_patch(self, btex, pr, margin, pmod, false)
+	# Semi-transparent fabric preview: predicted blanket color (~0.45 alpha) + faint pattern.
+	var fabric_alpha: float = 0.46 if is_night else 0.45
+	var fabric_fill: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, fabric_alpha)
+	draw_colored_polygon(pts, fabric_fill)
+	_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.55)
 
 	match _preview_status:
 		DragLogicScript.Status.CORRECT:
 			var pos_col: Color = _palette_color("positive", Color("#7BC47F"))
-			draw_polyline(closed_pts, Color(pos_col.r, pos_col.g, pos_col.b, 0.24), 7.2, true)
+			var pos_glow: Color = Color(pos_col.r, pos_col.g, pos_col.b, 0.24 if is_night else 0.22)
+			var pos_edge: Color = pos_col.darkened(0.28)
+			pos_edge.a = 0.35 if is_night else 0.40
+			draw_polyline(closed_pts, pos_glow, 7.2, true)
+			draw_polyline(closed_pts, pos_edge, 5.2, true)
 			draw_polyline(closed_pts, pos_col, 4.0, true)
 		DragLogicScript.Status.MULTI_CAT:
 			var warn_col: Color = _palette_color("warning", Color("#E57373"))
-			var htex: Texture2D = ArtAssetsScript.blanket_state("hint")
-			if htex != null:
-				ArtAssetsScript.draw_nine_patch(self, htex, pr, margin, Color(warn_col.r, warn_col.g, warn_col.b, 0.95), false)
-			else:
-				draw_polyline(closed_pts, warn_col, 3.4, true)
+			var warn_back: Color = Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.12)
+			_draw_dashed_rounded_rect(pr, rad, warn_back, 4.8, 11.0, 7.0)
+			_draw_dashed_rounded_rect(pr, rad, warn_col, 3.4, 11.0, 7.0)
 		_:
-			var warm_white: Color = Color(0.96, 0.94, 0.90, 0.92) if is_night else Color(1.0, 0.99, 0.96, 0.96)
-			draw_polyline(closed_pts, Color(outline.r, outline.g, outline.b, 0.24), 4.6, true)
+			# OK and NO_CAT: warm white solid border with subtle contrast halo for day/night clarity.
+			var warm_white: Color
+			if is_night:
+				warm_white = _palette_color("text", Color("#F1E4D3")).lightened(0.22)
+				warm_white.a = 0.92
+			else:
+				warm_white = _palette_color("bg", Color("#FFF6EC")).lightened(0.55)
+				warm_white.a = 0.96
+			var backing: Color = Color(outline.r, outline.g, outline.b, 0.26 if is_night else 0.22)
+			draw_polyline(closed_pts, backing, 4.6, true)
 			draw_polyline(closed_pts, warm_white, 3.0, true)
+
+
+func _draw_tiny_heart(center: Vector2, r: float, col: Color) -> void:
+	var pts: PackedVector2Array = PackedVector2Array()
+	var steps: int = 14
+	for i: int in range(steps):
+		var t: float = float(i) / float(steps) * TAU
+		var hx: float = 16.0 * pow(sin(t), 3.0)
+		var hy: float = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
+		pts.append(center + Vector2(hx, hy) * (r / 16.0))
+	draw_colored_polygon(pts, col)
+
+
+func _draw_dashed_rounded_rect(
+	rect: Rect2,
+	radius: float,
+	color: Color,
+	width: float,
+	dash_len: float,
+	gap_len: float
+) -> void:
+	var pts: PackedVector2Array = _close_polyline(
+		_rounded_rect_points(rect, radius, radius, radius, radius)
+	)
+	if pts.size() < 2:
+		return
+
+	var drawing_dash: bool = true
+	var remaining: float = dash_len
+	var current_seg: PackedVector2Array = PackedVector2Array()
+
+	for i: int in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var seg_len: float = a.distance_to(b)
+		if seg_len < 0.001:
+			continue
+		var dir: Vector2 = (b - a) / seg_len
+		var pos: float = 0.0
+
+		while pos < seg_len:
+			var step: float = minf(remaining, seg_len - pos)
+			var p_start: Vector2 = a + dir * pos
+			var p_end: Vector2 = a + dir * (pos + step)
+			if drawing_dash:
+				if current_seg.is_empty():
+					current_seg.append(p_start)
+				current_seg.append(p_end)
+			pos += step
+			remaining -= step
+			if remaining <= 0.001:
+				if drawing_dash and current_seg.size() >= 2:
+					draw_polyline(current_seg, color, width, true)
+				current_seg = PackedVector2Array()
+				drawing_dash = not drawing_dash
+				remaining = dash_len if drawing_dash else gap_len
+
+	if drawing_dash and current_seg.size() >= 2:
+		draw_polyline(current_seg, color, width, true)
+
+
+func _clip_segment_to_rect(p0: Vector2, p1: Vector2, r: Rect2) -> PackedVector2Array:
+	# Liang-Barsky exact line-segment clipping against an axis-aligned Rect2.
+	var dx: float = p1.x - p0.x
+	var dy: float = p1.y - p0.y
+	var t0: float = 0.0
+	var t1: float = 1.0
+
+	var p_vals: Array[float] = [-dx, dx, -dy, dy]
+	var q_vals: Array[float] = [
+		p0.x - r.position.x,
+		r.end.x - p0.x,
+		p0.y - r.position.y,
+		r.end.y - p0.y,
+	]
+
+	for i: int in range(4):
+		var pv: float = p_vals[i]
+		var qv: float = q_vals[i]
+		if absf(pv) < 0.00001:
+			if qv < 0.0:
+				return PackedVector2Array()
+		else:
+			var t: float = qv / pv
+			if pv < 0.0:
+				if t > t1:
+					return PackedVector2Array()
+				if t > t0:
+					t0 = t
+			else:
+				if t < t0:
+					return PackedVector2Array()
+				if t < t1:
+					t1 = t
+
+	return PackedVector2Array([
+		Vector2(p0.x + t0 * dx, p0.y + t0 * dy),
+		Vector2(p0.x + t1 * dx, p0.y + t1 * dy),
+	])
 
 
 func _rounded_rect_points(

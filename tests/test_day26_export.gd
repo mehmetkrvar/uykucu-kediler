@@ -6,15 +6,13 @@ extends SceneTree
 
 const PRESETS: String = "res://export_presets.cfg"
 const ICONS: Array[String] = [
+	"res://assets/icon/icon.svg",
 	"res://assets/icon/icon_192.png",
 	"res://assets/icon/icon_512.png",
-	"res://assets/icon/icon_1024.png",
 	"res://assets/icon/adaptive_fg_432.png",
 	"res://assets/icon/adaptive_bg_432.png",
 	"res://assets/icon/adaptive_mono_432.png",
-	"res://assets/art/screens/loading_bg_tr.jpg",
-	"res://assets/art/screens/loading_bg_en.jpg",
-	"res://assets/art/screens/loading_kitten.png",
+	"res://assets/icon/splash.png",
 ]
 
 var _passed: int = 0
@@ -31,12 +29,10 @@ func _initialize() -> void:
 
 func _test_project_settings() -> void:
 	_check(str(ProjectSettings.get_setting("application/config/version")) == "1.0.0", "version 1.0.0")
-	_check(str(ProjectSettings.get_setting("application/config/icon")) == "res://assets/icon/icon_512.png",
+	_check(str(ProjectSettings.get_setting("application/config/icon")) == "res://assets/icon/icon.svg",
 		"project icon is the sleepy cat")
-	_check(not bool(ProjectSettings.get_setting("application/boot_splash/show_image", true)),
-		"duplicate static boot splash image disabled")
-	_check(str(ProjectSettings.get_setting("application/run/main_scene")) == "res://scenes/splash_screen.tscn",
-		"main scene launches bilingual animated SplashScreen")
+	_check(str(ProjectSettings.get_setting("application/boot_splash/image")) == "res://assets/icon/splash.png",
+		"boot splash image set")
 	_check(str(ProjectSettings.get_setting("rendering/renderer/rendering_method.mobile")) == "gl_compatibility",
 		"phones use the Compatibility renderer (widest device support)")
 	_check(int(ProjectSettings.get_setting("display/window/handheld/orientation")) == 1, "portrait only")

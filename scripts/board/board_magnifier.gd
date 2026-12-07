@@ -9,7 +9,6 @@ extends Control
 const DragLogicScript = preload("res://scripts/core/drag_logic.gd")
 const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const LevelDataScript = preload("res://scripts/core/level_data.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const RoomThemeScript = preload("res://scripts/core/room_theme.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
@@ -279,7 +278,7 @@ func _draw_lens(canvas: Control) -> void:
 		canvas.draw_rect(prect, pedge, false, 3.0, true)
 
 	# 5) Cats + enlarged crisp number badges
-	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else ArtAssetsScript.ui_font("extrabold")
+	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else ThemeDB.fallback_font
 	for cat: CatData in lvl.cats:
 		if cat == null:
 			continue
@@ -300,28 +299,36 @@ func _draw_lens(canvas: Control) -> void:
 func _draw_mini_cat(canvas: Control, r: Rect2, cat: CatData, outline: Color, font: Font) -> void:
 	var c: Vector2 = r.get_center()
 	var s: float = r.size.x
-	var cat_tex: Texture2D
-	if cat.kind == CatDataScript.Kind.MYSTERY:
-		cat_tex = ArtAssetsScript.special_cat("mystery_awake")
-	elif cat.kind == CatDataScript.Kind.BOX:
-		cat_tex = ArtAssetsScript.special_cat("box_awake")
-	elif cat.kind == CatDataScript.Kind.LONG:
-		cat_tex = ArtAssetsScript.special_cat("long_h")
-	else:
-		cat_tex = ArtAssetsScript.tabby("waiting")
-	if cat_tex != null:
-		var cat_rect: Rect2 = Rect2(Vector2(r.position.x + s * 0.10, r.position.y + s * 0.24), Vector2(s * 0.80, s * 0.72))
-		ArtAssetsScript.draw_contain(canvas, cat_tex, cat_rect)
+	var fur_idx: int = posmod(cat.pos.x * 7 + cat.pos.y * 13 + cat.number * 3, CatViewScript.FUR_PALETTE.size())
+	var fur: Color = CatViewScript.FUR_PALETTE[fur_idx]
 
-	# Crisp illustrated badge above head
+	# Simple cozy cat head below the number badge
+	var head_c: Vector2 = Vector2(c.x, c.y + s * 0.16)
+	var hr: float = s * 0.24
+	# Ears
+	for side: float in [-1.0, 1.0]:
+		var ear: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(side * hr * 0.85, -hr * 0.25),
+			head_c + Vector2(side * hr * 0.55, -hr * 1.15),
+			head_c + Vector2(side * hr * 0.10, -hr * 0.72),
+		])
+		canvas.draw_colored_polygon(ear, fur)
+		canvas.draw_polyline(ear, outline, 1.8, true)
+	canvas.draw_circle(head_c, hr, fur)
+	canvas.draw_arc(head_c, hr, 0.0, TAU, 24, outline, 2.0, true)
+	# Cute eyes
+	for side: float in [-1.0, 1.0]:
+		canvas.draw_circle(head_c + Vector2(side * hr * 0.35, -hr * 0.05), maxf(2.0, hr * 0.12), outline)
+
+	# Crisp large number badge above head
 	var badge_r: float = clampf(s * 0.20, 14.0, 22.0)
 	var badge_c: Vector2 = Vector2(c.x, r.position.y + badge_r + 4.0)
-	var btex: Texture2D = ArtAssetsScript.badge("mystery" if cat.kind == CatDataScript.Kind.MYSTERY else "cream")
-	if btex != null:
-		ArtAssetsScript.draw_contain(canvas, btex, Rect2(badge_c - Vector2(badge_r, badge_r), Vector2(badge_r * 2.0, badge_r * 2.0)))
-	if cat.kind != CatDataScript.Kind.MYSTERY and font != null:
-		var label: String = str(cat.number)
-		var fs: int = clampi(int(roundf(badge_r * 1.28)), 14, 24)
+	var badge_fill: Color = Color("#DDD0F7") if cat.kind == CatDataScript.Kind.MYSTERY else Color("#FFFDF8")
+	canvas.draw_circle(badge_c, badge_r, badge_fill)
+	canvas.draw_arc(badge_c, badge_r, 0.0, TAU, 24, outline, 2.0, true)
+	var label: String = "?" if cat.kind == CatDataScript.Kind.MYSTERY else str(cat.number)
+	if font != null:
+		var fs: int = clampi(int(roundf(badge_r * 1.32)), 14, 26)
 		var ts: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs)
 		var asc: float = font.get_ascent(fs)
 		var desc: float = font.get_descent(fs)
@@ -339,11 +346,16 @@ func _draw_frame(overlay: Control) -> void:
 	var bg_col: Color = pal.call("color", "bg") as Color if pal != null and pal.has_method("color") else Color("#FFF6EC")
 	var rim: Color = Color(text_col.r, text_col.g, text_col.b, 0.85 if is_night else 0.72)
 
+	# Cozy double border frame + soft glass highlight
 	overlay.draw_rect(Rect2(Vector2(3.0, 3.0), LOUPE_SIZE - Vector2(6.0, 6.0)), bg_col, false, 6.0, true)
 	overlay.draw_rect(Rect2(Vector2(1.5, 1.5), LOUPE_SIZE - Vector2(3.0, 3.0)), rim, false, 3.0, true)
-	var loupe_tex: Texture2D = ArtAssetsScript.board_tex("loupe")
-	if loupe_tex != null:
-		ArtAssetsScript.draw_contain(overlay, loupe_tex, Rect2(LOUPE_SIZE - Vector2(44.0, 44.0), Vector2(38.0, 38.0)))
+	overlay.draw_line(
+		Vector2(14.0, 12.0),
+		Vector2(62.0, 12.0),
+		Color(1.0, 1.0, 1.0, 0.25 if is_night else 0.55),
+		3.0,
+		true
+	)
 
 
 func _kill_tween() -> void:

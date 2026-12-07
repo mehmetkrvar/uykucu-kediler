@@ -10,7 +10,6 @@ extends Control
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -204,7 +203,6 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
-	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -337,7 +335,6 @@ func _build_middle(content: VBoxContainer) -> void:
 		week_row.add_child(cell)
 		var circle: _DayCircle = _DayCircle.new()
 		circle.name = "Circle"
-		circle.day_index = i
 		circle.custom_minimum_size = Vector2(WEEK_CIRCLE_SIZE, WEEK_CIRCLE_SIZE)
 		circle.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		cell.add_child(circle)
@@ -441,7 +438,6 @@ func _build_bottom(content: VBoxContainer) -> void:
 	share_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	share_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	share_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	ArtAssetsScript.apply_button_icon(share_button, ArtAssetsScript.icon("share"), 28, 10)
 	share_button.pressed.connect(_on_share_pressed)
 	_wire_press_scale(share_button)
 	solved_box.add_child(share_button)
@@ -587,9 +583,8 @@ func _apply_palette() -> void:
 	var grid_col: Color = Palette.color("grid")
 	var positive_col: Color = Palette.color("positive")
 	var lamp_col: Color = Palette.color("lamp")
-	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
-	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
-	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
+	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.78)
 	var faint_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.55)
 
@@ -604,10 +599,26 @@ func _apply_palette() -> void:
 	for i: int in week_labels.size():
 		week_labels[i].add_theme_color_override("font_color", text_col if (i + 1) == weekday else faint_text)
 
-	ArtAssetsScript.style_card_panel(_fish_counter, is_night, card_fill, 22.0, 14.0, PILL_CORNER_RADIUS)
-	ArtAssetsScript.style_card_panel(info_card, is_night, card_fill, 22.0, 20.0, CARD_CORNER_RADIUS)
-	ArtAssetsScript.style_card_panel(freeze_card, is_night, Color("#352D52") if is_night else Color("#FFF3E0"), 20.0, 16.0, PILL_CORNER_RADIUS)
-	ArtAssetsScript.style_card_panel(toast_pill, is_night, card_fill, 28.0, 14.0, PILL_CORNER_RADIUS)
+	var pill: StyleBoxFlat = _make_rounded_box(grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
+	pill.content_margin_left = 22.0
+	pill.content_margin_right = 24.0
+	pill.content_margin_top = 14.0
+	pill.content_margin_bottom = 14.0
+	_fish_counter.add_theme_stylebox_override("panel", pill)
+
+	var card: StyleBoxFlat = _make_rounded_box(grid_col, CARD_CORNER_RADIUS, border_col, 2, shadow_col, 10, Vector2(0.0, 4.0))
+	_set_box_margins(card, 22.0, 20.0)
+	info_card.add_theme_stylebox_override("panel", card)
+
+	var freeze_fill: Color = bg_col.lerp(grid_col, 0.55)
+	var freeze_box: StyleBoxFlat = _make_rounded_box(freeze_fill, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
+	_set_box_margins(freeze_box, 20.0, 16.0)
+	freeze_card.add_theme_stylebox_override("panel", freeze_box)
+
+	var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
+		shadow_col, 10, Vector2(0.0, 4.0))
+	_set_box_margins(toast_box, 28.0, 14.0)
+	toast_pill.add_theme_stylebox_override("panel", toast_box)
 
 	var ink: Color = Color(text_col.r, text_col.g, text_col.b, 0.5 if is_night else 0.4)
 	var dot: _Dot = _info_dot as _Dot
@@ -651,10 +662,12 @@ func _apply_palette() -> void:
 	if _buy_fish_icon != null:
 		_buy_fish_icon.queue_redraw()
 
-	ArtAssetsScript.style_primary_button(play_button, is_night, 28.0, 18.0, 36)
-	ArtAssetsScript.style_primary_button(share_button, is_night, 24.0, 18.0, 36)
-	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 24.0, 16.0, BUTTON_CORNER_RADIUS)
-	ArtAssetsScript.style_secondary_button(freeze_buy_button, is_night, card_fill, 20.0, 14.0, BUTTON_CORNER_RADIUS)
+	var main_text: Color = bg_col if is_night else text_col
+	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), main_text, shadow_col, 28.0)
+	_apply_button_palette(share_button, positive_col, positive_col.darkened(0.12), main_text, shadow_col, 24.0)
+	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
+	var buy_fill: Color = bg_col.lerp(grid_col, 0.25) if is_night else bg_col
+	_apply_button_palette(freeze_buy_button, buy_fill, border_col, text_col, shadow_col, 20.0)
 	var buy_alpha: float = 0.45 if freeze_buy_button.disabled else 1.0
 	_buy_row.modulate = Color(1.0, 1.0, 1.0, buy_alpha)
 
@@ -878,8 +891,40 @@ func _play_sfx(id: StringName) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Illustrated glyphs & status pieces
+# Drawn pieces (no text inside)
 # ---------------------------------------------------------------------------
+
+## Shared drawing helpers.
+class _Art:
+	static func ellipse(ci: CanvasItem, c: Vector2, r: Vector2, col: Color, segments: int = 24) -> void:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in segments:
+			var a: float = TAU * float(i) / float(segments)
+			pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y))
+		ci.draw_colored_polygon(pts, col)
+
+	static func snowflake(ci: CanvasItem, c: Vector2, r: float, col: Color, width: float) -> void:
+		for k: int in 3:
+			var a: float = PI / 2.0 + float(k) * PI / 3.0
+			var d: Vector2 = Vector2(cos(a), sin(a))
+			ci.draw_line(c - d * r, c + d * r, col, width, true)
+			for s: float in [-1.0, 1.0]:
+				var tip: Vector2 = c + d * r * s
+				var base: Vector2 = c + d * r * s * 0.55
+				var side: Vector2 = Vector2(-d.y, d.x) * r * 0.28
+				var out: Vector2 = base + (tip - base) * 0.45
+				ci.draw_line(base, out + side, col, width * 0.8, true)
+				ci.draw_line(base, out - side, col, width * 0.8, true)
+		ci.draw_circle(c, width * 0.9, col)
+
+	static func paw(ci: CanvasItem, rect: Rect2, col: Color) -> void:
+		var s: float = minf(rect.size.x, rect.size.y)
+		var c: Vector2 = rect.get_center()
+		ellipse(ci, c + Vector2(0.0, s * 0.17), Vector2(s * 0.25, s * 0.20), col)
+		var toes: Array[Vector2] = [Vector2(-0.29, -0.06), Vector2(-0.11, -0.25), Vector2(0.11, -0.25), Vector2(0.29, -0.06)]
+		for t: Vector2 in toes:
+			ellipse(ci, c + t * s, Vector2(s * 0.095, s * 0.11), col, 16)
+
 
 ## Small round dot (separator).
 class _Dot extends Control:
@@ -905,7 +950,7 @@ class _Line extends Control:
 		draw_line(Vector2(inset, y), Vector2(size.x - inset, y), color, 2.0, true)
 
 
-## Five illustrated stars/paws; `filled` of them lit (difficulty).
+## Five small paws; `filled` of them coloured (difficulty).
 class _Paws extends Control:
 	var filled: int = 0:
 		set(value):
@@ -921,15 +966,12 @@ class _Paws extends Control:
 		var count: int = 5
 		var s: float = minf(size.y, size.x / float(count))
 		var gap: float = (size.x - s * float(count)) / float(maxi(1, count - 1))
-		var tex: Texture2D = ArtAssetsScript.icon("star")
 		for i: int in count:
 			var r: Rect2 = Rect2(Vector2(float(i) * (s + gap), (size.y - s) * 0.5), Vector2(s, s))
-			if tex != null:
-				var mod: Color = Color.WHITE if i < filled else Color(0.65, 0.60, 0.56, 0.28)
-				ArtAssetsScript.draw_contain(self, tex, r, mod)
+			_Art.paw(self, r, fill_color if i < filled else empty_color)
 
 
-## Illustrated crescent moon (streak).
+## Crescent moon with a tiny star (streak).
 class _Moon extends Control:
 	var moon_color: Color = Color(1.0, 0.85, 0.55)
 	var cut_color: Color = Color(0.95, 0.9, 0.8)
@@ -939,12 +981,18 @@ class _Moon extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var mtex: Texture2D = ArtAssetsScript.icon("moon")
-		if mtex != null:
-			ArtAssetsScript.draw_contain(self, mtex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var s: float = minf(size.x, size.y)
+		var c: Vector2 = size * 0.5 + Vector2(-s * 0.06, s * 0.04)
+		var r: float = s * 0.40
+		draw_circle(c, r, moon_color)
+		draw_circle(c + Vector2(r * 0.48, -r * 0.30), r * 0.80, cut_color)
+		var star: Vector2 = size * 0.5 + Vector2(s * 0.34, -s * 0.30)
+		var sr: float = maxf(1.5, s * 0.07)
+		draw_line(star - Vector2(sr, 0.0), star + Vector2(sr, 0.0), star_color, maxf(1.0, s * 0.04), true)
+		draw_line(star - Vector2(0.0, sr), star + Vector2(0.0, sr), star_color, maxf(1.0, s * 0.04), true)
 
 
-## Illustrated snowflake (streak freeze).
+## Snowflake mark (streak freeze).
 class _Snowflake extends Control:
 	var color: Color = Color(0.4, 0.6, 0.8)
 
@@ -952,14 +1000,12 @@ class _Snowflake extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var stex: Texture2D = ArtAssetsScript.icon("snowflake")
-		if stex != null:
-			ArtAssetsScript.draw_contain(self, stex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var s: float = minf(size.x, size.y)
+		_Art.snowflake(self, size * 0.5, s * 0.42, color, maxf(1.5, s * 0.07))
 
 
-## One day of the week strip: check (solved), snowflake (freeze), chest (day 7), faint (missed / future), ring (today).
+## One day of the week strip: filled (solved), snowflake (freeze), faint (missed / future), ring (today).
 class _DayCircle extends Control:
-	var day_index: int = 0
 	var state: String = "future"
 	var is_today: bool = false
 	var solved_color: Color = Color(0.48, 0.77, 0.5)
@@ -977,26 +1023,16 @@ class _DayCircle extends Control:
 		var c: Vector2 = size * 0.5
 		var ring_w: float = maxf(2.0, s * 0.06)
 		var r: float = s * 0.5 - ring_w * 1.8
-		var icon_r: Rect2 = Rect2(c - Vector2(r * 0.78, r * 0.78), Vector2(r * 1.56, r * 1.56))
-		if day_index == 6 and state != "freeze":
-			var chest_tex: Texture2D = ArtAssetsScript.kit("chest_open" if state == "solved" else "chest_closed")
-			if chest_tex != null:
-				draw_circle(c, r, solved_color if state == "solved" else Color(ink.r, ink.g, ink.b, 0.08))
-				ArtAssetsScript.draw_contain(self, chest_tex, icon_r, Color.WHITE if state == "solved" else Color(1.0, 1.0, 1.0, 0.72))
-				if is_today:
-					draw_arc(c, r + ring_w * 0.9, 0.0, TAU, 48, ring_color, ring_w, true)
-				return
 		match state:
 			"solved":
 				draw_circle(c, r, solved_color)
-				var chk: Texture2D = ArtAssetsScript.icon("check")
-				if chk != null:
-					ArtAssetsScript.draw_contain(self, chk, icon_r, Color.WHITE)
+				var w: float = maxf(2.0, r * 0.17)
+				var pts: PackedVector2Array = PackedVector2Array([
+					c + Vector2(-0.42, 0.02) * r, c + Vector2(-0.12, 0.32) * r, c + Vector2(0.42, -0.28) * r])
+				draw_polyline(pts, mark_color, w, true)
 			"freeze":
 				draw_circle(c, r, Color(freeze_color.r, freeze_color.g, freeze_color.b, 0.55))
-				var flk: Texture2D = ArtAssetsScript.icon("snowflake")
-				if flk != null:
-					ArtAssetsScript.draw_contain(self, flk, icon_r, Color.WHITE)
+				_Art.snowflake(self, c, r * 0.62, flake_color, maxf(1.5, r * 0.11))
 			"today":
 				draw_circle(c, r, Color(ink.r, ink.g, ink.b, 0.07))
 			"missed":

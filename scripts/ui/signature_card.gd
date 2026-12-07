@@ -11,7 +11,6 @@ const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const CatViewScript = preload("res://scripts/board/cat_view.gd")
 const SignatureCatsScript = preload("res://scripts/core/signature_cats.gd")
 const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 signal closed
@@ -320,7 +319,6 @@ func _ensure_ui() -> void:
 	close_button.name = "CloseButton"
 	close_button.custom_minimum_size = Vector2(0.0, BUTTON_HEIGHT)
 	close_button.add_theme_font_size_override("font_size", BUTTON_FONT_SIZE)
-	ArtAssetsScript.apply_button_icon(close_button, ArtAssetsScript.icon("close_x"), 24, 8)
 	close_button.pressed.connect(_on_close_pressed)
 	_front.add_child(close_button)
 
@@ -361,7 +359,6 @@ func _refresh_texts() -> void:
 			rarity_label.visible = true
 		if cat_view != null:
 			cat_view.signature_room = -1
-			cat_view.album_cat_id = cat_id
 			cat_view.custom_look = CatCatalogScript.look(cat_id, false)
 			cat_view.golden_aura = int(entry["rarity"]) == CatCatalogScript.Rarity.LEGENDARY
 	else:
@@ -372,7 +369,6 @@ func _refresh_texts() -> void:
 			cat_view.custom_look = {}
 			cat_view.golden_aura = false
 			cat_view.signature_room = room_index
-			cat_view.album_cat_id = "rare_%02d" % (posmod(room_index, 9) + 1)
 	line_label.text = tr("SIG_NEW_FRIEND")
 	close_button.text = tr("CLOSE")
 
@@ -553,28 +549,44 @@ class _Face:
 
 	func _draw_front() -> void:
 		var glow_c: Vector2 = Vector2(size.x * 0.5, size.y * 0.30)
-		var glow_r: float = minf(size.x, size.y) * 0.32
-		var halo: Texture2D = ArtAssetsScript.vfx("lamp_halo")
-		if halo != null:
-			ArtAssetsScript.draw_contain(
-				self, halo, Rect2(glow_c - Vector2(glow_r, glow_r), Vector2(glow_r * 2.0, glow_r * 2.0)),
-				Color(1.0, 0.96, 0.85, 0.48)
-			)
-		var star_tex: Texture2D = ArtAssetsScript.vfx("gold_star")
-		if star_tex != null:
-			for corner: Vector2 in [Vector2(40.0, 40.0), Vector2(size.x - 40.0, 40.0)]:
-				ArtAssetsScript.draw_contain(self, star_tex, Rect2(corner - Vector2(16.0, 16.0), Vector2(32.0, 32.0)), Color.WHITE)
+		var glow_r: float = minf(size.x, size.y) * 0.30
+		for i: int in range(4):
+			var f: float = 1.0 - float(i) * 0.22
+			draw_circle(glow_c, glow_r * f, Color(star.r, star.g, star.b, 0.10))
+		for corner: Vector2 in [Vector2(40.0, 40.0), Vector2(size.x - 40.0, 40.0)]:
+			_draw_star(corner, 13.0, star, ink)
 
 	func _draw_back() -> void:
 		var inner: Rect2 = Rect2(Vector2(18.0, 18.0), size - Vector2(36.0, 36.0))
 		draw_rect(inner, back_ink, false, 3.0)
-		var moon_tex: Texture2D = ArtAssetsScript.icon("moon")
-		var sp_tex: Texture2D = ArtAssetsScript.vfx("sparkle")
+		var step: float = 92.0
+		var row: int = 0
+		var y: float = inner.position.y + 46.0
+		while y < inner.end.y - 20.0:
+			var x: float = inner.position.x + (46.0 if row % 2 == 0 else 92.0)
+			while x < inner.end.x - 20.0:
+				_draw_paw(Vector2(x, y), 10.0, back_ink)
+				x += step
+			y += step * 0.8
+			row += 1
 		var mc: Vector2 = size * 0.5
-		var mr: float = minf(size.x, size.y) * 0.24
-		draw_arc(mc, mr, 0.0, TAU, 40, back_ink, 3.0, true)
-		if moon_tex != null:
-			ArtAssetsScript.draw_contain(self, moon_tex, Rect2(mc - Vector2(mr * 0.72, mr * 0.72), Vector2(mr * 1.44, mr * 1.44)), Color.WHITE)
-		if sp_tex != null:
-			for off: Vector2 in [Vector2(-mr * 1.15, -mr * 0.85), Vector2(mr * 1.15, -mr * 0.85), Vector2(-mr * 1.15, mr * 0.85), Vector2(mr * 1.15, mr * 0.85)]:
-				ArtAssetsScript.draw_contain(self, sp_tex, Rect2(mc + off - Vector2(18.0, 18.0), Vector2(36.0, 36.0)), Color(1.0, 1.0, 1.0, 0.85))
+		var mr: float = minf(size.x, size.y) * 0.16
+		draw_circle(mc, mr + 10.0, back_fill)
+		draw_circle(mc, mr, star)
+		draw_circle(mc + Vector2(mr * 0.42, -mr * 0.28), mr * 0.86, back_fill)
+		draw_arc(mc, mr + 10.0, 0.0, TAU, 40, back_ink, 3.0, true)
+
+	func _draw_paw(c: Vector2, r: float, col: Color) -> void:
+		draw_circle(c + Vector2(0.0, r * 0.5), r, col)
+		for t: Vector2 in [Vector2(-1.05, -0.6), Vector2(-0.38, -1.2), Vector2(0.38, -1.2), Vector2(1.05, -0.6)]:
+			draw_circle(c + t * r, r * 0.42, col)
+
+	func _draw_star(c: Vector2, r: float, fill: Color, line: Color) -> void:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in range(10):
+			var ang: float = float(i) * PI / 5.0 - PI * 0.5
+			var rad: float = r if i % 2 == 0 else r * 0.45
+			pts.append(c + Vector2(cos(ang), sin(ang)) * rad)
+		draw_colored_polygon(pts, fill)
+		pts.append(pts[0])
+		draw_polyline(pts, Color(line.r, line.g, line.b, 0.5), 2.0, true)

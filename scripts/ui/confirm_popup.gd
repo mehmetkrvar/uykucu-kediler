@@ -8,7 +8,6 @@ extends Control
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -340,6 +339,10 @@ func _apply_palette() -> void:
 	var is_night: bool = _is_night_mode()
 	var bg_col: Color = _palette_color("bg")
 	var text_col: Color = _palette_color("text")
+	var grid_col: Color = _palette_color("grid")
+	var positive_col: Color = _palette_color("positive")
+	var border_col: Color = grid_col.lightened(0.16) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.16)
 
 	if backdrop != null:
 		if is_night:
@@ -349,18 +352,41 @@ func _apply_palette() -> void:
 			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.46)
 
 	if card != null:
-		ArtAssetsScript.style_card_panel(
-			card, is_night, Color("#3C335C") if is_night else Color("#FFF9EE"), 28.0, 28.0, CARD_CORNER_RADIUS
+		var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
+		var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
+		var card_box: StyleBoxFlat = _make_rounded_box(
+			card_fill,
+			CARD_CORNER_RADIUS,
+			border_col,
+			2,
+			card_shadow,
+			16,
+			Vector2(0.0, 8.0)
 		)
+		card_box.content_margin_left = 28.0
+		card_box.content_margin_top = 32.0
+		card_box.content_margin_right = 28.0
+		card_box.content_margin_bottom = 28.0
+		card.add_theme_stylebox_override("panel", card_box)
 
 	if message_label != null:
 		message_label.add_theme_color_override("font_color", text_col)
 
 	if no_button != null:
-		ArtAssetsScript.style_secondary_button(no_button, is_night, Color(0, 0, 0, 0), 20.0, 16.0, BUTTON_CORNER_RADIUS)
+		var no_fill: Color = grid_col
+		var no_border: Color = border_col
+		_apply_button_palette(no_button, no_fill, no_border, text_col, shadow_col, 20.0)
 
 	if yes_button != null:
-		ArtAssetsScript.style_primary_button(yes_button, is_night, 20.0, 16.0, BUTTON_CORNER_RADIUS)
+		var yes_text_col: Color = bg_col if is_night else text_col
+		_apply_button_palette(
+			yes_button,
+			positive_col,
+			positive_col.darkened(0.12),
+			yes_text_col,
+			shadow_col,
+			20.0
+		)
 
 
 func _apply_button_palette(

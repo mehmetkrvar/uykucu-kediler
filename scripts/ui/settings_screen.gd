@@ -13,7 +13,6 @@ const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd
 const TouchScrollScript = preload("res://scripts/ui/touch_scroll.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const HapticsScript = preload("res://scripts/core/haptics.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 signal closed
@@ -23,7 +22,7 @@ const PILL_RADIUS: int = 20
 const CORNER_DETAIL: int = 10
 const TOP_BUTTON_HEIGHT: float = 84.0
 const TOP_BUTTON_WIDTH: float = 148.0
-const TOGGLE_WIDTH: float = 114.0
+const TOGGLE_WIDTH: float = 136.0
 const TOGGLE_HEIGHT: float = 58.0
 
 ## When true, starts hidden and acts as an in-scene modal (open() / close()).
@@ -83,7 +82,6 @@ var _section_titles: Array[Label] = []
 var _row_titles: Array[Label] = []
 var _row_subs: Array[Label] = []
 var _toggle_buttons: Dictionary = {}   # setting_key -> Button
-var _toggle_art: Dictionary = {}       # setting_key -> TextureRect (hand-drawn paw switch)
 var _section_title_keys: Dictionary = {}   # Label -> key
 var _row_title_keys: Dictionary = {}       # Label -> key
 var _row_sub_keys: Dictionary = {}         # Label -> key
@@ -205,9 +203,6 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_WIDTH, TOP_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 26)
-	ArtAssetsScript.apply_button_icon(
-		back_button, ArtAssetsScript.icon("close_x" if modal_mode else "back"), 24 if modal_mode else 26, 8
-	)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -316,8 +311,7 @@ func _build_ui() -> void:
 	bedtime_minus_button = Button.new()
 	bedtime_minus_button.name = "BedtimeMinus"
 	bedtime_minus_button.text = "−"
-	bedtime_minus_button.custom_minimum_size = Vector2(60.0, 60.0)
-	bedtime_minus_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bedtime_minus_button.custom_minimum_size = Vector2(72.0, 54.0)
 	bedtime_minus_button.add_theme_font_size_override("font_size", 28)
 	bedtime_minus_button.pressed.connect(_on_bedtime_hour_step.bind(-1))
 	bedtime_hour_row.add_child(bedtime_minus_button)
@@ -329,8 +323,7 @@ func _build_ui() -> void:
 	bedtime_plus_button = Button.new()
 	bedtime_plus_button.name = "BedtimePlus"
 	bedtime_plus_button.text = "+"
-	bedtime_plus_button.custom_minimum_size = Vector2(60.0, 60.0)
-	bedtime_plus_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bedtime_plus_button.custom_minimum_size = Vector2(72.0, 54.0)
 	bedtime_plus_button.add_theme_font_size_override("font_size", 28)
 	bedtime_plus_button.pressed.connect(_on_bedtime_hour_step.bind(1))
 	bedtime_hour_row.add_child(bedtime_plus_button)
@@ -416,40 +409,11 @@ func _make_section(parent: VBoxContainer, title_key: String) -> VBoxContainer:
 	box.add_theme_constant_override("separation", 12)
 	panel.add_child(box)
 
-	var hdr: HBoxContainer = HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
-	box.add_child(hdr)
-
-	var icon_name: String = _section_icon_name(title_key)
-	var itex: Texture2D = ArtAssetsScript.icon(icon_name)
-	if itex != null:
-		var irect: TextureRect = ArtAssetsScript.make_icon_rect(itex, Vector2(30.0, 30.0))
-		irect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		hdr.add_child(irect)
-
 	var lbl: Label = _make_label("Sec_" + title_key, 25, HORIZONTAL_ALIGNMENT_LEFT)
-	hdr.add_child(lbl)
+	box.add_child(lbl)
 	_section_titles.append(lbl)
 	_section_title_keys[lbl] = title_key
 	return box
-
-
-func _section_icon_name(title_key: String) -> String:
-	match title_key:
-		"LANGUAGE":
-			return "sec_language"
-		"SETTINGS_SEC_AUDIO":
-			return "sec_audio"
-		"SETTINGS_SEC_THEME":
-			return "sec_theme"
-		"SETTINGS_SEC_ACCESSIBILITY":
-			return "sec_accessibility"
-		"SETTINGS_SEC_CONTROLS":
-			return "sec_controls"
-		"SETTINGS_SEC_ASSISTS":
-			return "sec_assists"
-		_:
-			return "settings"
 
 
 func _make_slider_row(parent: VBoxContainer, title_key: String, slider_name: String, cb: Callable) -> Dictionary:
@@ -480,31 +444,9 @@ func _make_slider_row(parent: VBoxContainer, title_key: String, slider_name: Str
 	slider.step = 0.05
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.custom_minimum_size = Vector2(0.0, 42.0)
-	var grab_tex: Texture2D = ArtAssetsScript.kit("slider_grabber_paw" if slider_name == "SfxSlider" else "slider_grabber_fish")
-	if grab_tex != null:
-		var scaled_grab: ImageTexture = _scaled_grabber(grab_tex, 32)
-		if scaled_grab != null:
-			slider.add_theme_icon_override("grabber", scaled_grab)
-			slider.add_theme_icon_override("grabber_highlight", scaled_grab)
-			slider.add_theme_icon_override("grabber_disabled", scaled_grab)
 	slider.value_changed.connect(cb)
 	wrap.add_child(slider)
 	return {"slider": slider, "value": val}
-
-
-static func _scaled_grabber(tex: Texture2D, target_px: int) -> ImageTexture:
-	if tex == null:
-		return null
-	var img: Image = tex.get_image()
-	if img == null or img.is_empty():
-		return null
-	var w: int = img.get_width()
-	var h: int = img.get_height()
-	if w <= 0 or h <= 0:
-		return null
-	var sc: float = float(target_px) / float(maxi(w, h))
-	img.resize(maxi(1, roundi(float(w) * sc)), maxi(1, roundi(float(h) * sc)), Image.INTERPOLATE_LANCZOS)
-	return ImageTexture.create_from_image(img)
 
 
 func _make_toggle_row(
@@ -545,16 +487,8 @@ func _make_toggle_row(
 	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	btn.add_theme_font_size_override("font_size", 21)
 	btn.pressed.connect(cb)
-	var sw_art: TextureRect = TextureRect.new()
-	sw_art.name = "PawSwitchArt"
-	sw_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sw_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sw_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	sw_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.add_child(sw_art)
 	row.add_child(btn)
 	_toggle_buttons[setting_key] = btn
-	_toggle_art[setting_key] = sw_art
 	return btn
 
 
@@ -637,10 +571,6 @@ func _refresh_toggle_labels() -> void:
 			continue
 		var is_on: bool = bool(states.get(key, false))
 		btn.text = on_text if is_on else off_text
-		if _toggle_art.has(key):
-			var art: TextureRect = _toggle_art[key] as TextureRect
-			if art != null:
-				art.texture = ArtAssetsScript.kit("toggle_on" if is_on else "toggle_off")
 		AppSettingsScript.set_accessible_label(btn, key + ": " + btn.text)
 
 
@@ -667,15 +597,16 @@ func _apply_palette() -> void:
 	var is_night: bool = bool(pal.call("is_night")) if pal != null and pal.has_method("is_night") else false
 	var bg: Color = pal.call("color", "bg") as Color if pal != null and pal.has_method("color") else Color("#FFF6EC")
 	var text_col: Color = pal.call("color", "text") as Color if pal != null and pal.has_method("color") else Color("#4A3B32")
+	var grid: Color = pal.call("color", "grid") as Color if pal != null and pal.has_method("color") else Color("#F3E3CC")
 	var pos: Color = pal.call("color", "positive") as Color if pal != null and pal.has_method("color") else Color("#7BC47F")
 	var sky: Color = pal.call("blanket_color", 3) as Color if pal != null and pal.has_method("blanket_color") else Color("#A0D2EB")
 	var lav: Color = pal.call("blanket_color", 2) as Color if pal != null and pal.has_method("blanket_color") else Color("#CDB4F6")
 
 	var sub_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
-	var card_border: Color = ArtAssetsScript.outline_color(is_night, false)
-	var idle_fill: Color = Color("#463C6A") if is_night else Color("#FFF3E0")
-	var shadow: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
+	var card_fill: Color = grid.darkened(0.08) if is_night else bg.lightened(0.04)
+	var card_border: Color = grid.lightened(0.14) if is_night else grid.darkened(0.08)
+	var idle_fill: Color = grid.lightened(0.05) if is_night else grid.lightened(0.14)
+	var shadow: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.12)
 	var active_text: Color = Color("#2C241E")
 
 	_background.color = bg
@@ -690,28 +621,32 @@ func _apply_palette() -> void:
 		lbl.add_theme_color_override("font_color", sub_col)
 
 	for panel: PanelContainer in _section_panels:
-		ArtAssetsScript.style_card_panel(panel, is_night, card_fill, 20.0, 16.0, CORNER_RADIUS)
+		var box: StyleBoxFlat = _make_box(card_fill, CORNER_RADIUS, card_border, 2, shadow, 6, Vector2(0.0, 3.0))
+		box.content_margin_left = 20.0
+		box.content_margin_right = 20.0
+		box.content_margin_top = 16.0
+		box.content_margin_bottom = 16.0
+		panel.add_theme_stylebox_override("panel", box)
 
-	ArtAssetsScript.style_secondary_button(back_button, is_night, Color(0, 0, 0, 0), 18.0, 14.0, PILL_RADIUS)
-	ArtAssetsScript.style_circle_button(bedtime_minus_button, is_night)
-	ArtAssetsScript.style_circle_button(bedtime_plus_button, is_night)
-	ArtAssetsScript.style_secondary_button(reset_button, is_night, Color(0, 0, 0, 0), 18.0, 14.0, PILL_RADIUS)
+	_style_button(back_button, idle_fill, card_border, text_col, shadow, PILL_RADIUS)
+	_style_button(bedtime_minus_button, idle_fill, card_border, text_col, shadow, 16)
+	_style_button(bedtime_plus_button, idle_fill, card_border, text_col, shadow, 16)
+	_style_button(reset_button, idle_fill, card_border, text_col, shadow, PILL_RADIUS)
 
 	# Language buttons
 	var active_lang: String = AppSettingsScript.active_language()
-	var sel_peach: Color = Color("#D68E6F") if is_night else Color("#F5A582")
 	_style_button(
 		lang_tr_button,
-		sel_peach if active_lang == "tr" else idle_fill,
-		card_border,
+		sky if active_lang == "tr" else idle_fill,
+		sky.darkened(0.16) if active_lang == "tr" else card_border,
 		active_text if active_lang == "tr" else text_col,
 		shadow,
 		PILL_RADIUS
 	)
 	_style_button(
 		lang_en_button,
-		sel_peach if active_lang == "en" else idle_fill,
-		card_border,
+		sky if active_lang == "en" else idle_fill,
+		sky.darkened(0.16) if active_lang == "en" else card_border,
 		active_text if active_lang == "en" else text_col,
 		shadow,
 		PILL_RADIUS
@@ -724,7 +659,7 @@ func _apply_palette() -> void:
 		_style_button(
 			night_buttons[i],
 			lav if sel else idle_fill,
-			card_border,
+			lav.darkened(0.16) if sel else card_border,
 			active_text if sel else text_col,
 			shadow,
 			18
@@ -737,13 +672,13 @@ func _apply_palette() -> void:
 		_style_button(
 			magnifier_buttons[i],
 			sky if sel else idle_fill,
-			card_border,
+			sky.darkened(0.16) if sel else card_border,
 			active_text if sel else text_col,
 			shadow,
 			18
 		)
 
-	# Boolean paw-print toggle switches (keep btn.text intact for tests/a11y, render hand-drawn art)
+	# Boolean toggle pills
 	var states: Dictionary = _toggle_states()
 	for key_v: Variant in _toggle_buttons.keys():
 		var key: String = str(key_v)
@@ -751,54 +686,34 @@ func _apply_palette() -> void:
 		if btn == null:
 			continue
 		var is_on: bool = bool(states.get(key, false))
-		var art: TextureRect = _toggle_art.get(key, null) as TextureRect
-		var sw_tex: Texture2D = ArtAssetsScript.kit("toggle_on" if is_on else "toggle_off")
-		if art != null and sw_tex != null:
-			art.texture = sw_tex
-			art.modulate = Color(0.92, 0.90, 0.98, 1.0) if is_night else Color.WHITE
-			var empty: StyleBoxEmpty = StyleBoxEmpty.new()
-			btn.add_theme_stylebox_override("normal", empty)
-			btn.add_theme_stylebox_override("hover", empty)
-			btn.add_theme_stylebox_override("pressed", empty)
-			btn.add_theme_stylebox_override("hover_pressed", empty)
-			btn.add_theme_stylebox_override("disabled", empty)
-			btn.add_theme_stylebox_override("focus", empty)
-			var clear_col: Color = Color(0.0, 0.0, 0.0, 0.0)
-			btn.add_theme_color_override("font_color", clear_col)
-			btn.add_theme_color_override("font_hover_color", clear_col)
-			btn.add_theme_color_override("font_pressed_color", clear_col)
-			btn.add_theme_color_override("font_hover_pressed_color", clear_col)
-			btn.add_theme_color_override("font_focus_color", clear_col)
-			btn.add_theme_color_override("font_disabled_color", clear_col)
-		else:
-			_style_button(
-				btn,
-				pos if is_on else idle_fill,
-				card_border,
-				active_text if is_on else text_col,
-				shadow,
-				18
-			)
+		_style_button(
+			btn,
+			pos if is_on else idle_fill,
+			pos.darkened(0.15) if is_on else card_border,
+			active_text if is_on else text_col,
+			shadow,
+			18
+		)
 
 	# Sliders
 	for s: HSlider in [music_slider, sfx_slider, ambient_slider]:
-		_style_slider(s, Color("#31294E") if is_night else Color("#FFF3E0"), pos, card_border)
+		_style_slider(s, idle_fill, pos, card_border)
 
 
 func _style_slider(slider: HSlider, track_col: Color, fill_col: Color, border_col: Color) -> void:
-	var track: StyleBoxFlat = _make_box(track_col, 10, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
-	track.content_margin_top = 8.0
-	track.content_margin_bottom = 8.0
-	var fill: StyleBoxFlat = _make_box(fill_col, 10, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
-	fill.content_margin_top = 8.0
-	fill.content_margin_bottom = 8.0
+	var track: StyleBoxFlat = _make_box(track_col, 8, border_col, 1, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	track.content_margin_top = 7.0
+	track.content_margin_bottom = 7.0
+	var fill: StyleBoxFlat = _make_box(fill_col, 8, fill_col.darkened(0.12), 1, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	fill.content_margin_top = 7.0
+	fill.content_margin_bottom = 7.0
 	slider.add_theme_stylebox_override("slider", track)
 	slider.add_theme_stylebox_override("grabber_area", fill)
 	slider.add_theme_stylebox_override("grabber_area_highlight", fill)
 
 
 func _style_button(btn: Button, fill: Color, border: Color, label_col: Color, shadow: Color, radius: int) -> void:
-	var n: StyleBoxFlat = _make_box(fill, radius, border, 3, shadow, 5, Vector2(0.0, 3.0))
+	var n: StyleBoxFlat = _make_box(fill, radius, border, 2, shadow, 5, Vector2(0.0, 2.0))
 	n.content_margin_left = 14.0
 	n.content_margin_right = 14.0
 	n.content_margin_top = 10.0

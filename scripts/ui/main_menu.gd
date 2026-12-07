@@ -13,7 +13,6 @@ const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const SettingsScreenScript = preload("res://scripts/ui/settings_screen.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const FeatureUnlocksScript = preload("res://scripts/core/feature_unlocks.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -107,7 +106,6 @@ var _background: ColorRect
 var _fish_counter: PanelContainer
 var _fish_badge: FishIconScript
 var _room_art: _RoomArt
-var _logo_rect: TextureRect
 var _tier_timer: Timer
 var _press_tween: Tween
 ## Day 23: live modal settings & accessibility overlay.
@@ -169,7 +167,6 @@ func _refresh_daily() -> void:
 		return
 	daily_unlocked = DailyPuzzle.is_unlocked(GameState.current_level)
 	daily_puzzle_button.disabled = not daily_unlocked
-	_set_btn_icon(daily_puzzle_button, "calendar" if daily_unlocked else "lock", 28)
 	daily_lock_label.visible = not daily_unlocked
 	var show_new: bool = daily_unlocked and not DailyPuzzle.seen_unlock()
 	daily_new_badge.visible = show_new
@@ -185,8 +182,8 @@ func _place_daily_marks() -> void:
 		daily_new_badge.reset_size()
 		var badge_size: Vector2 = daily_new_badge.get_combined_minimum_size()
 		daily_new_badge.size = badge_size
-		# Perched cleanly on the button's top-right rim so it never covers the label text.
-		daily_new_badge.position = Vector2(maxf(0.0, w - badge_size.x - 10.0), -12.0)
+		# Inside the button's top-right corner: above it the tier pill can sit right there.
+		daily_new_badge.position = Vector2(maxf(0.0, w - badge_size.x - 8.0), 6.0)
 	if daily_dot != null:
 		daily_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
 		daily_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 14.0), 12.0)
@@ -260,8 +257,6 @@ func _refresh_routine() -> void:
 	routine_card.visible = show_card
 	if room_placeholder != null:
 		room_placeholder.custom_minimum_size.y = ROUTINE_VIGNETTE_MIN_HEIGHT if show_card else VIGNETTE_MIN_HEIGHT
-	if _logo_rect != null:
-		_logo_rect.custom_minimum_size.y = 74.0 if show_card else 88.0
 	if not show_card:
 		routine_done = false
 		return
@@ -287,12 +282,6 @@ func _build_ui() -> void:
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 
-	var menu_sky: NightSky = NightSky.new()
-	menu_sky.name = "MenuNightSky"
-	menu_sky.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu_sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(menu_sky)
-
 	safe_area_container = SafeAreaContainerScript.new()
 	safe_area_container.name = "SafeAreaContainer"
 	add_child(safe_area_container)
@@ -301,7 +290,7 @@ func _build_ui() -> void:
 	content.name = "Content"
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 16)
+	content.add_theme_constant_override("separation", 24)
 	safe_area_container.add_child(content)
 
 	_build_top_bar(content)
@@ -367,7 +356,6 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	house_button.name = "HouseButton"
 	house_button.custom_minimum_size = Vector2(172.0, MIN_BUTTON_HEIGHT)
 	house_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
-	_set_btn_icon(house_button, "house", 26)
 	house_button.pressed.connect(_on_house_pressed)
 	top_bar.add_child(house_button)
 
@@ -383,7 +371,6 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	settings_button.name = "SettingsButton"
 	settings_button.custom_minimum_size = Vector2(160.0, MIN_BUTTON_HEIGHT)
 	settings_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
-	_set_btn_icon(settings_button, "settings", 26)
 	settings_button.pressed.connect(_on_settings_pressed)
 	top_bar.add_child(settings_button)
 
@@ -396,24 +383,14 @@ func _build_center(content: VBoxContainer) -> void:
 	center_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	center_section.size_flags_stretch_ratio = 3.0
 	center_section.alignment = BoxContainer.ALIGNMENT_CENTER
-	center_section.add_theme_constant_override("separation", 14)
+	center_section.add_theme_constant_override("separation", 20)
 	content.add_child(center_section)
-
-	_logo_rect = TextureRect.new()
-	_logo_rect.name = "LogoRect"
-	_logo_rect.custom_minimum_size = Vector2(0.0, 88.0)
-	_logo_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_logo_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center_section.add_child(_logo_rect)
 
 	title_label = Label.new()
 	title_label.name = "TitleLabel"
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
-	title_label.visible = false
 	center_section.add_child(title_label)
 
 	# Day 22: compact 3-pill activity bar (Quests, Pajama Party, Zen Mode).
@@ -429,7 +406,6 @@ func _build_center(content: VBoxContainer) -> void:
 	quests_button.custom_minimum_size = Vector2(0.0, 58.0)
 	quests_button.add_theme_font_size_override("font_size", 22)
 	quests_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_set_btn_icon(quests_button, "quests", 24)
 	quests_button.pressed.connect(_on_quests_pressed)
 	activity_row.add_child(quests_button)
 
@@ -447,7 +423,6 @@ func _build_center(content: VBoxContainer) -> void:
 	pajama_button.custom_minimum_size = Vector2(0.0, 58.0)
 	pajama_button.add_theme_font_size_override("font_size", 22)
 	pajama_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_set_btn_icon(pajama_button, "pajama", 24)
 	pajama_button.pressed.connect(_on_pajama_pressed)
 	activity_row.add_child(pajama_button)
 
@@ -457,7 +432,6 @@ func _build_center(content: VBoxContainer) -> void:
 	zen_button.custom_minimum_size = Vector2(0.0, 58.0)
 	zen_button.add_theme_font_size_override("font_size", 22)
 	zen_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_set_btn_icon(zen_button, "zen", 24)
 	zen_button.pressed.connect(_on_zen_pressed)
 	activity_row.add_child(zen_button)
 
@@ -485,10 +459,6 @@ func _build_center(content: VBoxContainer) -> void:
 	_room_art = _RoomArt.new()
 	_room_art.name = "RoomArt"
 	_room_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_room_art.offset_left = 3.0
-	_room_art.offset_top = 3.0
-	_room_art.offset_right = -3.0
-	_room_art.offset_bottom = -3.0
 	_room_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	room_placeholder.add_child(_room_art)
 
@@ -531,7 +501,7 @@ func _build_bottom(content: VBoxContainer) -> void:
 	bottom_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bottom_section.size_flags_stretch_ratio = 1.0
 	bottom_section.alignment = BoxContainer.ALIGNMENT_END
-	bottom_section.add_theme_constant_override("separation", 12)
+	bottom_section.add_theme_constant_override("separation", 16)
 	content.add_child(bottom_section)
 
 	play_button = Button.new()
@@ -580,7 +550,6 @@ func _build_bottom(content: VBoxContainer) -> void:
 	daily_puzzle_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	daily_puzzle_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	daily_puzzle_button.disabled = true
-	_set_btn_icon(daily_puzzle_button, "calendar", 28)
 	daily_puzzle_button.pressed.connect(_on_daily_puzzle_pressed)
 	daily_column.add_child(daily_puzzle_button)
 
@@ -621,7 +590,6 @@ func _build_bottom(content: VBoxContainer) -> void:
 	album_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	album_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	album_button.disabled = false
-	_set_btn_icon(album_button, "album", 28)
 	album_button.pressed.connect(_on_album_pressed)
 	bottom_row.add_child(album_button)
 
@@ -735,7 +703,6 @@ func _refresh_texts() -> void:
 	settings_button.text = tr("SETTINGS")
 	AppSettingsScript.set_accessible_label(settings_button, settings_button.text)
 	title_label.text = tr("TITLE")
-	_refresh_logo()
 	is_continue = has_board_in_progress(level_number)
 	play_button.text = _format_tr("CONTINUE" if is_continue else "PLAY_LEVEL", level_number)
 	AppSettingsScript.set_accessible_label(play_button, play_button.text)
@@ -862,105 +829,131 @@ func _apply_palette() -> void:
 	var text_col: Color = Palette.color("text")
 	var grid_col: Color = Palette.color("grid")
 	var positive_col: Color = Palette.color("positive")
-	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
-	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
-	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.36) if is_night else Color(0.29, 0.23, 0.20, 0.20)
+	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
+	if is_night:
+		shadow_col = Color(0.0, 0.0, 0.0, 0.28)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.78)
 
 	_background.color = bg_col
 	title_label.add_theme_color_override("font_color", text_col)
-	_refresh_logo()
 	fish_label.add_theme_color_override("font_color", text_col)
 	room_name_label.add_theme_color_override("font_color", text_col)
 	room_progress_label.add_theme_color_override("font_color", soft_text)
 
-	ArtAssetsScript.style_card_panel(_fish_counter, is_night, card_fill, 22.0, 14.0, PILL_CORNER_RADIUS)
+	var fish_pill_style: StyleBoxFlat = _make_rounded_box(
+		grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
+	fish_pill_style.content_margin_left = 22.0
+	fish_pill_style.content_margin_top = 14.0
+	fish_pill_style.content_margin_right = 24.0
+	fish_pill_style.content_margin_bottom = 14.0
+	_fish_counter.add_theme_stylebox_override("panel", fish_pill_style)
 
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
-	# Room card: hand-drawn storybook card_panel in Day / deep twilight card in Night.
-	ArtAssetsScript.style_card_panel(room_card, is_night, Color(0, 0, 0, 0), 18.0, 18.0, PANEL_CORNER_RADIUS)
+	# Room card: soft rounded panel with the vignette framed inside it.
+	var card_style: StyleBoxFlat = _make_rounded_box(
+		grid_col, PANEL_CORNER_RADIUS, border_col, 2, shadow_col, 10, Vector2(0.0, 4.0))
+	_set_box_margins(card_style, 18.0, 18.0)
+	card_style.content_margin_bottom = 22.0
+	room_card.add_theme_stylebox_override("panel", card_style)
 
 	var wall_col: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
 	var art_style: StyleBoxFlat = _make_rounded_box(
-		wall_col, ART_CORNER_RADIUS, border_col, 3, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
+		wall_col, ART_CORNER_RADIUS, border_col, 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
 	room_placeholder.add_theme_stylebox_override("panel", art_style)
 	if _room_art != null:
 		_room_art.queue_redraw()
 
 	var bar: _RoomBar = room_progress_bar as _RoomBar
 	if bar != null:
-		bar.track_color = Color("#31294E") if is_night else Color("#FFF9EE")
+		bar.track_color = bg_col
 		bar.border_color = border_col
 		bar.fill_color = positive_col
 		bar.queue_redraw()
 
-	ArtAssetsScript.style_card_panel(tier_chip, is_night, Color("#423964") if is_night else Color("#FFF9EE"), 22.0, 6.0, 22)
-	tier_label.add_theme_color_override("font_color", text_col)
+	var chip_col: Color = Palette.blanket_color(TIER_CHIP_BLANKET_INDEX)
+	var chip_style: StyleBoxFlat = _make_rounded_box(
+		chip_col, 22, chip_col.darkened(0.12), 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
+	chip_style.content_margin_left = 22.0
+	chip_style.content_margin_right = 22.0
+	chip_style.content_margin_top = 6.0
+	chip_style.content_margin_bottom = 6.0
+	tier_chip.add_theme_stylebox_override("panel", chip_style)
+	tier_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
 
-	ArtAssetsScript.style_primary_button(play_button, is_night, 28.0, 18.0, 38)
+	var play_text_col: Color = bg_col if is_night else text_col
+	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), play_text_col, shadow_col, 28.0)
 
+	var use_custom_button_style: bool = is_night or theme == null
 	var secondary_buttons: Array[Button] = [house_button, settings_button, daily_puzzle_button, album_button]
 	for btn: Button in secondary_buttons:
-		var mx: float = 14.0 if (btn == daily_puzzle_button or btn == album_button) else 18.0
-		ArtAssetsScript.style_secondary_button(btn, is_night, Color(0, 0, 0, 0), mx, 16.0, BUTTON_CORNER_RADIUS)
+		if use_custom_button_style:
+			_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, 24.0)
+		else:
+			_clear_button_overrides(btn)
 	if quests_button != null:
-		ArtAssetsScript.style_secondary_button(quests_button, is_night, Color(0, 0, 0, 0), 10.0, 12.0, 24)
-		ArtAssetsScript.style_secondary_button(pajama_button, is_night, Color(0, 0, 0, 0), 10.0, 12.0, 24)
+		_apply_button_palette(quests_button, Palette.blanket_color(4).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
+		_apply_button_palette(pajama_button, Palette.blanket_color(2).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
 	_apply_locked_looks()
 	if lock_toast != null:
-		ArtAssetsScript.style_card_panel(lock_toast, is_night, card_fill, 28.0, 14.0, PILL_CORNER_RADIUS)
+		var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
+			shadow_col, 8, Vector2(0.0, 3.0))
+		toast_box.content_margin_left = 28.0
+		toast_box.content_margin_right = 28.0
+		toast_box.content_margin_top = 14.0
+		toast_box.content_margin_bottom = 14.0
+		lock_toast.add_theme_stylebox_override("panel", toast_box)
 		lock_toast_label.add_theme_color_override("font_color", text_col)
 		var zen_on: bool = ZenMode.is_unlocked(GameState.current_level)
-		ArtAssetsScript.style_secondary_button(zen_button, is_night, Color(0, 0, 0, 0), 10.0, 12.0, 24)
-		if zen_button != null:
-			zen_button.modulate.a = 1.0 if zen_on else LOCKED_ALPHA
+		_apply_button_palette(zen_button, Palette.blanket_color(1).lerp(grid_col, 0.35) if zen_on else grid_col,
+			border_col, text_col if zen_on else Color(text_col.r, text_col.g, text_col.b, 0.58), shadow_col, 12.0)
 
 	_apply_daily_palette(is_night, bg_col, text_col)
 	_apply_routine_palette(is_night, bg_col, text_col, grid_col, border_col, shadow_col)
 
 
-func _apply_routine_palette(is_night: bool, _bg_col: Color, text_col: Color, _grid_col: Color, border_col: Color,
+func _apply_routine_palette(is_night: bool, bg_col: Color, text_col: Color, grid_col: Color, border_col: Color,
 		shadow_col: Color) -> void:
 	if routine_card == null:
 		return
 	var lamp_col: Color = Palette.color("lamp")
-	# Deep starry indigo card in Night (matching main_menu_night_bedtime mockup) or warm butter cream in Day.
-	var fill: Color = Color("#463E74") if is_night else Color("#FFF4DE")
-	var card_style: StyleBoxFlat = ArtAssetsScript.make_storybook_box(
-		fill, border_col, PANEL_CORNER_RADIUS, 3, shadow_col, 8, Vector2(0.0, 4.0), 20.0, 12.0
-	)
+	# A quiet, slightly deeper card than the room card, with a faint warm lamp rim.
+	var fill: Color = grid_col.lerp(bg_col, 0.45) if is_night else grid_col.lerp(Palette.blanket_color(2), 0.18)
+	var rim: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.38) if is_night else border_col
+	var card_style: StyleBoxFlat = _make_rounded_box(fill, PANEL_CORNER_RADIUS, rim, 2, shadow_col, 8, Vector2(0.0, 3.0))
+	card_style.content_margin_left = 20.0
 	card_style.content_margin_right = 14.0
+	card_style.content_margin_top = 12.0
+	card_style.content_margin_bottom = 12.0
 	routine_card.add_theme_stylebox_override("panel", card_style)
 	routine_title_label.add_theme_color_override("font_color", text_col)
-	routine_sub_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.78))
+	routine_sub_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.74))
 	var moon: _RoutineMoon = routine_moon as _RoutineMoon
 	if moon != null:
 		moon.moon_color = lamp_col if is_night else lamp_col.darkened(0.12)
 		moon.cut_color = fill
 		moon.ink = Color(text_col.r, text_col.g, text_col.b, 0.35)
 		moon.queue_redraw()
-	var gold_fill: Color = Color("#F5D37E")
-	ArtAssetsScript.style_secondary_button(routine_button, is_night, gold_fill, 22.0, 14.0, 24)
-	routine_button.add_theme_color_override("font_color", Color("#3B2D24"))
-	routine_button.add_theme_color_override("font_hover_color", Color("#3B2D24"))
-	routine_button.add_theme_color_override("font_pressed_color", Color("#2B1F18"))
+	var btn_fill: Color = Palette.blanket_color(ROUTINE_BUTTON_BLANKET_INDEX)
+	_apply_button_palette(routine_button, btn_fill, btn_fill.darkened(0.12), bg_col if is_night else text_col,
+		shadow_col, 24.0)
 
 
 func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> void:
 	if daily_lock_label == null:
 		return
 	daily_lock_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.62))
-	var badge_col: Color = Color("#F5A582")
+	var badge_col: Color = Palette.blanket_color(DAILY_BADGE_BLANKET_INDEX)
 	var badge_style: StyleBoxFlat = _make_rounded_box(
-		badge_col, 18, ArtAssetsScript.outline_color(is_night, false), 2, Color(0.0, 0.0, 0.0, 0.18), 4, Vector2(0.0, 2.0))
+		badge_col, 18, badge_col.darkened(0.15), 2, Color(0.0, 0.0, 0.0, 0.18), 4, Vector2(0.0, 2.0))
 	badge_style.content_margin_left = 14.0
 	badge_style.content_margin_right = 14.0
 	badge_style.content_margin_top = 4.0
 	badge_style.content_margin_bottom = 4.0
 	daily_new_badge.add_theme_stylebox_override("panel", badge_style)
-	daily_new_label.add_theme_color_override("font_color", Color("#4A3B32"))
+	daily_new_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
 	var dot: _DailyDot = daily_dot as _DailyDot
 	if dot != null:
 		dot.color = badge_col.darkened(0.05 if is_night else 0.2)
@@ -1317,38 +1310,18 @@ func _start_music(room_index: int, is_night: bool) -> void:
 		audio.call("start_music", room_index, is_night)
 
 
-func _set_btn_icon(btn: Button, icon_name: String, max_px: int) -> void:
-	if btn == null:
-		return
-	ArtAssetsScript.apply_button_icon(btn, ArtAssetsScript.icon(icon_name), max_px, 8)
-
-
-func _refresh_logo() -> void:
-	if _logo_rect == null:
-		return
-	var tex: Texture2D = ArtAssetsScript.logo(TranslationServer.get_locale(), Palette.is_night())
-	_logo_rect.texture = tex
-	_logo_rect.visible = (tex != null)
-	if title_label != null:
-		title_label.visible = (tex == null)
-
-
-## Illustrated notification dot for Daily, Album, Cat House, and Quests buttons.
+## Day 18: small round "today's daily puzzle is waiting" dot on the daily button (drawn, no text).
 class _DailyDot extends Control:
 	var color: Color = Color(0.9, 0.5, 0.6)
 	var rim: Color = Color(1.0, 1.0, 1.0)
 
 	func _draw() -> void:
-		var dot_tex: Texture2D = ArtAssetsScript.kit("notif_dot")
-		if dot_tex != null:
-			ArtAssetsScript.draw_contain(self, dot_tex, Rect2(Vector2.ZERO, size), Color.WHITE)
-		else:
-			var r: float = minf(size.x, size.y) * 0.5
-			draw_circle(size * 0.5, r, rim)
-			draw_circle(size * 0.5, r - 3.0, color)
+		var r: float = minf(size.x, size.y) * 0.5
+		draw_circle(size * 0.5, r, rim)
+		draw_circle(size * 0.5, r - 3.0, color)
 
 
-## Illustrated crescent moon on the Bedtime Routine card.
+## Day 19: small crescent moon with two tiny stars on the Bedtime Routine card (drawn, no text).
 class _RoutineMoon extends Control:
 	var moon_color: Color = Color(1.0, 0.85, 0.56)
 	var cut_color: Color = Color(0.23, 0.19, 0.33)
@@ -1358,9 +1331,20 @@ class _RoutineMoon extends Control:
 		var side: float = minf(size.x, size.y)
 		if side < 4.0:
 			return
-		var mtex: Texture2D = ArtAssetsScript.icon("moon")
-		if mtex != null:
-			ArtAssetsScript.draw_contain(self, mtex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var c: Vector2 = size * 0.5 + Vector2(-side * 0.04, side * 0.04)
+		var r: float = side * 0.34
+		draw_circle(c, r * 1.35, Color(moon_color.r, moon_color.g, moon_color.b, 0.12))
+		draw_circle(c, r, moon_color)
+		draw_circle(c + Vector2(r * 0.48, -r * 0.34), r * 0.86, cut_color)
+		for st: Vector3 in [Vector3(0.80, 0.22, 0.07), Vector3(0.66, 0.70, 0.05)]:
+			_star(Vector2(size.x * st.x, size.y * st.y), side * st.z, moon_color)
+
+	func _star(p: Vector2, r: float, col: Color) -> void:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in range(8):
+			var ang: float = float(i) * PI * 0.25 - PI * 0.5
+			pts.append(p + Vector2(cos(ang), sin(ang)) * (r if i % 2 == 0 else r * 0.32))
+		draw_colored_polygon(pts, col)
 
 
 ## Rounded "12 / 50" room progress bar (Palette bg track, Palette positive fill).
@@ -1380,12 +1364,12 @@ class _RoomBar extends Control:
 		track.bg_color = track_color
 		track.set_corner_radius_all(radius)
 		track.corner_detail = 10
-		track.set_border_width_all(3)
+		track.set_border_width_all(2)
 		track.border_color = border_color
 		draw_style_box(track, Rect2(Vector2.ZERO, size))
 		if ratio <= 0.0:
 			return
-		var inset: float = 4.0
+		var inset: float = 3.0
 		var inner_w: float = size.x - inset * 2.0
 		var fill_w: float = maxf(inner_w * ratio, h - inset * 2.0)
 		var fill: StyleBoxFlat = StyleBoxFlat.new()
@@ -1393,6 +1377,7 @@ class _RoomBar extends Control:
 		fill.set_corner_radius_all(int((h - inset * 2.0) * 0.5))
 		fill.corner_detail = 10
 		draw_style_box(fill, Rect2(Vector2(inset, inset), Vector2(fill_w, h - inset * 2.0)))
+		# Soft highlight on the upper half of the fill.
 		var shine: Color = Color(1.0, 1.0, 1.0, 0.22)
 		var shine_h: float = (h - inset * 2.0) * 0.32
 		if fill_w > shine_h * 3.0:
@@ -1400,11 +1385,29 @@ class _RoomBar extends Control:
 				shine, shine_h, true)
 
 
-## Illustrated room vignette inside the Main Menu room card (all 9 rooms Day & Night).
-## Keeps room_index and level_in_room properties for progressive warmth & milestone polish.
+## Cozy room vignette inside the room card (design 8.2 / Day 14): the room fills up while the player
+## moves through its 50 levels. Room 1 (posmod 24) draws the Kitchen; every other room draws the
+## Living Room (lamp from the start, rug at 10, shelf at 20, plant at 30, yarn ball and cat bed at
+## 40, string lights at 50). Window shows the sun by day and the moon with stars at night.
+## Drawn with Palette / RoomTheme colours only and never contains text.
 class _RoomArt extends Control:
 	var room_index: int = 0
 	var level_in_room: int = 1
+	var _glow_gradient: Gradient
+	var _glow_texture: GradientTexture2D
+
+	func _init() -> void:
+		_glow_gradient = Gradient.new()
+		_glow_gradient.offsets = PackedFloat32Array([0.0, 1.0])
+		_glow_gradient.colors = PackedColorArray([Color(1.0, 1.0, 1.0, 0.3), Color(1.0, 1.0, 1.0, 0.0)])
+		_glow_gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+		_glow_texture = GradientTexture2D.new()
+		_glow_texture.gradient = _glow_gradient
+		_glow_texture.fill = GradientTexture2D.FILL_RADIAL
+		_glow_texture.fill_from = Vector2(0.5, 0.5)
+		_glow_texture.fill_to = Vector2(1.0, 0.5)
+		_glow_texture.width = 128
+		_glow_texture.height = 128
 
 	func _draw() -> void:
 		var w: float = size.x
@@ -1412,28 +1415,978 @@ class _RoomArt extends Control:
 		if w < 10.0 or h < 10.0:
 			return
 		var night: bool = Palette.is_night()
-		var room: int = posmod(room_index, Rooms.RELEASED_ROOMS)
-		var tex: Texture2D = ArtAssetsScript.room(room, night)
-		var full: Rect2 = Rect2(Vector2.ZERO, size)
-		if tex != null:
-			# Subtle progressive warmth as the room fills from level 1 -> 50.
-			var prog: float = clampf(float(level_in_room) / float(Rooms.ROOM_LENGTH), 0.0, 1.0)
-			var brightness: float = lerpf(0.92, 1.0, prog)
-			ArtAssetsScript.draw_cover(self, tex, full, Color(brightness, brightness, brightness, 1.0))
-			# Warm milestone glow & twinkling sparkles as room nears completion (level >= 40).
-			if level_in_room >= 40:
-				var halo: Texture2D = ArtAssetsScript.vfx("lamp_halo")
-				if halo != null:
-					var hr: float = minf(w, h) * 0.55
-					ArtAssetsScript.draw_contain(
-						self, halo, Rect2(Vector2(w * 0.5 - hr, h * 0.12 - hr * 0.4), Vector2(hr * 2.0, hr * 1.6)),
-						Color(1.0, 0.94, 0.76, 0.24 if night else 0.16)
-					)
-			if level_in_room >= 50:
-				var sp: Texture2D = ArtAssetsScript.vfx("sparkle")
-				if sp != null:
-					for pt: Vector2 in [Vector2(0.14, 0.18), Vector2(0.50, 0.12), Vector2(0.86, 0.20)]:
-						var c: Vector2 = Vector2(w * pt.x, h * pt.y)
-						ArtAssetsScript.draw_contain(self, sp, Rect2(c - Vector2(14.0, 14.0), Vector2(28.0, 28.0)), Color(1.0, 0.97, 0.86, 0.85))
+		var room: int = posmod(room_index, Rooms.ROOM_COUNT)
+		match room:
+			2:
+				RoomArtLibrary.draw(self, w, h, level_in_room, night)
+				return
+			3:
+				RoomArtGarden.draw(self, w, h, level_in_room, night)
+				return
+			4:
+				RoomArtAttic.draw(self, w, h, level_in_room, night)
+				return
+			5:
+				RoomArtWinterCabin.draw(self, w, h, level_in_room, night)
+				return
+			6:
+				RoomArtBeach.draw(self, w, h, level_in_room, night)
+				return
+			7:
+				RoomArtIstanbul.draw(self, w, h, level_in_room, night)
+				return
+			8:
+				RoomArtKyoto.draw(self, w, h, level_in_room, night)
+				return
+
+		var text_col: Color = Palette.color("text")
+		var grid_col: Color = Palette.color("grid")
+		var bg_col: Color = Palette.color("bg")
+		var lamp_col: Color = Palette.color("lamp")
+		var ink: Color = Color(text_col.r, text_col.g, text_col.b, 0.55 if night else 0.45)
+		var u: float = minf(w, h * 1.6) / 100.0   # scale unit
+
+		if room == 1:
+			_draw_kitchen(w, h, u, night, bg_col, grid_col, lamp_col, ink)
 		else:
-			draw_rect(full, Palette.color("bg"), true)
+			_draw_living_room(w, h, u, night, bg_col, grid_col, lamp_col, ink)
+
+	func _draw_living_room(w: float, h: float, u: float, night: bool, bg_col: Color, grid_col: Color,
+			lamp_col: Color, ink: Color) -> void:
+		var lamp_x: float = w * 0.84
+		var shade_y: float = h * 0.34
+
+		# Floor.
+		var floor_y: float = h * 0.70
+		var floor_box: StyleBoxFlat = StyleBoxFlat.new()
+		floor_box.bg_color = grid_col.lightened(0.06) if night else grid_col
+		floor_box.corner_radius_bottom_left = 22
+		floor_box.corner_radius_bottom_right = 22
+		floor_box.corner_detail = 10
+		draw_style_box(floor_box, Rect2(Vector2(2.0, floor_y), Vector2(w - 4.0, h - floor_y - 2.0)))
+		draw_line(Vector2(2.0, floor_y), Vector2(w - 2.0, floor_y), Color(ink.r, ink.g, ink.b, 0.18), 2.0, true)
+
+		# Warm lamp glow at night: a smooth radial gradient over wall and floor.
+		_glow_gradient.set_color(0, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.30))
+		_glow_gradient.set_color(1, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.0))
+		if night:
+			var glow_r: float = minf(u * 26.0, minf(w - lamp_x, h * 0.5) * 1.6)
+			var glow_c: Vector2 = Vector2(lamp_x, shade_y + u * 3.0)
+			draw_texture_rect(_glow_texture, Rect2(glow_c - Vector2(glow_r, glow_r), Vector2(glow_r, glow_r) * 2.0), false)
+
+		_draw_window(Rect2(Vector2(w * 0.10, h * 0.13), Vector2(w * 0.28, h * 0.40)), night, bg_col, grid_col, lamp_col, u)
+
+		if level_in_room >= 50:
+			_draw_string_lights(w, h, u, night, lamp_col)
+		if level_in_room >= 20:
+			_draw_shelf(Vector2(w * 0.47, h * 0.30), u, ink)
+		if level_in_room >= 10:
+			_draw_rug(Vector2(w * 0.50, h * 0.83), Vector2(u * 30.0, u * 6.4), night)
+		if level_in_room >= 30:
+			_draw_plant(Vector2(w * 0.08, floor_y + u * 6.0), u, ink)
+		if level_in_room >= 40:
+			_draw_cat_bed_and_yarn(Vector2(w * 0.70, h * 0.88), u)
+		_draw_lamp(lamp_x, shade_y, floor_y + u * 3.0, u, night, lamp_col, ink)
+		_draw_cat(Vector2(w * 0.48, h * 0.80), u, ink, night)
+
+	func _draw_kitchen(w: float, h: float, u: float, night: bool, bg_col: Color, grid_col: Color,
+			lamp_col: Color, ink: Color) -> void:
+		var floor_y: float = h * 0.70
+		var counter_x: float = w * 0.05
+		var counter_w: float = minf(w * 0.34, u * 39.0)
+		var counter_end: float = counter_x + counter_w
+		var table_x: float = w * 0.815
+		var table_left: float = table_x - u * 14.5
+		var mid_x: float = (counter_end + table_left) * 0.5
+		var lamp_x: float = table_x
+		var shade_y: float = maxf(h * 0.24, floor_y - u * 28.0)
+
+		_draw_kitchen_floor(w, h, floor_y, u, night, grid_col, ink)
+
+		# Warm pendant lamp glow at night over wall and floor.
+		_glow_gradient.set_color(0, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.30))
+		_glow_gradient.set_color(1, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.0))
+		if night:
+			var glow_r: float = minf(u * 28.0, minf(w - lamp_x + u * 12.0, h * 0.55) * 1.5)
+			var glow_c: Vector2 = Vector2(lamp_x, shade_y + u * 3.0)
+			draw_texture_rect(_glow_texture, Rect2(glow_c - Vector2(glow_r, glow_r), Vector2(glow_r, glow_r) * 2.0), false)
+
+		var win_w: float = maxf(u * 12.0, minf((table_left - counter_end) * 0.78, u * 26.0))
+		var win_r: Rect2 = Rect2(Vector2(mid_x - win_w * 0.5, h * 0.16), Vector2(win_w, h * 0.34))
+		_draw_kitchen_window(win_r, night, bg_col, grid_col, lamp_col, u)
+
+		if level_in_room >= 50:
+			_draw_string_lights(w, h, u, night, lamp_col)
+		if level_in_room >= 30:
+			_draw_herb_pots(win_r, u, night, ink)
+			_draw_utensil_rail(counter_x, counter_w, h * 0.23, u, night, grid_col, ink)
+		if level_in_room >= 10:
+			var rug_half: Vector2 = Vector2(minf(counter_w * 0.42, u * 13.0), u * 3.6)
+			_draw_kitchen_rug(Vector2(counter_x + counter_w * 0.5, floor_y + u * 10.5), rug_half, u, night, bg_col, ink)
+		if level_in_room >= 20:
+			_draw_counter_and_stove(counter_x, counter_w, floor_y, u, night, bg_col, grid_col, lamp_col, ink)
+			var table_top_y: float = floor_y - u * 4.5
+			_draw_table_and_chairs(table_x, table_top_y, floor_y, u, night, bg_col, ink)
+			if level_in_room >= 50:
+				_draw_bread_basket_bed(table_x, table_top_y, u, night, bg_col, ink)
+		if level_in_room >= 40:
+			_draw_tarcin_bed_and_yarn(Vector2(mid_x, floor_y + u * 9.5), u, night, ink)
+		_draw_hanging_lamp(lamp_x, shade_y, floor_y + u * 6.8, u, night, lamp_col, ink)
+
+	func _draw_kitchen_floor(w: float, h: float, floor_y: float, u: float, night: bool,
+			grid_col: Color, ink: Color) -> void:
+		var floor_cols: PackedColorArray = RoomTheme.floor_colors(1, night)
+		var tile_light: Color = floor_cols[0].lightened(0.06) if night else floor_cols[0]
+		var tile_dark: Color = floor_cols[1]
+		var floor_w: float = maxf(w - 4.0, 2.0)
+		var floor_h: float = maxf(h - floor_y - 2.0, 2.0)
+		var corner_r: int = int(minf(22.0, minf(floor_w * 0.5, floor_h)))
+
+		# Subtle wall baseboard strip just above the floor line.
+		var trim_h: float = maxf(2.0, u * 1.4)
+		var trim_col: Color = grid_col.lightened(0.10) if night else grid_col.darkened(0.05)
+		draw_rect(Rect2(Vector2(2.0, floor_y - trim_h), Vector2(floor_w, trim_h)),
+			Color(trim_col.r, trim_col.g, trim_col.b, 0.55), true)
+
+		# Base rounded floor panel in light tile tone.
+		var floor_box: StyleBoxFlat = StyleBoxFlat.new()
+		floor_box.bg_color = tile_light
+		floor_box.corner_radius_bottom_left = corner_r
+		floor_box.corner_radius_bottom_right = corner_r
+		floor_box.corner_detail = 10
+		draw_style_box(floor_box, Rect2(Vector2(2.0, floor_y), Vector2(floor_w, floor_h)))
+
+		# Flat, perspective-free soft checker tiles.
+		var rows: int = 2 if floor_h < 68.0 else 3
+		var tile_h: float = floor_h / float(rows)
+		var cols: int = maxi(6, int(round(floor_w / maxf(tile_h * 1.08, 1.0))))
+		var tile_w: float = floor_w / float(cols)
+		for row: int in rows:
+			for col: int in cols:
+				if (row + col) % 2 == 1:
+					var tile_rect: Rect2 = Rect2(
+						Vector2(2.0 + float(col) * tile_w, floor_y + float(row) * tile_h),
+						Vector2(tile_w, tile_h)
+					)
+					if row == rows - 1 and (col == 0 or col == cols - 1):
+						var corner_box: StyleBoxFlat = StyleBoxFlat.new()
+						corner_box.bg_color = tile_dark
+						corner_box.corner_detail = 10
+						var tile_r: int = int(minf(float(corner_r), minf(tile_w, tile_h)))
+						if col == 0:
+							corner_box.corner_radius_bottom_left = tile_r
+						else:
+							corner_box.corner_radius_bottom_right = tile_r
+						draw_style_box(corner_box, tile_rect)
+					else:
+						draw_rect(tile_rect, tile_dark, true)
+
+		draw_line(Vector2(2.0, floor_y), Vector2(w - 2.0, floor_y), Color(ink.r, ink.g, ink.b, 0.22), 2.0, true)
+
+	func _draw_kitchen_window(r: Rect2, night: bool, bg_col: Color, grid_col: Color, lamp_col: Color,
+			u: float) -> void:
+		var frame_col: Color = grid_col.lightened(0.18) if night else grid_col.darkened(0.10)
+		var sky: Color = bg_col.darkened(0.35) if night else Palette.blanket_color(3).lightened(0.35)
+		var box: StyleBoxFlat = StyleBoxFlat.new()
+		box.bg_color = sky
+		var top_rad: int = maxi(4, int(u * 2.2))
+		box.corner_radius_top_left = top_rad
+		box.corner_radius_top_right = top_rad
+		box.corner_radius_bottom_left = 4
+		box.corner_radius_bottom_right = 4
+		box.corner_detail = 10
+		box.set_border_width_all(maxi(2, int(u * 1.5)))
+		box.border_color = frame_col
+		draw_style_box(box, r)
+
+		var c: Vector2 = r.position + Vector2(r.size.x * 0.66, r.size.y * 0.34)
+		if night:
+			draw_circle(c, u * 3.8, lamp_col)
+			draw_circle(c + Vector2(u * 1.6, -u * 1.1), u * 3.2, sky)
+			var stars: Array[Vector2] = [
+				Vector2(0.24, 0.28), Vector2(0.42, 0.44), Vector2(0.28, 0.64),
+				Vector2(0.76, 0.62), Vector2(0.55, 0.24),
+			]
+			for i: int in stars.size():
+				var sr: float = u * (0.75 if i % 2 == 0 else 0.55)
+				draw_circle(r.position + r.size * stars[i], sr, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.9))
+		else:
+			var sun: Color = Palette.blanket_color(4)
+			draw_circle(c, u * 4.8, Color(sun.r, sun.g, sun.b, 0.35))
+			draw_circle(c, u * 3.4, sun)
+			var cloud: Color = Color(1.0, 1.0, 1.0, 0.85)
+			var cc: Vector2 = r.position + Vector2(r.size.x * 0.32, r.size.y * 0.56)
+			draw_circle(cc, u * 2.2, cloud)
+			draw_circle(cc + Vector2(u * 2.3, u * 0.5), u * 1.7, cloud)
+			draw_circle(cc + Vector2(-u * 2.1, u * 0.6), u * 1.6, cloud)
+
+		# Subtle cafe curtain valance along the top inner edge.
+		var valance_col: Color = Palette.blanket_color(4).lerp(bg_col, 0.55) if not night else grid_col.lightened(0.22)
+		var inset: float = maxf(2.0, u * 1.5)
+		var val_w: float = r.size.x - inset * 2.0
+		var scallops: int = 5
+		if val_w > 6.0:
+			var step_w: float = val_w / float(scallops)
+			var sc_r: float = minf(step_w * 0.5, u * 1.8)
+			var val_y: float = r.position.y + inset
+			var val_fill: Color = Color(valance_col.r, valance_col.g, valance_col.b, 0.72)
+			for i: int in scallops:
+				var sc_x: float = r.position.x + inset + (float(i) + 0.5) * step_w
+				var arc_pts: PackedVector2Array = PackedVector2Array()
+				for k: int in 9:
+					var a: float = PI * float(k) / 8.0
+					arc_pts.append(Vector2(sc_x + cos(a) * sc_r, val_y + sin(a) * sc_r))
+				draw_colored_polygon(arc_pts, val_fill)
+
+		# Mullions and sill.
+		var mid_x: float = r.position.x + r.size.x * 0.5
+		var mull_w: float = maxf(1.5, u * 1.1)
+		draw_line(Vector2(mid_x, r.position.y + inset), Vector2(mid_x, r.end.y), frame_col, mull_w, true)
+		var mid_y: float = r.position.y + r.size.y * 0.56
+		draw_line(Vector2(r.position.x, mid_y), Vector2(r.end.x, mid_y), frame_col, mull_w, true)
+		var sill: StyleBoxFlat = StyleBoxFlat.new()
+		sill.bg_color = frame_col
+		sill.set_corner_radius_all(maxi(2, int(u)))
+		draw_style_box(sill, Rect2(Vector2(r.position.x - u * 2.2, r.end.y - u * 0.4), Vector2(r.size.x + u * 4.4, u * 2.2)))
+
+	func _draw_hanging_lamp(x: float, shade_y: float, floor_target_y: float, u: float, night: bool,
+			lamp_col: Color, ink: Color) -> void:
+		var cord_col: Color = Color(ink.r, ink.g, ink.b, 0.78)
+		var line_w: float = maxf(1.5, u * 0.55)
+		var dome_rx: float = u * 7.2
+		var dome_ry: float = u * 4.6
+		var rim_y: float = shade_y + u * 1.8
+
+		# Soft warm light cone at night onto the dining nook.
+		if night:
+			var cone: PackedVector2Array = PackedVector2Array([
+				Vector2(x - dome_rx * 0.85, rim_y),
+				Vector2(x + dome_rx * 0.85, rim_y),
+				Vector2(x + dome_rx * 2.4, floor_target_y),
+				Vector2(x - dome_rx * 2.4, floor_target_y),
+			])
+			draw_colored_polygon(cone, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.10))
+
+		# Cord from ceiling to lamp socket.
+		draw_line(Vector2(x, 2.0), Vector2(x, rim_y - dome_ry - u * 0.8), cord_col, line_w, true)
+		var cap: StyleBoxFlat = StyleBoxFlat.new()
+		cap.bg_color = cord_col
+		cap.corner_radius_bottom_left = maxi(2, int(u * 1.0))
+		cap.corner_radius_bottom_right = maxi(2, int(u * 1.0))
+		draw_style_box(cap, Rect2(Vector2(x - u * 2.2, 2.0), Vector2(u * 4.4, u * 1.4)))
+
+		# Warm bulb peeking underneath the dome rim.
+		var bulb_col: Color = lamp_col if night else lamp_col.lightened(0.25)
+		draw_circle(Vector2(x, rim_y + u * 0.3), u * 1.7, bulb_col)
+
+		# Pendant enamel dome shade.
+		var dome: PackedVector2Array = PackedVector2Array()
+		var segs: int = 18
+		for i: int in segs + 1:
+			var a: float = PI + PI * float(i) / float(segs)
+			dome.append(Vector2(x + cos(a) * dome_rx, rim_y + sin(a) * dome_ry))
+		var shade_col: Color = lamp_col.lerp(Palette.blanket_color(0), 0.35) if night else Palette.blanket_color(0)
+		draw_colored_polygon(dome, shade_col)
+		draw_polyline(_closed(dome), shade_col.darkened(0.20), maxf(1.5, u * 0.45), true)
+
+		# Small socket neck on top of the dome.
+		var neck: StyleBoxFlat = StyleBoxFlat.new()
+		neck.bg_color = cord_col
+		neck.set_corner_radius_all(maxi(1, int(u * 0.6)))
+		draw_style_box(neck, Rect2(Vector2(x - u * 1.3, rim_y - dome_ry - u * 1.2), Vector2(u * 2.6, u * 1.6)))
+
+	func _draw_kitchen_rug(center: Vector2, half: Vector2, u: float, night: bool, bg_col: Color,
+			ink: Color) -> void:
+		var rug_col: Color = Palette.blanket_color(5)
+		var stripe_col: Color = Palette.blanket_color(4).lerp(bg_col, 0.25) if not night else rug_col.lightened(0.18)
+		var r: Rect2 = Rect2(center - half, half * 2.0)
+
+		# Woven fringes on left and right ends.
+		var fringe_col: Color = Color(ink.r, ink.g, ink.b, 0.42)
+		var fringe_len: float = u * 1.3
+		for i: int in 4:
+			var fy: float = r.position.y + r.size.y * (0.20 + float(i) * 0.20)
+			draw_line(Vector2(r.position.x - fringe_len, fy), Vector2(r.position.x + 1.0, fy), fringe_col, maxf(1.2, u * 0.35), true)
+			draw_line(Vector2(r.end.x - 1.0, fy), Vector2(r.end.x + fringe_len, fy), fringe_col, maxf(1.2, u * 0.35), true)
+
+		var mat: StyleBoxFlat = StyleBoxFlat.new()
+		mat.bg_color = rug_col
+		mat.set_corner_radius_all(maxi(4, int(u * 1.6)))
+		mat.corner_detail = 8
+		mat.set_border_width_all(maxi(1, int(u * 0.35)))
+		mat.border_color = rug_col.darkened(0.18)
+		draw_style_box(mat, r)
+
+		# Woven end stripes and inner stitch hint.
+		var stripe_w: float = maxf(2.0, u * 1.2)
+		var inset_y: float = maxf(2.0, u * 0.6)
+		var sh: float = maxf(2.0, r.size.y - inset_y * 2.0)
+		draw_rect(Rect2(Vector2(r.position.x + u * 2.4, r.position.y + inset_y), Vector2(stripe_w, sh)), stripe_col, true)
+		draw_rect(Rect2(Vector2(r.end.x - u * 2.4 - stripe_w, r.position.y + inset_y), Vector2(stripe_w, sh)), stripe_col, true)
+		var inner_r: Rect2 = r.grow(-u * 1.0)
+		if inner_r.size.x > 4.0 and inner_r.size.y > 2.0:
+			draw_rect(inner_r, Color(stripe_col.r, stripe_col.g, stripe_col.b, 0.35), false, maxf(1.2, u * 0.35))
+
+	func _draw_counter_and_stove(x: float, cw: float, floor_y: float, u: float, night: bool,
+			bg_col: Color, grid_col: Color, lamp_col: Color, ink: Color) -> void:
+		var base_y: float = floor_y + u * 3.0
+		var ch: float = u * 14.5
+		var top_y: float = base_y - ch
+		var cab_w: float = cw * 0.54
+		var stove_x: float = x + cab_w
+		var stove_w: float = cw - cab_w
+		var line_w: float = maxf(1.4, u * 0.42)
+		var wood_col: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.45).darkened(0.24 if night else 0.14)
+		var cab_col: Color = grid_col.lightened(0.14) if night else bg_col.lerp(grid_col, 0.55)
+		var stove_col: Color = grid_col.lightened(0.22) if night else bg_col.darkened(0.03)
+		var border_col: Color = Color(ink.r, ink.g, ink.b, 0.65)
+
+		# Left cabinet body.
+		var cab_box: StyleBoxFlat = StyleBoxFlat.new()
+		cab_box.bg_color = cab_col
+		cab_box.corner_radius_bottom_left = maxi(2, int(u * 0.8))
+		cab_box.set_border_width_all(maxi(1, int(line_w)))
+		cab_box.border_color = border_col
+		draw_style_box(cab_box, Rect2(Vector2(x, top_y + u * 1.4), Vector2(cab_w, ch - u * 1.4)))
+
+		# Two cabinet door panels with round knobs.
+		var door_pad: float = u * 1.4
+		var door_gap: float = u * 1.0
+		var door_w: float = maxf(2.0, (cab_w - door_pad * 2.0 - door_gap) * 0.5)
+		var door_y: float = top_y + u * 3.4
+		var door_h: float = maxf(3.0, ch - u * 5.0)
+		var door_outline: Color = Color(ink.r, ink.g, ink.b, 0.30)
+		for i: int in 2:
+			var dx: float = x + door_pad + float(i) * (door_w + door_gap)
+			var dr: Rect2 = Rect2(Vector2(dx, door_y), Vector2(door_w, door_h))
+			draw_rect(dr, Color(wood_col.r, wood_col.g, wood_col.b, 0.12), true)
+			draw_rect(dr, door_outline, false, maxf(1.2, u * 0.35))
+			var knob_x: float = dr.end.x - u * 1.2 if i == 0 else dr.position.x + u * 1.2
+			draw_circle(Vector2(knob_x, door_y + door_h * 0.45), maxf(1.3, u * 0.55), border_col)
+
+		# Wooden countertop slab overhanging the cabinet.
+		var slab: StyleBoxFlat = StyleBoxFlat.new()
+		slab.bg_color = wood_col
+		slab.set_corner_radius_all(maxi(2, int(u * 0.7)))
+		slab.set_border_width_all(maxi(1, int(line_w)))
+		slab.border_color = border_col
+		draw_style_box(slab, Rect2(Vector2(x - u * 0.8, top_y), Vector2(cab_w + u * 1.2, u * 2.0)))
+
+		# Right built-in stove / oven unit.
+		var stove_box: StyleBoxFlat = StyleBoxFlat.new()
+		stove_box.bg_color = stove_col
+		stove_box.corner_radius_top_right = maxi(2, int(u * 0.7))
+		stove_box.corner_radius_bottom_right = maxi(2, int(u * 0.8))
+		stove_box.set_border_width_all(maxi(1, int(line_w)))
+		stove_box.border_color = border_col
+		draw_style_box(stove_box, Rect2(Vector2(stove_x, top_y), Vector2(stove_w, ch)))
+
+		# Stove burner knobs.
+		var knob_y: float = top_y + u * 1.6
+		for i: int in 3:
+			var kx: float = stove_x + stove_w * (0.24 + float(i) * 0.26)
+			draw_circle(Vector2(kx, knob_y), maxf(1.4, u * 0.65), border_col)
+
+		# Oven door, handle, and warm glass window.
+		var ov_pad: float = u * 1.6
+		var ov_r: Rect2 = Rect2(
+			Vector2(stove_x + ov_pad, top_y + u * 3.4),
+			Vector2(maxf(4.0, stove_w - ov_pad * 2.0), maxf(4.0, ch - u * 5.0))
+		)
+		draw_line(Vector2(ov_r.position.x + u * 0.8, ov_r.position.y + u * 0.8),
+			Vector2(ov_r.end.x - u * 0.8, ov_r.position.y + u * 0.8), border_col, maxf(1.8, u * 0.6), true)
+		var win_box: StyleBoxFlat = StyleBoxFlat.new()
+		win_box.bg_color = bg_col.darkened(0.45) if night else Palette.color("text").lerp(grid_col, 0.30)
+		win_box.set_corner_radius_all(maxi(2, int(u * 0.9)))
+		win_box.set_border_width_all(maxi(1, int(u * 0.35)))
+		win_box.border_color = border_col
+		var glass_r: Rect2 = Rect2(
+			Vector2(ov_r.position.x + u * 0.6, ov_r.position.y + u * 2.2),
+			Vector2(maxf(3.0, ov_r.size.x - u * 1.2), maxf(3.0, ov_r.size.y - u * 2.8))
+		)
+		draw_style_box(win_box, glass_r)
+		var glow_r: Rect2 = glass_r.grow(-u * 0.7)
+		if glow_r.size.x > 2.0 and glow_r.size.y > 2.0:
+			draw_rect(glow_r, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.34 if night else 0.22), true)
+
+		# Burner grate bar on top of the stove.
+		var grate_col: Color = Color(ink.r, ink.g, ink.b, 0.80)
+		draw_line(Vector2(stove_x + u * 1.8, top_y - u * 0.5), Vector2(stove_x + stove_w - u * 1.8, top_y - u * 0.5),
+			grate_col, maxf(1.8, u * 0.65), true)
+
+		# Cozy kettle sitting on the stove + small static steam wisp.
+		_draw_kettle(Vector2(stove_x + stove_w * 0.50, top_y - u * 0.8), u, night, bg_col, lamp_col, ink)
+
+	func _draw_kettle(base_c: Vector2, u: float, night: bool, bg_col: Color, lamp_col: Color,
+			ink: Color) -> void:
+		var kettle_col: Color = Palette.blanket_color(1)
+		if night:
+			kettle_col = kettle_col.darkened(0.08)
+		var line_w: float = maxf(1.4, u * 0.42)
+		var body_rx: float = u * 3.8
+		var body_ry: float = u * 4.4
+
+		# Spout pointing right toward open wall space.
+		var spout: PackedVector2Array = PackedVector2Array([
+			base_c + Vector2(body_rx * 0.72, -u * 2.4),
+			base_c + Vector2(body_rx + u * 2.1, -u * 4.2),
+			base_c + Vector2(body_rx + u * 1.7, -u * 5.0),
+			base_c + Vector2(body_rx * 0.60, -u * 3.5),
+		])
+		draw_colored_polygon(spout, kettle_col.darkened(0.06))
+		draw_polyline(_closed(spout), ink, line_w, true)
+
+		# Arched handle over the top.
+		draw_arc(base_c + Vector2(0.0, -u * 3.4), u * 3.0, PI * 1.12, PI * 1.88, 14, ink, maxf(1.6, u * 0.55), true)
+
+		# Rounded flat-bottom kettle body.
+		var body: PackedVector2Array = PackedVector2Array()
+		var segs: int = 16
+		for i: int in segs + 1:
+			var a: float = PI + PI * float(i) / float(segs)
+			body.append(base_c + Vector2(cos(a) * body_rx, sin(a) * body_ry))
+		draw_colored_polygon(body, kettle_col)
+		draw_polyline(_closed(body), ink, line_w, true)
+
+		# Lid rim and knob.
+		draw_line(base_c + Vector2(-u * 1.8, -body_ry + u * 0.5), base_c + Vector2(u * 1.8, -body_ry + u * 0.5),
+			ink, line_w, true)
+		var knob_c: Vector2 = base_c + Vector2(0.0, -body_ry - u * 0.45)
+		draw_circle(knob_c, u * 0.75, kettle_col.darkened(0.18))
+		draw_arc(knob_c, u * 0.75, 0.0, TAU, 10, ink, maxf(1.0, u * 0.3), true)
+
+		# Ceramic highlight dot.
+		draw_circle(base_c + Vector2(-u * 1.4, -u * 2.0), u * 0.75, Color(1.0, 1.0, 1.0, 0.45 if not night else 0.22))
+
+		# Small gentle static steam wisps rising from the spout.
+		var steam_base: Vector2 = base_c + Vector2(body_rx + u * 2.0, -u * 5.2)
+		var day_mist: Color = Palette.blanket_color(3).lerp(bg_col, 0.32)
+		var steam_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.36) if night \
+			else Color(day_mist.r, day_mist.g, day_mist.b, 0.65)
+		var wisp1: PackedVector2Array = PackedVector2Array()
+		var wisp2: PackedVector2Array = PackedVector2Array()
+		for i: int in 9:
+			var t: float = float(i) / 8.0
+			wisp1.append(steam_base + Vector2(sin(t * TAU * 0.85) * u * 1.1 + t * u * 0.8, -t * u * 6.4))
+			wisp2.append(steam_base + Vector2(u * 1.7 + sin(t * TAU * 0.85 + 1.4) * u * 0.85 + t * u * 0.6, -u * 1.0 - t * u * 4.6))
+		draw_polyline(wisp1, steam_col, maxf(1.5, u * 0.52), true)
+		draw_polyline(wisp2, Color(steam_col.r, steam_col.g, steam_col.b, steam_col.a * 0.72), maxf(1.2, u * 0.42), true)
+		draw_circle(wisp1[8] + Vector2(u * 0.3, -u * 0.5), u * 0.9, Color(steam_col.r, steam_col.g, steam_col.b, steam_col.a * 0.45))
+
+	func _draw_table_and_chairs(table_x: float, table_top_y: float, floor_y: float, u: float,
+			night: bool, bg_col: Color, ink: Color) -> void:
+		var leg_bot_y: float = floor_y + u * 6.8
+		var wood: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.55).darkened(0.24 if night else 0.16)
+		var chair_wood: Color = wood.darkened(0.08)
+		var cushion_col: Color = Palette.blanket_color(4) if not night else Palette.blanket_color(4).darkened(0.10)
+		var border_col: Color = Color(ink.r, ink.g, ink.b, 0.65)
+		var line_w: float = maxf(1.4, u * 0.42)
+		var leg_w: float = maxf(2.0, u * 1.35)
+
+		# Two cozy chairs tucked on the left and right of the table.
+		var seat_y: float = floor_y + u * 0.4
+		var back_top_y: float = table_top_y - u * 5.2
+		var sides: Array[int] = [-1, 1]
+		for side: int in sides:
+			var s: float = float(side)
+			var outer_x: float = table_x + s * u * 13.4
+			var inner_x: float = table_x + s * u * 7.6
+			var min_x: float = minf(outer_x, inner_x)
+			var seat_w: float = absf(outer_x - inner_x)
+			var post_r: Rect2 = Rect2(Vector2(outer_x - leg_w * 0.5, back_top_y), Vector2(leg_w, leg_bot_y - back_top_y))
+			draw_rect(post_r, chair_wood, true)
+			draw_rect(post_r, border_col, false, line_w * 0.8)
+			draw_circle(Vector2(outer_x, back_top_y), leg_w * 0.72, chair_wood)
+			var front_x: float = table_x + s * u * 8.4
+			var fleg_r: Rect2 = Rect2(Vector2(front_x - leg_w * 0.5, seat_y + u * 1.2), Vector2(leg_w, leg_bot_y - (seat_y + u * 1.2)))
+			draw_rect(fleg_r, chair_wood, true)
+			draw_rect(fleg_r, border_col, false, line_w * 0.8)
+			var seat_box: StyleBoxFlat = StyleBoxFlat.new()
+			seat_box.bg_color = chair_wood
+			seat_box.set_corner_radius_all(maxi(2, int(u * 0.6)))
+			seat_box.set_border_width_all(maxi(1, int(line_w * 0.8)))
+			seat_box.border_color = border_col
+			draw_style_box(seat_box, Rect2(Vector2(min_x, seat_y), Vector2(seat_w, u * 1.5)))
+			var pad_box: StyleBoxFlat = StyleBoxFlat.new()
+			pad_box.bg_color = cushion_col
+			pad_box.set_corner_radius_all(maxi(2, int(u * 0.7)))
+			draw_style_box(pad_box, Rect2(Vector2(min_x + u * 0.7, seat_y - u * 0.7), Vector2(maxf(2.0, seat_w - u * 1.4), u * 1.0)))
+
+		# Kitchen dining table in front of the tucked chair seats.
+		var table_w: float = u * 18.0
+		var table_x0: float = table_x - table_w * 0.5
+		var leg_xs: Array[float] = [table_x0 + u * 1.6, table_x0 + table_w - u * 1.6 - leg_w]
+		for lx: float in leg_xs:
+			var tleg_r: Rect2 = Rect2(Vector2(lx, table_top_y + u * 2.2), Vector2(leg_w, leg_bot_y - (table_top_y + u * 2.2)))
+			draw_rect(tleg_r, wood.darkened(0.06), true)
+			draw_rect(tleg_r, border_col, false, line_w * 0.8)
+		var apron_r: Rect2 = Rect2(Vector2(table_x0 + u * 1.6, table_top_y + u * 1.8), Vector2(table_w - u * 3.2, u * 1.4))
+		draw_rect(apron_r, wood.darkened(0.10), true)
+		draw_rect(apron_r, border_col, false, line_w * 0.7)
+		var top_box: StyleBoxFlat = StyleBoxFlat.new()
+		top_box.bg_color = wood
+		top_box.set_corner_radius_all(maxi(2, int(u * 0.9)))
+		top_box.set_border_width_all(maxi(1, int(line_w)))
+		top_box.border_color = border_col
+		draw_style_box(top_box, Rect2(Vector2(table_x0, table_top_y), Vector2(table_w, u * 2.1)))
+		var runner_col: Color = bg_col.lerp(Palette.blanket_color(3), 0.35) if not night else Palette.blanket_color(3).darkened(0.15)
+		draw_rect(Rect2(Vector2(table_x - u * 5.2, table_top_y + u * 0.3), Vector2(u * 10.4, u * 1.5)),
+			Color(runner_col.r, runner_col.g, runner_col.b, 0.75), true)
+
+	func _draw_herb_pots(win_r: Rect2, u: float, night: bool, ink: Color) -> void:
+		var sill_y: float = win_r.end.y - u * 0.4
+		var leaf_base: Color = Palette.color("positive")
+		if night:
+			leaf_base = leaf_base.darkened(0.10)
+		var fracs: Array[float] = [0.22, 0.50, 0.78]
+		var heights: Array[float] = [2.5, 3.0, 2.3]
+		var pot_cols: Array[Color] = [
+			Palette.blanket_color(0).darkened(0.14),
+			Palette.blanket_color(4).darkened(0.08),
+			Palette.blanket_color(0).darkened(0.08),
+		]
+		var line_w: float = maxf(1.2, u * 0.35)
+		for i: int in 3:
+			var px: float = win_r.position.x + win_r.size.x * fracs[i]
+			var ph: float = u * heights[i]
+			var pw: float = u * 1.65
+			var pot_top: float = sill_y - ph
+			var lcol: Color = leaf_base if i == 0 else (leaf_base.darkened(0.10) if i == 1 else leaf_base.lightened(0.08))
+			var sprigs: Array[Vector2] = [Vector2(-1.4, -1.6), Vector2(0.0, -2.6), Vector2(1.4, -1.5)]
+			if i == 1:
+				sprigs = [Vector2(-1.1, -2.2), Vector2(0.0, -3.4), Vector2(1.1, -2.2)]
+			for sp: Vector2 in sprigs:
+				draw_colored_polygon(_ellipse(Vector2(px, pot_top) + sp * u, Vector2(u * 0.95, u * 1.55), 12), lcol)
+			var pot: PackedVector2Array = PackedVector2Array([
+				Vector2(px - pw, pot_top),
+				Vector2(px + pw, pot_top),
+				Vector2(px + pw * 0.76, sill_y),
+				Vector2(px - pw * 0.76, sill_y),
+			])
+			draw_colored_polygon(pot, pot_cols[i])
+			draw_polyline(_closed(pot), Color(ink.r, ink.g, ink.b, 0.45), line_w, true)
+			draw_line(Vector2(px - pw * 1.12, pot_top), Vector2(px + pw * 1.12, pot_top),
+				pot_cols[i].darkened(0.14), maxf(1.5, u * 0.6), true)
+
+	func _draw_utensil_rail(counter_x: float, counter_w: float, rail_y: float, u: float, night: bool,
+			grid_col: Color, ink: Color) -> void:
+		var x0: float = counter_x + u * 1.4
+		var x1: float = counter_x + counter_w * 0.62
+		var bar_col: Color = Color(ink.r, ink.g, ink.b, 0.72)
+		var line_w: float = maxf(1.4, u * 0.42)
+		var rail_w: float = maxf(1.8, u * 0.65)
+		draw_line(Vector2(x0, rail_y), Vector2(x1, rail_y), bar_col, rail_w, true)
+		draw_circle(Vector2(x0, rail_y), u * 0.85, bar_col)
+		draw_circle(Vector2(x1, rail_y), u * 0.85, bar_col)
+
+		var span: float = x1 - x0
+		var pan_dark: Color = grid_col.lightened(0.20) if night else Palette.color("text").lerp(grid_col, 0.28)
+		var copper: Color = Palette.blanket_color(0).darkened(0.18 if night else 0.14)
+		var wood: Color = Palette.blanket_color(4).lerp(Palette.blanket_color(0), 0.4).darkened(0.22 if night else 0.14)
+
+		# 1) Frying pan / skillet.
+		var p1x: float = x0 + span * 0.16
+		draw_line(Vector2(p1x, rail_y), Vector2(p1x, rail_y + u * 4.2), bar_col, maxf(1.6, u * 0.55), true)
+		var p1c: Vector2 = Vector2(p1x, rail_y + u * 6.8)
+		draw_circle(p1c, u * 2.9, pan_dark)
+		draw_circle(p1c, u * 2.0, pan_dark.lightened(0.12))
+		draw_arc(p1c, u * 2.9, 0.0, TAU, 18, ink, line_w, true)
+
+		# 2) Warm copper saucepan.
+		var p2x: float = x0 + span * 0.46
+		draw_line(Vector2(p2x, rail_y), Vector2(p2x, rail_y + u * 3.4), bar_col, maxf(1.5, u * 0.5), true)
+		var p2c: Vector2 = Vector2(p2x, rail_y + u * 5.6)
+		draw_circle(p2c, u * 2.3, copper)
+		draw_arc(p2c, u * 1.4, PI * 1.15, PI * 1.65, 8, Color(1.0, 1.0, 1.0, 0.32 if not night else 0.18), maxf(1.2, u * 0.38), true)
+		draw_arc(p2c, u * 2.3, 0.0, TAU, 16, ink, line_w, true)
+
+		# 3) Ladle.
+		var p3x: float = x0 + span * 0.72
+		draw_line(Vector2(p3x, rail_y), Vector2(p3x, rail_y + u * 5.8), bar_col, maxf(1.3, u * 0.42), true)
+		var ladle: PackedVector2Array = PackedVector2Array()
+		for i: int in 11:
+			var a: float = PI * float(i) / 10.0
+			ladle.append(Vector2(p3x + cos(a) * u * 1.45, rail_y + u * 5.8 + sin(a) * u * 1.25))
+		draw_colored_polygon(ladle, copper.lightened(0.12))
+		draw_polyline(_closed(ladle), ink, maxf(1.1, u * 0.35), true)
+
+		# 4) Wooden spoon.
+		var p4x: float = x0 + span * 0.90
+		draw_line(Vector2(p4x, rail_y), Vector2(p4x, rail_y + u * 5.2), wood, maxf(1.4, u * 0.45), true)
+		var spoon_pts: PackedVector2Array = _ellipse(Vector2(p4x, rail_y + u * 6.4), Vector2(u * 1.05, u * 1.55), 14)
+		draw_colored_polygon(spoon_pts, wood)
+		draw_polyline(_closed(spoon_pts), ink, maxf(1.1, u * 0.35), true)
+
+	func _draw_tarcin_bed_and_yarn(center: Vector2, u: float, night: bool, ink: Color) -> void:
+		var line_w: float = maxf(1.4, u * 0.42)
+
+		# Yarn ball next to the cat bed.
+		var yarn_col: Color = Palette.blanket_color(2)
+		var yc: Vector2 = center + Vector2(-u * 11.0, u * 2.4)
+		draw_circle(yc, u * 2.4, yarn_col)
+		draw_arc(yc, u * 1.5, -0.5, 2.2, 10, yarn_col.darkened(0.22), maxf(1.3, u * 0.38), true)
+		draw_arc(yc, u * 2.0, 2.5, 4.7, 10, yarn_col.darkened(0.22), maxf(1.3, u * 0.38), true)
+		var thread: PackedVector2Array = PackedVector2Array([
+			yc + Vector2(u * 2.1, u * 1.1),
+			yc + Vector2(u * 4.4, u * 2.1),
+			yc + Vector2(u * 6.8, u * 1.3),
+		])
+		draw_polyline(thread, yarn_col.darkened(0.16), maxf(1.3, u * 0.38), true)
+
+		# Cozy oval cat bed cushion.
+		var bed_col: Color = Palette.blanket_color(3)
+		if night:
+			bed_col = bed_col.darkened(0.12)
+		var bed_outer: PackedVector2Array = _ellipse(center, Vector2(u * 9.4, u * 4.4), 32)
+		draw_colored_polygon(bed_outer, bed_col)
+		draw_polyline(_closed(bed_outer), Color(ink.r, ink.g, ink.b, 0.50), line_w, true)
+		var bed_inner: PackedVector2Array = _ellipse(center + Vector2(0.0, -u * 0.3), Vector2(u * 7.4, u * 3.1), 28)
+		draw_colored_polygon(bed_inner, bed_col.lightened(0.24 if not night else 0.10))
+
+		# Ginger tabby cat (Tarçın, sarman: orange with darker stripes) napping in the bed.
+		var base_orange: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.45)
+		var fur: Color = Color.from_hsv(base_orange.h, minf(base_orange.s * 1.45, 0.72),
+			base_orange.v * (0.84 if night else 0.96), 1.0)
+		var stripe_col: Color = fur.darkened(0.32)
+		var cream_fur: Color = fur.lightened(0.30)
+		var c: Vector2 = center + Vector2(u * 0.8, -u * 1.1)
+
+		var body: PackedVector2Array = _ellipse(c, Vector2(u * 6.4, u * 3.6), 30)
+		draw_colored_polygon(body, fur)
+		var stripe_xs: Array[float] = [-u * 1.8, u * 0.4, u * 2.5]
+		for sx: float in stripe_xs:
+			var st: PackedVector2Array = PackedVector2Array([
+				c + Vector2(sx - u * 0.5, -u * 3.1),
+				c + Vector2(sx + u * 0.2, -u * 1.5),
+				c + Vector2(sx - u * 0.2, -u * 0.1),
+			])
+			draw_polyline(st, stripe_col, maxf(1.6, u * 0.72), true)
+		draw_polyline(_closed(body), ink, line_w, true)
+
+		# Striped tail tucked around the front of the body.
+		var tail: PackedVector2Array = PackedVector2Array()
+		for i: int in 13:
+			var a: float = lerpf(-0.35, 2.05, float(i) / 12.0)
+			tail.append(c + Vector2(cos(a) * u * 5.6, sin(a) * u * 2.7))
+		draw_polyline(tail, fur.darkened(0.10), u * 1.35, true)
+		var tail_idxs: Array[int] = [3, 6, 9]
+		for idx: int in tail_idxs:
+			draw_circle(tail[idx], u * 0.58, stripe_col)
+
+		# Head and triangular ears.
+		var head_c: Vector2 = c + Vector2(-u * 4.8, -u * 1.1)
+		var ear_l: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(-u * 2.9, -u * 0.9),
+			head_c + Vector2(-u * 2.3, -u * 4.1),
+			head_c + Vector2(-u * 0.5, -u * 2.3),
+		])
+		var ear_r: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(u * 0.4, -u * 2.5),
+			head_c + Vector2(u * 2.0, -u * 4.1),
+			head_c + Vector2(u * 2.7, -u * 1.1),
+		])
+		draw_colored_polygon(ear_l, fur)
+		draw_colored_polygon(ear_r, fur)
+		draw_polyline(_closed(ear_l), ink, line_w, true)
+		draw_polyline(_closed(ear_r), ink, line_w, true)
+
+		var head: PackedVector2Array = _ellipse(head_c, Vector2(u * 3.3, u * 2.8), 26)
+		draw_colored_polygon(head, fur)
+		draw_colored_polygon(_ellipse(head_c + Vector2(0.0, u * 1.1), Vector2(u * 1.7, u * 1.1), 16), cream_fur)
+		var forehead_xs: Array[float] = [-u * 0.85, 0.0, u * 0.85]
+		for fx: float in forehead_xs:
+			draw_line(head_c + Vector2(fx, -u * 2.4), head_c + Vector2(fx * 0.8, -u * 1.1), stripe_col, maxf(1.2, u * 0.42), true)
+		draw_line(head_c + Vector2(-u * 2.9, u * 0.3), head_c + Vector2(-u * 2.0, u * 0.5), stripe_col, maxf(1.1, u * 0.36), true)
+		draw_line(head_c + Vector2(u * 2.9, u * 0.3), head_c + Vector2(u * 2.0, u * 0.5), stripe_col, maxf(1.1, u * 0.36), true)
+		draw_polyline(_closed(head), ink, line_w, true)
+
+		# Closed sleepy eyes and rose blush.
+		draw_arc(head_c + Vector2(-u * 1.2, u * 0.0), u * 0.8, 0.2, PI - 0.2, 8, ink, line_w, true)
+		draw_arc(head_c + Vector2(u * 1.2, u * 0.0), u * 0.8, 0.2, PI - 0.2, 8, ink, line_w, true)
+		var blush: Color = Palette.blanket_color(5)
+		draw_circle(head_c + Vector2(-u * 1.9, u * 1.1), u * 0.62, Color(blush.r, blush.g, blush.b, 0.65))
+		draw_circle(head_c + Vector2(u * 1.9, u * 1.1), u * 0.62, Color(blush.r, blush.g, blush.b, 0.65))
+
+		_draw_sleep_zs(head_c + Vector2(u * 2.8, -u * 4.8), u, ink, line_w)
+
+	func _draw_bread_basket_bed(table_x: float, table_top_y: float, u: float, night: bool,
+			bg_col: Color, ink: Color) -> void:
+		var line_w: float = maxf(1.4, u * 0.42)
+		var wicker: Color = Palette.blanket_color(4).lerp(Palette.blanket_color(0), 0.35).darkened(0.22 if night else 0.14)
+		var wicker_dark: Color = wicker.darkened(0.24)
+		var cloth_col: Color = bg_col.lerp(Palette.blanket_color(5), 0.28) if not night else Palette.blanket_color(5).darkened(0.14)
+		var base_y: float = table_top_y + u * 0.3
+		var rim_y: float = base_y - u * 4.8
+
+		# Curled cream cat nestled inside the bread basket.
+		var cat_fur: Color = Palette.blanket_color(4).lerp(bg_col, 0.35) if not night else Palette.color("text").darkened(0.08)
+		var ear_tip: Color = Palette.blanket_color(0).darkened(0.14)
+		var back_c: Vector2 = Vector2(table_x + u * 1.4, rim_y - u * 0.5)
+		var back_pts: PackedVector2Array = _ellipse(back_c, Vector2(u * 4.6, u * 2.8), 24)
+		draw_colored_polygon(back_pts, cat_fur)
+		draw_polyline(_closed(back_pts), ink, line_w, true)
+
+		var head_c: Vector2 = Vector2(table_x - u * 2.5, rim_y - u * 1.4)
+		var ear_l: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(-u * 2.4, -u * 0.7),
+			head_c + Vector2(-u * 2.0, -u * 3.5),
+			head_c + Vector2(-u * 0.4, -u * 1.9),
+		])
+		var ear_r: PackedVector2Array = PackedVector2Array([
+			head_c + Vector2(u * 0.3, -u * 2.0),
+			head_c + Vector2(u * 1.8, -u * 3.5),
+			head_c + Vector2(u * 2.3, -u * 0.8),
+		])
+		draw_colored_polygon(ear_l, ear_tip)
+		draw_colored_polygon(ear_r, ear_tip)
+		draw_polyline(_closed(ear_l), ink, line_w, true)
+		draw_polyline(_closed(ear_r), ink, line_w, true)
+		var head_pts: PackedVector2Array = _ellipse(head_c, Vector2(u * 2.7, u * 2.3), 22)
+		draw_colored_polygon(head_pts, cat_fur)
+		draw_polyline(_closed(head_pts), ink, line_w, true)
+		draw_arc(head_c + Vector2(-u * 1.0, u * 0.1), u * 0.68, 0.2, PI - 0.2, 8, ink, line_w, true)
+		draw_arc(head_c + Vector2(u * 1.0, u * 0.1), u * 0.68, 0.2, PI - 0.2, 8, ink, line_w, true)
+		var blush: Color = Palette.blanket_color(5)
+		draw_circle(head_c + Vector2(-u * 1.6, u * 0.9), u * 0.52, Color(blush.r, blush.g, blush.b, 0.65))
+		draw_circle(head_c + Vector2(u * 1.6, u * 0.9), u * 0.52, Color(blush.r, blush.g, blush.b, 0.65))
+
+		# Woven wicker basket front wall.
+		var top_hw: float = u * 6.5
+		var bot_hw: float = u * 4.8
+		var basket: PackedVector2Array = PackedVector2Array([
+			Vector2(table_x - top_hw, rim_y),
+			Vector2(table_x + top_hw, rim_y),
+			Vector2(table_x + bot_hw, base_y),
+			Vector2(table_x - bot_hw, base_y),
+		])
+		draw_colored_polygon(basket, wicker)
+		var row_fs: Array[float] = [0.36, 0.68]
+		for row_f: float in row_fs:
+			var wy: float = lerpf(rim_y, base_y, row_f)
+			var hw: float = lerpf(top_hw, bot_hw, row_f)
+			draw_line(Vector2(table_x - hw + u * 0.3, wy), Vector2(table_x + hw - u * 0.3, wy),
+				wicker_dark, maxf(1.2, u * 0.38), true)
+		for i: int in range(-2, 3):
+			var frac: float = float(i) * 0.36
+			draw_line(Vector2(table_x + top_hw * frac, rim_y + u * 0.4),
+				Vector2(table_x + bot_hw * frac, base_y - u * 0.2),
+				wicker_dark, maxf(1.2, u * 0.36), true)
+		draw_polyline(_closed(basket), ink, line_w, true)
+
+		# Rolled wicker rim and folded cloth liner flaps.
+		var rim_box: StyleBoxFlat = StyleBoxFlat.new()
+		rim_box.bg_color = wicker.lightened(0.08)
+		rim_box.set_corner_radius_all(maxi(2, int(u * 0.8)))
+		rim_box.set_border_width_all(maxi(1, int(line_w * 0.85)))
+		rim_box.border_color = ink
+		draw_style_box(rim_box, Rect2(Vector2(table_x - top_hw - u * 0.5, rim_y - u * 0.7), Vector2((top_hw + u * 0.5) * 2.0, u * 1.5)))
+
+		var sides: Array[int] = [-1, 1]
+		for side: int in sides:
+			var s: float = float(side)
+			var flap: PackedVector2Array = PackedVector2Array([
+				Vector2(table_x + s * u * 3.0, rim_y - u * 0.4),
+				Vector2(table_x + s * u * 5.8, rim_y - u * 0.4),
+				Vector2(table_x + s * u * 4.5, rim_y + u * 1.7),
+			])
+			draw_colored_polygon(flap, cloth_col)
+			draw_polyline(_closed(flap), Color(ink.r, ink.g, ink.b, 0.45), maxf(1.1, u * 0.34), true)
+
+		_draw_sleep_zs(head_c + Vector2(u * 2.4, -u * 3.8), u * 0.85, ink, line_w)
+
+	func _draw_sleep_zs(origin: Vector2, u: float, ink: Color, line_w: float) -> void:
+		var z_col: Color = Color(ink.r, ink.g, ink.b, 0.6)
+		var zs: Array[Vector2] = [origin, origin + Vector2(u * 3.0, -u * 3.4)]
+		var z_sizes: Array[float] = [0.95, 1.3]
+		for i: int in zs.size():
+			var s: float = u * z_sizes[i]
+			var p: Vector2 = zs[i]
+			draw_polyline(PackedVector2Array([
+				p + Vector2(-s, -s), p + Vector2(s, -s), p + Vector2(-s, s), p + Vector2(s, s),
+			]), z_col, line_w, true)
+
+	func _draw_window(r: Rect2, night: bool, bg_col: Color, grid_col: Color, lamp_col: Color,
+			u: float) -> void:
+		var frame_col: Color = grid_col.lightened(0.18) if night else grid_col.darkened(0.10)
+		var sky: Color = bg_col.darkened(0.35) if night else Palette.blanket_color(3).lightened(0.35)
+		var box: StyleBoxFlat = StyleBoxFlat.new()
+		box.bg_color = sky
+		box.set_corner_radius_all(int(r.size.x * 0.5))
+		box.corner_radius_bottom_left = 8
+		box.corner_radius_bottom_right = 8
+		box.corner_detail = 12
+		box.set_border_width_all(int(u * 1.6))
+		box.border_color = frame_col
+		draw_style_box(box, r)
+		var c: Vector2 = r.position + Vector2(r.size.x * 0.64, r.size.y * 0.38)
+		if night:
+			draw_circle(c, u * 4.2, lamp_col)
+			draw_circle(c + Vector2(u * 1.8, -u * 1.2), u * 3.6, sky)
+			var stars: Array[Vector2] = [Vector2(0.25, 0.30), Vector2(0.40, 0.62), Vector2(0.78, 0.70), Vector2(0.30, 0.80)]
+			for s: Vector2 in stars:
+				draw_circle(r.position + r.size * s, u * 0.7, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.9))
+		else:
+			var sun: Color = Palette.blanket_color(4)
+			draw_circle(c, u * 5.4, Color(sun.r, sun.g, sun.b, 0.35))
+			draw_circle(c, u * 3.8, sun)
+			# A soft cloud.
+			var cloud: Color = Color(1.0, 1.0, 1.0, 0.85)
+			var cc: Vector2 = r.position + Vector2(r.size.x * 0.34, r.size.y * 0.66)
+			draw_circle(cc, u * 2.6, cloud)
+			draw_circle(cc + Vector2(u * 2.8, u * 0.6), u * 2.0, cloud)
+			draw_circle(cc + Vector2(-u * 2.6, u * 0.8), u * 1.8, cloud)
+		# Mullions and sill.
+		var mid_x: float = r.position.x + r.size.x * 0.5
+		var mull_w: float = u * 1.2
+		draw_line(Vector2(mid_x, r.position.y + r.size.x * 0.12), Vector2(mid_x, r.end.y), frame_col, mull_w, true)
+		var mid_y: float = r.position.y + r.size.y * 0.58
+		draw_line(Vector2(r.position.x, mid_y), Vector2(r.end.x, mid_y), frame_col, mull_w, true)
+		var sill: StyleBoxFlat = StyleBoxFlat.new()
+		sill.bg_color = frame_col
+		sill.set_corner_radius_all(int(u))
+		draw_style_box(sill, Rect2(Vector2(r.position.x - u * 2.0, r.end.y - u * 0.4), Vector2(r.size.x + u * 4.0, u * 2.2)))
+
+	func _draw_lamp(x: float, shade_y: float, base_y: float, u: float, night: bool, lamp_col: Color, ink: Color) -> void:
+		var pole_col: Color = Color(ink.r, ink.g, ink.b, 0.8)
+		draw_line(Vector2(x, shade_y + u * 3.0), Vector2(x, base_y), pole_col, maxf(2.0, u * 0.8), true)
+		var foot: StyleBoxFlat = StyleBoxFlat.new()
+		foot.bg_color = pole_col
+		foot.set_corner_radius_all(int(u * 1.2))
+		draw_style_box(foot, Rect2(Vector2(x - u * 4.0, base_y - u * 1.2), Vector2(u * 8.0, u * 2.0)))
+		var shade_col: Color = lamp_col if night else Palette.blanket_color(0)
+		var top_w: float = u * 4.0
+		var bot_w: float = u * 8.0
+		var sh: float = u * 7.0
+		var shade: PackedVector2Array = PackedVector2Array([
+			Vector2(x - top_w, shade_y - sh * 0.5), Vector2(x + top_w, shade_y - sh * 0.5),
+			Vector2(x + bot_w, shade_y + sh * 0.5), Vector2(x - bot_w, shade_y + sh * 0.5)])
+		draw_colored_polygon(shade, shade_col)
+		draw_polyline(_closed(shade), shade_col.darkened(0.15), maxf(1.5, u * 0.4), true)
+		if night:
+			# Light cone onto the floor.
+			var cone: PackedVector2Array = PackedVector2Array([
+				Vector2(x - bot_w, shade_y + sh * 0.5), Vector2(x + bot_w, shade_y + sh * 0.5),
+				Vector2(x + bot_w * 2.2, base_y), Vector2(x - bot_w * 2.2, base_y)])
+			draw_colored_polygon(cone, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.10))
+
+	func _draw_rug(center: Vector2, radius: Vector2, night: bool) -> void:
+		var rug: Color = Palette.blanket_color(5)
+		draw_colored_polygon(_ellipse(center, radius, 40), rug)
+		draw_colored_polygon(_ellipse(center, radius * 0.78, 40), rug.lightened(0.18 if not night else 0.10))
+		draw_polyline(_closed(_ellipse(center, radius * 0.6, 40)), rug.darkened(0.08), 2.0, true)
+
+	func _draw_shelf(pos: Vector2, u: float, ink: Color) -> void:
+		var plank_w: float = u * 22.0
+		var plank: StyleBoxFlat = StyleBoxFlat.new()
+		plank.bg_color = Color(ink.r, ink.g, ink.b, 0.55)
+		plank.set_corner_radius_all(int(u * 0.6))
+		draw_style_box(plank, Rect2(pos + Vector2(0.0, u * 8.0), Vector2(plank_w, u * 1.4)))
+		var heights: Array[float] = [7.0, 8.0, 6.0, 7.5]
+		var x: float = pos.x + u * 2.0
+		for i: int in heights.size():
+			var bh: float = u * heights[i]
+			var book: StyleBoxFlat = StyleBoxFlat.new()
+			book.bg_color = Palette.blanket_color(i + 1)
+			book.set_corner_radius_all(int(u * 0.5))
+			draw_style_box(book, Rect2(Vector2(x, pos.y + u * 8.0 - bh), Vector2(u * 2.6, bh)))
+			x += u * 3.2
+		# A tiny framed picture next to the books.
+		var frame: StyleBoxFlat = StyleBoxFlat.new()
+		frame.bg_color = Palette.blanket_color(1).lightened(0.3)
+		frame.set_border_width_all(int(maxf(2.0, u * 0.6)))
+		frame.border_color = Color(ink.r, ink.g, ink.b, 0.6)
+		frame.set_corner_radius_all(int(u * 0.6))
+		draw_style_box(frame, Rect2(pos + Vector2(u * 15.5, u * 2.0), Vector2(u * 5.0, u * 6.0)))
+
+	func _draw_plant(base: Vector2, u: float, ink: Color) -> void:
+		var leaf: Color = Palette.color("positive")
+		var leaves: Array[Vector2] = [Vector2(0.0, -11.0), Vector2(-3.2, -8.5), Vector2(3.2, -8.8), Vector2(-1.6, -13.0),
+			Vector2(1.8, -12.6)]
+		for l: Vector2 in leaves:
+			draw_colored_polygon(_ellipse(base + l * u, Vector2(u * 2.0, u * 3.2), 16), leaf if l.x <= 0.0 else leaf.darkened(0.1))
+		var pot: PackedVector2Array = PackedVector2Array([
+			Vector2(base.x - u * 4.0, base.y - u * 6.0), Vector2(base.x + u * 4.0, base.y - u * 6.0),
+			Vector2(base.x + u * 3.0, base.y + u * 1.0), Vector2(base.x - u * 3.0, base.y + u * 1.0)])
+		var pot_col: Color = Palette.blanket_color(0).darkened(0.12)
+		draw_colored_polygon(pot, pot_col)
+		draw_polyline(_closed(pot), Color(ink.r, ink.g, ink.b, 0.35), 1.5, true)
+
+	func _draw_cat_bed_and_yarn(pos: Vector2, u: float) -> void:
+		var yarn: Color = Palette.blanket_color(2)
+		var yc: Vector2 = pos + Vector2(u * 6.0, -u * 1.0)
+		draw_circle(yc, u * 2.8, yarn)
+		draw_arc(yc, u * 1.8, -0.6, 2.2, 10, yarn.darkened(0.2), 1.5, true)
+		draw_arc(yc, u * 2.4, 2.6, 4.6, 10, yarn.darkened(0.2), 1.5, true)
+		var thread: PackedVector2Array = PackedVector2Array([yc + Vector2(-u * 2.6, u * 1.0),
+			yc + Vector2(-u * 5.0, u * 2.4), yc + Vector2(-u * 8.0, u * 1.6)])
+		draw_polyline(thread, yarn.darkened(0.15), 1.5, true)
+
+	func _draw_string_lights(w: float, h: float, u: float, night: bool, lamp_col: Color) -> void:
+		var count: int = 9
+		var wire: Color = Color(Palette.color("text").r, Palette.color("text").g, Palette.color("text").b, 0.3)
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in count + 1:
+			var t: float = float(i) / float(count)
+			pts.append(Vector2(w * 0.06 + t * w * 0.88, h * 0.06 + sin(t * PI) * h * 0.06))
+		draw_polyline(pts, wire, 1.5, true)
+		for i: int in range(1, count):
+			var bulb: Color = lamp_col if night else Palette.blanket_color(i)
+			if night:
+				var gr: float = u * 3.4
+				draw_texture_rect(_glow_texture, Rect2(pts[i] + Vector2(-gr, u * 1.2 - gr), Vector2(gr, gr) * 2.0), false)
+			draw_circle(pts[i] + Vector2(0.0, u * 1.2), u * 1.1, bulb)
+
+	func _draw_cat(c: Vector2, u: float, ink: Color, night: bool) -> void:
+		var fur: Color = Palette.blanket_color(0).lerp(Palette.blanket_color(4), 0.35)
+		if night:
+			fur = fur.darkened(0.08)
+		var line_w: float = maxf(1.5, u * 0.45)
+		var body: PackedVector2Array = _ellipse(c, Vector2(u * 7.4, u * 4.2), 32)
+		draw_colored_polygon(body, fur)
+		draw_polyline(_closed(body), ink, line_w, true)
+		# Tail tucked around the front of the body.
+		var tail: PackedVector2Array = PackedVector2Array()
+		for i: int in 13:
+			var a: float = lerpf(-0.35, 2.05, float(i) / 12.0)
+			tail.append(c + Vector2(cos(a) * u * 6.4, sin(a) * u * 3.1))
+		draw_polyline(tail, fur.darkened(0.16), u * 1.5, true)
+		var head_c: Vector2 = c + Vector2(-u * 5.6, -u * 1.4)
+		var ear_l: PackedVector2Array = PackedVector2Array([head_c + Vector2(-u * 3.2, -u * 1.0),
+			head_c + Vector2(-u * 2.6, -u * 4.6), head_c + Vector2(-u * 0.6, -u * 2.6)])
+		var ear_r: PackedVector2Array = PackedVector2Array([head_c + Vector2(u * 0.4, -u * 2.8),
+			head_c + Vector2(u * 2.2, -u * 4.6), head_c + Vector2(u * 3.0, -u * 1.2)])
+		draw_colored_polygon(ear_l, fur)
+		draw_colored_polygon(ear_r, fur)
+		draw_polyline(_closed(ear_l), ink, line_w, true)
+		draw_polyline(_closed(ear_r), ink, line_w, true)
+		var head: PackedVector2Array = _ellipse(head_c, Vector2(u * 3.6, u * 3.1), 28)
+		draw_colored_polygon(head, fur)
+		draw_polyline(_closed(head), ink, line_w, true)
+		# Closed sleepy eyes and blush.
+		draw_arc(head_c + Vector2(-u * 1.4, u * 0.0), u * 0.9, 0.2, PI - 0.2, 8, ink, line_w, true)
+		draw_arc(head_c + Vector2(u * 1.3, u * 0.0), u * 0.9, 0.2, PI - 0.2, 8, ink, line_w, true)
+		var blush: Color = Palette.blanket_color(5)
+		draw_circle(head_c + Vector2(-u * 2.2, u * 1.3), u * 0.7, Color(blush.r, blush.g, blush.b, 0.7))
+		draw_circle(head_c + Vector2(u * 2.1, u * 1.3), u * 0.7, Color(blush.r, blush.g, blush.b, 0.7))
+		# Little "z" made of strokes (no text in images, design 17.6).
+		var z_col: Color = Color(ink.r, ink.g, ink.b, 0.6)
+		var zs: Array[Vector2] = [head_c + Vector2(u * 3.2, -u * 5.6), head_c + Vector2(u * 6.6, -u * 9.6)]
+		var z_size: Array[float] = [1.0, 1.4]
+		for i: int in zs.size():
+			var s: float = u * z_size[i]
+			var p: Vector2 = zs[i]
+			draw_polyline(PackedVector2Array([p + Vector2(-s, -s), p + Vector2(s, -s), p + Vector2(-s, s),
+				p + Vector2(s, s)]), z_col, line_w, true)
+
+	static func _ellipse(center: Vector2, radius: Vector2, segments: int) -> PackedVector2Array:
+		var pts: PackedVector2Array = PackedVector2Array()
+		for i: int in segments:
+			var a: float = TAU * float(i) / float(segments)
+			pts.append(center + Vector2(cos(a) * radius.x, sin(a) * radius.y))
+		return pts
+
+	static func _closed(pts: PackedVector2Array) -> PackedVector2Array:
+		var out: PackedVector2Array = pts.duplicate()
+		if pts.size() > 0:
+			out.append(pts[0])
+		return out

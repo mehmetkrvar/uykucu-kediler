@@ -21,14 +21,13 @@ const CORNER_DETAIL: int = 12
 const MIN_BUTTON_HEIGHT: float = 96.0
 const TOP_BUTTON_MIN_WIDTH: float = 140.0
 const TOP_BUTTON_FONT_SIZE: int = 28
-const LEVEL_FONT_SIZE: int = 30
+const LEVEL_FONT_SIZE: int = 38
 const ACTION_FONT_SIZE: int = 24
 const DEBUG_FONT_SIZE: int = 26
 
 var safe_area_container: SafeAreaContainerScript
 var back_button: Button
 var settings_button: Button
-var level_pill: PanelContainer
 var level_label: Label
 var board_area: Panel
 var bottom_bar: HBoxContainer
@@ -108,7 +107,6 @@ const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free
 const CAT_SLEEP_SFX_COOLDOWN_MS: int = 250
 
 var _background: ColorRect
-var _room_backdrop: TextureRect
 var _last_cat_sleep_sfx_ms: int = -CAT_SLEEP_SFX_COOLDOWN_MS
 
 
@@ -206,14 +204,6 @@ func _build_ui() -> void:
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 
-	_room_backdrop = TextureRect.new()
-	_room_backdrop.name = "RoomBackdrop"
-	_room_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_room_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_room_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_room_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_room_backdrop)
-
 	# Day 19: calm star sky behind the board area in every mode (NightSky draws nothing in the day theme).
 	night_sky = NightSky.new()
 	night_sky.name = "NightSky"
@@ -244,17 +234,8 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", TOP_BUTTON_FONT_SIZE)
-	_set_button_icon(back_button, "back", 26)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
-
-	level_pill = PanelContainer.new()
-	level_pill.name = "LevelPill"
-	level_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	level_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	level_pill.custom_minimum_size = Vector2(0.0, 72.0)
-	level_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_child(level_pill)
 
 	level_label = Label.new()
 	level_label.name = "LevelLabel"
@@ -265,13 +246,12 @@ func _build_ui() -> void:
 	level_label.clip_text = true
 	level_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	level_label.add_theme_font_size_override("font_size", LEVEL_FONT_SIZE)
-	level_pill.add_child(level_label)
+	top_bar.add_child(level_label)
 
 	settings_button = Button.new()
 	settings_button.name = "SettingsButton"
 	settings_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	settings_button.add_theme_font_size_override("font_size", 24)
-	_set_button_icon(settings_button, "settings", 26)
 	settings_button.pressed.connect(_on_settings_pressed)
 	top_bar.add_child(settings_button)
 
@@ -307,7 +287,6 @@ func _build_ui() -> void:
 	zoom_reset_button.name = "ZoomResetButton"
 	zoom_reset_button.custom_minimum_size = Vector2(96.0, 54.0)
 	zoom_reset_button.add_theme_font_size_override("font_size", 21)
-	_set_button_icon(zoom_reset_button, "fit_zoom", 22)
 	zoom_reset_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	zoom_reset_button.offset_left = -108.0
 	zoom_reset_button.offset_right = -10.0
@@ -354,13 +333,13 @@ func _build_ui() -> void:
 	bottom_bar.add_theme_constant_override("separation", 12)
 	bottom_section.add_child(bottom_bar)
 
-	undo_button = _make_action_button("UndoButton", "undo")
+	undo_button = _make_action_button("UndoButton")
 	bottom_bar.add_child(undo_button)
 
-	restart_button = _make_action_button("RestartButton", "restart")
+	restart_button = _make_action_button("RestartButton")
 	bottom_bar.add_child(restart_button)
 
-	hint_button = _make_action_button("HintButton", "hint_lantern")
+	hint_button = _make_action_button("HintButton")
 	bottom_bar.add_child(hint_button)
 
 	debug_complete_button = Button.new()
@@ -448,19 +427,13 @@ func _build_ui() -> void:
 	add_child(settings_overlay)
 
 
-func _make_action_button(node_name: String, icon_name: String = "") -> Button:
+func _make_action_button(node_name: String) -> Button:
 	var btn: Button = Button.new()
 	btn.name = node_name
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	btn.add_theme_font_size_override("font_size", ACTION_FONT_SIZE)
-	if not icon_name.is_empty():
-		_set_button_icon(btn, icon_name, 28)
 	return btn
-
-
-func _set_button_icon(btn: Button, icon_name: String, max_px: int) -> void:
-	ArtAssets.apply_button_icon(btn, ArtAssets.icon(icon_name), max_px, 8)
 
 
 func _connect_signals() -> void:
@@ -1648,53 +1621,51 @@ func _apply_palette() -> void:
 	var is_night: bool = Palette.is_night()
 	var bg_col: Color = Palette.color("bg")
 	var text_col: Color = Palette.color("text")
-	var night_pill_fill: Color = Color("#31294E")
-	var day_pill_fill: Color = Color("#FFF9EE")
+	var grid_col: Color = Palette.color("grid")
+	var positive_col: Color = Palette.color("positive")
+	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
 
 	_background.color = bg_col
-	if _room_backdrop != null:
-		var r_idx: int = board_view.room_index if board_view != null else Rooms.display_index(GameState.current_level)
-		_room_backdrop.texture = ArtAssets.room(r_idx, is_night)
-		_room_backdrop.modulate = Color(1.0, 1.0, 1.0, 0.30 if is_night else 0.22)
 	level_label.add_theme_color_override("font_color", text_col)
 
-	if level_pill != null:
-		ArtAssets.style_card_panel(
-			level_pill, is_night, night_pill_fill if is_night else day_pill_fill, 14.0, 10.0, 34, true
-		)
-
-	ArtAssets.style_secondary_button(
-		back_button, is_night, night_pill_fill if is_night else day_pill_fill, 18.0, 14.0, 30, true
-	)
-	if settings_button != null:
-		ArtAssets.style_secondary_button(
-			settings_button, is_night, night_pill_fill if is_night else day_pill_fill, 14.0, 14.0, 30, true
-		)
+	if is_night or theme == null:
+		_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
+		if settings_button != null:
+			_apply_button_palette(settings_button, grid_col, border_col, text_col, shadow_col, 16.0)
+	else:
+		_clear_button_overrides(back_button)
+		if settings_button != null:
+			_clear_button_overrides(settings_button)
 
 	if reader_bar != null and reader_label != null:
-		ArtAssets.style_card_panel(
-			reader_bar, is_night, night_pill_fill if is_night else day_pill_fill, 16.0, 10.0, 20, true
+		var r_box: StyleBoxFlat = _make_rounded_box(
+			grid_col, 18, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0)
 		)
+		_set_box_margins(r_box, 16.0, 10.0)
+		reader_bar.add_theme_stylebox_override("panel", r_box)
 		reader_label.add_theme_color_override("font_color", text_col)
 
 	if zoom_reset_button != null:
-		ArtAssets.style_secondary_button(
-			zoom_reset_button, is_night, night_pill_fill if is_night else day_pill_fill, 12.0, 10.0, 24, true
-		)
+		_apply_button_palette(zoom_reset_button, grid_col, border_col, text_col, shadow_col, 12.0)
 
-	# Bottom 3 storybook buttons matching gameplay_living_room_day/night mockups:
-	# Day = cream (Undo), soft apricot (Restart), warm coral-peach (Hint); Night = twilight indigo with cream rim.
-	ArtAssets.style_secondary_button(
-		undo_button, is_night, night_pill_fill if is_night else day_pill_fill, 12.0, 14.0, 30, true
-	)
-	ArtAssets.style_secondary_button(
-		restart_button, is_night, night_pill_fill if is_night else Color("#F6C89F"), 12.0, 14.0, 30, true
-	)
-	ArtAssets.style_secondary_button(
-		hint_button, is_night, night_pill_fill if is_night else Color("#F5A582"), 12.0, 14.0, 30, true
-	)
+	# Compact horizontal margins on the 3-button bottom bar keep Turkish labels
+	# comfortably inside 720 px portrait width while matching Palette day/night.
+	var action_fill: Color = grid_col if is_night else bg_col
+	var action_border: Color = border_col if is_night else grid_col
+	var action_buttons: Array[Button] = [undo_button, restart_button, hint_button]
+	for btn: Button in action_buttons:
+		_apply_button_palette(btn, action_fill, action_border, text_col, shadow_col, 14.0)
 
-	ArtAssets.style_primary_button(debug_complete_button, is_night, 24.0, 16.0, 30)
+	var debug_text_col: Color = bg_col if is_night else text_col
+	_apply_button_palette(
+		debug_complete_button,
+		positive_col,
+		positive_col.darkened(0.12),
+		debug_text_col,
+		shadow_col,
+		24.0
+	)
 
 
 func _apply_button_palette(

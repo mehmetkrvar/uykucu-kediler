@@ -13,7 +13,6 @@ extends Control
 signal arrived
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 
 const DEFAULT_CAT_SIZE: float = 96.0
 const MIN_CAT_SIZE: float = 56.0
@@ -486,8 +485,8 @@ func _on_theme_changed(_is_night: bool) -> void:
 
 func _font() -> Font:
 	var f: Font = get_theme_default_font() if is_inside_tree() else null
-	if f == null or f == ThemeDB.fallback_font:
-		f = ArtAssetsScript.ui_font("semibold")
+	if f == null:
+		f = ThemeDB.fallback_font
 	return f
 
 
@@ -539,11 +538,12 @@ func _draw() -> void:
 
 	var is_night: bool = _is_night_mode()
 	var outline: Color = _outline_color()
+	var fur: Color = _fur_color(is_night)
 	var lamp: Color = _lamp_color()
 	var s: float = cat_size
 	var a: float = _alpha
 
-	_draw_pamuk(s, outline, lamp, is_night, a)
+	_draw_pamuk(s, fur, outline, lamp, is_night, a)
 
 	if _bubble_shown and not _speech_text.is_empty() and _bubble_alpha > 0.002:
 		_draw_speech_bubble(s, is_night, a * _bubble_alpha)
@@ -551,11 +551,13 @@ func _draw() -> void:
 
 func _draw_pamuk(
 	s: float,
+	fur: Color,
 	outline: Color,
 	lamp: Color,
 	is_night: bool,
 	a: float
 ) -> void:
+	var lw: float = clampf(s * 0.032, 2.2, 3.4)
 	var ground_y: float = _pos.y + s * 0.36
 	var ground: Vector2 = Vector2(_pos.x, ground_y)
 
@@ -564,42 +566,300 @@ func _draw_pamuk(
 	var shadow_scale: float = lerpf(1.0, 0.72, hop_frac)
 	var shadow_alpha: float = (0.20 if is_night else 0.16) * lerpf(1.0, 0.55, hop_frac) * a
 	draw_colored_polygon(
-		_ellipse_points(ground, s * 0.40 * shadow_scale, s * 0.088 * shadow_scale, 24),
+		_ellipse_points(ground, s * 0.40 * shadow_scale, s * 0.088 * shadow_scale, 28),
 		Color(outline.r, outline.g, outline.b, shadow_alpha)
 	)
 
-	# Subtle warm guide aura behind Pamuk.
+	# Subtle warm guide aura behind Pamuk so the white guide cat reads distinctly on any backdrop.
 	var aura_center: Vector2 = Vector2(_pos.x, _pos.y - _hop_y - s * 0.12)
-	var aura_strength: float = 1.35 if is_night else 0.85
+	var aura_strength: float = 1.35 if is_night else 0.90
 	draw_circle(aura_center, s * 0.62, Color(lamp.r, lamp.g, lamp.b, 0.10 * aura_strength * a))
 	draw_circle(aura_center, s * 0.48, Color(lamp.r, lamp.g, lamp.b, 0.14 * aura_strength * a))
 
-	# Choose the matching illustrated Pamuk pose sprite.
-	var pose: String = "idle"
-	if _yawn_amount > 0.12:
-		pose = "yawn"
-	elif _walking or _hiding:
-		pose = "walk"
-	elif _bubble_shown and not _speech_text.is_empty():
-		pose = "talk"
-	var ptex: Texture2D = ArtAssetsScript.pamuk(pose)
-	if ptex == null:
-		return
-
-	# Transform around Pamuk's feet for hop squash-and-stretch, breath, and lean.
-	var breath: float = 0.0 if _should_reduce_motion() else sin(_swish_time * 1.8) * 0.018
+	# Transform around Pamuk's feet for cozy hop squash-and-stretch and forward lean.
 	var pivot: Vector2 = Vector2(_pos.x, ground_y - _hop_y)
-	var sc: Vector2 = Vector2(_squash.x * (1.0 + breath), _squash.y * (1.0 - breath * 0.5))
-	draw_set_transform(pivot, _lean_rad, sc)
+	draw_set_transform(pivot, _lean_rad, _squash)
 
-	var draw_w: float = s * 1.18
-	var draw_h: float = s * 1.12
-	var dst: Rect2 = Rect2(Vector2(-draw_w * 0.5, -draw_h + s * 0.06), Vector2(draw_w, draw_h))
-	var mod: Color = Color(1.0, 0.97, 0.91, a) if is_night else Color(1.0, 1.0, 1.0, a)
-	# Source idle/yawn/walk face right; talk faces slightly left.
-	var flip_h: bool = (_facing_x < 0.0) if pose != "talk" else (_facing_x > 0.0)
-	ArtAssetsScript.draw_contain(self, ptex, dst, mod, flip_h)
+	var out_col: Color = Color(outline.r, outline.g, outline.b, a)
+	var fur_col: Color = Color(fur.r, fur.g, fur.b, a)
+	var shade_base: Color = fur.darkened(0.065 if is_night else 0.055)
+	var shade_col: Color = Color(shade_base.r, shade_base.g, shade_base.b, a)
+	var f: float = _facing_x
+
+	# 1) Fluffy swishing tail behind the body.
+	var swish: float = 0.0 if _should_reduce_motion() else sin(_swish_time * TAIL_SWISH_SPEED)
+	var t0: Vector2 = Vector2(-f * s * 0.27, -s * 0.24)
+	var t1: Vector2 = Vector2(-f * s * (0.48 + 0.03 * swish), -s * (0.20 - 0.03 * swish))
+	var t2: Vector2 = Vector2(-f * s * (0.56 - 0.04 * swish), -s * (0.44 + 0.05 * swish))
+	var t3: Vector2 = Vector2(-f * s * (0.44 - 0.08 * swish), -s * (0.56 + 0.05 * swish))
+	var tail_pts: PackedVector2Array = _sample_cubic_bezier(t0, t1, t2, t3, 16)
+	var tail_w: float = clampf(s * 0.125, 7.5, 13.0)
+	draw_polyline(tail_pts, out_col, tail_w + lw * 2.0, true)
+	draw_circle(tail_pts[tail_pts.size() - 1], (tail_w + lw * 2.0) * 0.5, out_col)
+	draw_polyline(tail_pts, shade_col, tail_w, true)
+	draw_circle(tail_pts[tail_pts.size() - 1], tail_w * 0.5, shade_col)
+	# Fluffy highlight along the upper curve of the tail tip.
+	draw_circle(tail_pts[tail_pts.size() - 1] + Vector2(0.0, -tail_w * 0.12), tail_w * 0.34, fur_col)
+
+	# 2) Round, extra-chubby marshmallow body.
+	var breath: float = 0.0 if _should_reduce_motion() else sin(_swish_time * 1.8) * 0.014
+	var body_rx: float = s * 0.42 * (1.0 + breath)
+	var body_ry: float = s * 0.315 * (1.0 + breath)
+	var body_c: Vector2 = Vector2(0.0, -s * 0.315)
+	var body_pts: PackedVector2Array = _ellipse_points(body_c, body_rx, body_ry, 32)
+	draw_colored_polygon(body_pts, fur_col)
+
+	# Soft belly warmth shading on the lower flank.
+	var belly_pts: PackedVector2Array = _ellipse_points(
+		Vector2(f * s * 0.03, body_c.y + body_ry * 0.24),
+		body_rx * 0.72,
+		body_ry * 0.58,
+		24
+	)
+	draw_colored_polygon(belly_pts, shade_col)
+	draw_polyline(_close_polyline(body_pts), out_col, lw, true)
+
+	# 3) Plump white front paws tucked neatly at the base.
+	var paw_rx: float = s * 0.095
+	var paw_ry: float = s * 0.062
+	var paw_y: float = -s * 0.055 - hop_frac * s * 0.03
+	var paw_dx: float = s * 0.165
+	var bean_base: Color = Color("#F4A4B4")
+	var bean_col: Color = Color(bean_base.r, bean_base.g, bean_base.b, 0.78 * a)
+	for side: float in [-1.0, 1.0]:
+		var pc: Vector2 = Vector2(side * paw_dx + f * s * 0.03, paw_y)
+		var paw_pts: PackedVector2Array = _ellipse_points(pc, paw_rx, paw_ry, 18)
+		draw_colored_polygon(paw_pts, fur_col)
+		if hop_frac > 0.2:
+			draw_circle(pc + Vector2(0.0, paw_ry * 0.18), paw_ry * 0.38, bean_col)
+		draw_polyline(_close_polyline(paw_pts), out_col, lw * 0.88, true)
+
+	# 4) Cozy pastel guide scarf + tiny golden bell at the neck.
+	_draw_guide_scarf(s, f, out_col, lamp, is_night, lw, a)
+
+	# 5) Big round chubby head, ears, forehead fluff tuft, sleepy eyes, rosy cheeks.
+	_draw_pamuk_head(s, f, fur_col, shade_col, out_col, lw, a)
+
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_guide_scarf(
+	s: float,
+	f: float,
+	out_col: Color,
+	lamp: Color,
+	is_night: bool,
+	lw: float,
+	a: float
+) -> void:
+	var scarf_base: Color = _scarf_color(is_night)
+	var scarf_col: Color = Color(scarf_base.r, scarf_base.g, scarf_base.b, a)
+	var scarf_dark: Color = scarf_base.darkened(0.14)
+	var scarf_dark_col: Color = Color(scarf_dark.r, scarf_dark.g, scarf_dark.b, a)
+
+	# Small cozy fluttering scarf tail on the back side.
+	var tail_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(-f * s * 0.22, -s * 0.51),
+		Vector2(-f * s * 0.33, -s * 0.42),
+		Vector2(-f * s * 0.25, -s * 0.34),
+		Vector2(-f * s * 0.14, -s * 0.45),
+	])
+	draw_colored_polygon(tail_pts, scarf_dark_col)
+	draw_polyline(_close_polyline(tail_pts), out_col, lw * 0.80, true)
+
+	# Soft curved scarf collar band across the neck.
+	var band_pts: PackedVector2Array = _ellipse_points(Vector2(f * s * 0.02, -s * 0.505), s * 0.295, s * 0.072, 22)
+	draw_colored_polygon(band_pts, scarf_col)
+	draw_polyline(_close_polyline(band_pts), out_col, lw * 0.85, true)
+
+	# Tiny golden bell hanging cleanly at the center of the collar.
+	var bell_c: Vector2 = Vector2(f * s * 0.07, -s * 0.445)
+	var bell_r: float = clampf(s * 0.056, 3.8, 6.2)
+	var bell_col: Color = Color(lamp.r, lamp.g, lamp.b, a)
+	draw_circle(bell_c, bell_r, bell_col)
+	draw_circle(bell_c + Vector2(-bell_r * 0.26, -bell_r * 0.26), bell_r * 0.28, Color(1.0, 1.0, 1.0, 0.72 * a))
+	draw_arc(bell_c, bell_r, 0.0, TAU, 18, out_col, lw * 0.75, true)
+	draw_line(
+		bell_c + Vector2(-bell_r * 0.55, bell_r * 0.22),
+		bell_c + Vector2(bell_r * 0.55, bell_r * 0.22),
+		out_col,
+		maxf(lw * 0.50, 1.0),
+		true
+	)
+
+
+func _draw_pamuk_head(
+	s: float,
+	f: float,
+	fur_col: Color,
+	shade_col: Color,
+	out_col: Color,
+	lw: float,
+	a: float
+) -> void:
+	var hc: Vector2 = Vector2(f * s * 0.03, -s * 0.695)
+	var rx: float = s * 0.355
+	var ry: float = s * 0.282
+
+	var t_l_outer: float = -2.62
+	var t_l_inner: float = -1.94
+	var t_r_inner: float = -1.20
+	var t_r_outer: float = -0.52
+
+	# Gently relaxed cozy guide-cat ears.
+	var left_tip: Vector2 = hc + Vector2(-rx * 0.80, -ry * 1.32)
+	var right_tip: Vector2 = hc + Vector2(rx * 0.80, -ry * 1.32)
+
+	var silhouette: PackedVector2Array = PackedVector2Array()
+	_append_ellipse_arc(silhouette, hc, rx, ry, t_l_inner, t_r_inner, 10)
+	_append_rounded_tip(
+		silhouette,
+		_ellipse_pt(hc, rx, ry, t_r_inner),
+		right_tip,
+		_ellipse_pt(hc, rx, ry, t_r_outer)
+	)
+	_append_ellipse_arc(silhouette, hc, rx, ry, t_r_outer, t_l_outer + TAU, 26)
+	_append_rounded_tip(
+		silhouette,
+		_ellipse_pt(hc, rx, ry, t_l_outer),
+		left_tip,
+		_ellipse_pt(hc, rx, ry, t_l_inner)
+	)
+
+	draw_colored_polygon(silhouette, fur_col)
+
+	# Soft pink inner ear triangles.
+	var ear_pink: Color = Color(0.96, 0.72, 0.77, 0.88 * a)
+	_draw_inner_ear(
+		_ellipse_pt(hc, rx, ry, t_l_outer),
+		left_tip,
+		_ellipse_pt(hc, rx, ry, t_l_inner),
+		ear_pink
+	)
+	_draw_inner_ear(
+		_ellipse_pt(hc, rx, ry, t_r_inner),
+		right_tip,
+		_ellipse_pt(hc, rx, ry, t_r_outer),
+		ear_pink
+	)
+
+	# Seamless head + ears outline.
+	draw_polyline(_close_polyline(silhouette), out_col, lw, true)
+
+	# Cute little fluffy white forehead tuft between the ears (signature Pamuk curl!).
+	var tuft_base: Vector2 = Vector2(hc.x, hc.y - ry * 0.94)
+	var tuft_pts: PackedVector2Array = PackedVector2Array([
+		tuft_base + Vector2(-s * 0.055, s * 0.025),
+		tuft_base + Vector2(-s * 0.030, -s * 0.058),
+		tuft_base + Vector2(s * 0.010, -s * 0.020),
+		tuft_base + Vector2(s * 0.048, -s * 0.048),
+		tuft_base + Vector2(s * 0.055, s * 0.028),
+	])
+	draw_colored_polygon(tuft_pts, fur_col)
+	draw_polyline(
+		PackedVector2Array([tuft_pts[0], tuft_pts[1], tuft_pts[2], tuft_pts[3], tuft_pts[4]]),
+		out_col,
+		lw * 0.78,
+		true
+	)
+
+	# Shift facial features gently in the direction of look_at_local.
+	var gaze_shift: Vector2 = Vector2(_look_dir.x * s * 0.055, _look_dir.y * s * 0.024)
+	var fc: Vector2 = hc + gaze_shift
+
+	# Soft rosy pink cheeks.
+	var blush_col: Color = Color(0.96, 0.60, 0.67, 0.50 * a)
+	for side: float in [-1.0, 1.0]:
+		var cheek_c: Vector2 = fc + Vector2(side * rx * 0.54, ry * 0.24)
+		draw_colored_polygon(_ellipse_points(cheek_c, rx * 0.19, ry * 0.135, 14), blush_col)
+
+	# Delicate whiskers on both cheeks.
+	var whisker_col: Color = Color(out_col.r, out_col.g, out_col.b, 0.58 * a)
+	var whisker_w: float = maxf(lw * 0.52, 1.1)
+	for side: float in [-1.0, 1.0]:
+		draw_line(
+			hc + Vector2(side * rx * 0.72, ry * 0.10),
+			hc + Vector2(side * rx * 1.10, ry * 0.01),
+			whisker_col,
+			whisker_w,
+			true
+		)
+		draw_line(
+			hc + Vector2(side * rx * 0.72, ry * 0.25),
+			hc + Vector2(side * rx * 1.10, ry * 0.29),
+			whisker_col,
+			whisker_w,
+			true
+		)
+
+	# Signature sleepy half-closed eyes looking toward look_at_local.
+	var eye_dx: float = rx * 0.37
+	var eye_y: float = fc.y - ry * 0.02
+	var eye_r: float = clampf(s * 0.060, 3.6, 6.4)
+	var pupil_shift: Vector2 = Vector2(_look_dir.x * eye_r * 0.28, _look_dir.y * eye_r * 0.18)
+
+	for side: float in [-1.0, 1.0]:
+		var ec: Vector2 = Vector2(fc.x + side * eye_dx, eye_y)
+		var pupil_c: Vector2 = ec + pupil_shift
+		# Dark warm pupil.
+		draw_circle(pupil_c, eye_r * 0.90, out_col)
+		# Soft lower eye sparkle so Pamuk looks gentle and alive.
+		draw_circle(
+			pupil_c + Vector2(-eye_r * 0.22, eye_r * 0.26),
+			maxf(eye_r * 0.26, 1.0),
+			Color(1.0, 0.99, 0.96, 0.92 * a)
+		)
+		# Dreamy cream-white upper eyelid covering the upper ~52% of the eye.
+		var lid_y: float = ec.y + eye_r * 0.02
+		var lid_arc_c: Vector2 = Vector2(ec.x, lid_y - eye_r * 0.14)
+		var lid_poly: PackedVector2Array = PackedVector2Array()
+		_append_ellipse_arc(lid_poly, lid_arc_c, eye_r * 1.30, eye_r * 1.15, PI, TAU, 12)
+		lid_poly.append(Vector2(ec.x, lid_y + eye_r * 0.16))
+		draw_colored_polygon(lid_poly, fur_col)
+		# Subtle warm eyelid shadow crease right above the lid line.
+		var crease_pts: PackedVector2Array = PackedVector2Array()
+		_append_ellipse_arc(crease_pts, Vector2(ec.x, lid_y - eye_r * 0.35), eye_r * 0.95, eye_r * 0.35, PI + 0.35, TAU - 0.35, 8)
+		draw_polyline(crease_pts, shade_col, maxf(lw * 0.55, 1.0), true)
+		# Crisp curved sleepy upper eyelid line + tiny outer sleepy lash flick.
+		var lid_line: PackedVector2Array = PackedVector2Array([
+			Vector2(ec.x - eye_r * 1.18, lid_y - eye_r * 0.14),
+			Vector2(ec.x, lid_y + eye_r * 0.16),
+			Vector2(ec.x + eye_r * 1.18, lid_y - eye_r * 0.14),
+		])
+		draw_polyline(lid_line, out_col, lw * 0.95, true)
+		var lash_start: Vector2 = Vector2(ec.x + side * eye_r * 1.08, lid_y - eye_r * 0.10)
+		var lash_end: Vector2 = lash_start + Vector2(side * eye_r * 0.35, -eye_r * 0.18)
+		draw_line(lash_start, lash_end, out_col, lw * 0.72, true)
+
+	# Tiny pink triangle nose.
+	var nose_y: float = fc.y + ry * 0.21
+	var nose_w: float = maxf(rx * 0.13, 2.6)
+	var nose_h: float = maxf(ry * 0.11, 2.0)
+	var nose_pts: PackedVector2Array = PackedVector2Array([
+		Vector2(fc.x - nose_w, nose_y - nose_h * 0.45),
+		Vector2(fc.x + nose_w, nose_y - nose_h * 0.45),
+		Vector2(fc.x, nose_y + nose_h * 0.65),
+	])
+	draw_colored_polygon(nose_pts, Color(0.92, 0.56, 0.63, a))
+
+	# Cozy gentle :3 kitty mouth (or sleepy pink oval yawn during last-cat auto).
+	var mouth_r: float = nose_w * 0.96
+	var mouth_y: float = nose_y + nose_h * 0.64
+	var mouth_w: float = maxf(lw * 0.70, 1.4)
+	if _yawn_amount > 0.08:
+		var y_rx: float = maxf(nose_w * 0.95 * _yawn_amount, 2.2)
+		var y_ry: float = maxf(ry * 0.22 * _yawn_amount, 2.8)
+		var y_c: Vector2 = Vector2(fc.x, mouth_y + y_ry * 0.55)
+		var yawn_pts: PackedVector2Array = _ellipse_points(y_c, y_rx, y_ry, 16)
+		draw_colored_polygon(yawn_pts, Color(0.86, 0.45, 0.53, a))
+		draw_polyline(_close_polyline(yawn_pts), out_col, mouth_w, true)
+	else:
+		var left_m: PackedVector2Array = PackedVector2Array()
+		_append_ellipse_arc(left_m, Vector2(fc.x - mouth_r, mouth_y), mouth_r, mouth_r * 0.78, 0.15, PI - 0.2, 8)
+		var right_m: PackedVector2Array = PackedVector2Array()
+		_append_ellipse_arc(right_m, Vector2(fc.x + mouth_r, mouth_y), mouth_r, mouth_r * 0.78, 0.2, PI - 0.15, 8)
+		draw_polyline(left_m, out_col, mouth_w, true)
+		draw_polyline(right_m, out_col, mouth_w, true)
 
 
 func _draw_speech_bubble(s: float, is_night: bool, alpha: float) -> void:
@@ -695,12 +955,69 @@ func _bubble_points(r: Rect2, rad: float, tail_cx: float, tail_on_bottom: bool) 
 
 # --- Geometry helpers -------------------------------------------------------------------------
 
+func _draw_inner_ear(base_a: Vector2, tip: Vector2, base_b: Vector2, col: Color) -> void:
+	var mid_base: Vector2 = (base_a + base_b) * 0.5
+	var p_a: Vector2 = mid_base.lerp(base_a, 0.56).lerp(tip, 0.14)
+	var p_b: Vector2 = mid_base.lerp(base_b, 0.56).lerp(tip, 0.14)
+	var p_tip: Vector2 = mid_base.lerp(tip, 0.72)
+	draw_colored_polygon(PackedVector2Array([p_a, p_tip, p_b]), col)
+
+
+func _append_rounded_tip(
+	target: PackedVector2Array,
+	base_a: Vector2,
+	tip: Vector2,
+	base_b: Vector2
+) -> void:
+	target.append(base_a.lerp(tip, 0.80))
+	target.append(tip.lerp((base_a + base_b) * 0.5, 0.10))
+	target.append(base_b.lerp(tip, 0.80))
+
+
+func _ellipse_pt(center: Vector2, rx: float, ry: float, angle: float) -> Vector2:
+	return center + Vector2(cos(angle) * rx, sin(angle) * ry)
+
+
 func _ellipse_points(center: Vector2, rx: float, ry: float, segments: int) -> PackedVector2Array:
 	var pts: PackedVector2Array = PackedVector2Array()
 	pts.resize(segments)
 	for i: int in range(segments):
 		var t: float = float(i) / float(segments) * TAU
-		pts[i] = center + Vector2(cos(t) * rx, sin(t) * ry)
+		pts[i] = _ellipse_pt(center, rx, ry, t)
+	return pts
+
+
+func _append_ellipse_arc(
+	target: PackedVector2Array,
+	center: Vector2,
+	rx: float,
+	ry: float,
+	start_angle: float,
+	end_angle: float,
+	segments: int
+) -> void:
+	for i: int in range(segments + 1):
+		var frac: float = float(i) / float(segments)
+		var ang: float = lerpf(start_angle, end_angle, frac)
+		target.append(_ellipse_pt(center, rx, ry, ang))
+
+
+func _sample_cubic_bezier(
+	p0: Vector2,
+	p1: Vector2,
+	p2: Vector2,
+	p3: Vector2,
+	segments: int
+) -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array()
+	pts.resize(segments + 1)
+	for i: int in range(segments + 1):
+		var t: float = float(i) / float(segments)
+		var u: float = 1.0 - t
+		pts[i] = (u * u * u) * p0 \
+			+ (3.0 * u * u * t) * p1 \
+			+ (3.0 * u * t * t) * p2 \
+			+ (t * t * t) * p3
 	return pts
 
 
@@ -762,3 +1079,20 @@ func _outline_color() -> Color:
 func _lamp_color() -> Color:
 	return PaletteScript.NIGHT["lamp"]
 
+
+func _fur_color(is_night: bool) -> Color:
+	# Pure warm cream-white fur so Pamuk reads distinctly from the pastel board cats.
+	var white_cream: Color = PaletteScript.DAY["bg"].lightened(0.76)
+	if is_night:
+		return white_cream.lerp(_lamp_color(), 0.14)
+	return white_cream
+
+
+func _scarf_color(is_night: bool) -> Color:
+	var palette_node: Node = _get_palette()
+	var col: Color = PaletteScript.BLANKETS[0]
+	if palette_node != null and palette_node.has_method("blanket_color"):
+		var v: Variant = palette_node.call("blanket_color", 0)
+		if v is Color:
+			col = v as Color
+	return col.darkened(0.06) if is_night else col

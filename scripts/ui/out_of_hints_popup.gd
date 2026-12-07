@@ -11,7 +11,6 @@ const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const RewardsScript = preload("res://scripts/core/rewards.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const DEFAULT_FISH_PRICE: int = RewardsScript.HINT_PRICE
@@ -195,13 +194,6 @@ func _ensure_ui() -> void:
 	card_vbox.mouse_filter = Control.MOUSE_FILTER_PASS
 	card.add_child(card_vbox)
 
-	var pamuk_art: TextureRect = ArtAssetsScript.make_icon_rect(
-		ArtAssetsScript.pamuk("sad"), Vector2(128.0, 128.0)
-	)
-	pamuk_art.name = "SadPamukArt"
-	pamuk_art.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	card_vbox.add_child(pamuk_art)
-
 	var title_wrap: MarginContainer = MarginContainer.new()
 	title_wrap.name = "TitleWrap"
 	title_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -268,7 +260,6 @@ func _ensure_ui() -> void:
 	close_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	close_button.add_theme_font_size_override("font_size", BUTTON_FONT_SIZE)
-	ArtAssetsScript.apply_button_icon(close_button, ArtAssetsScript.icon("close_x"), 24, 8)
 	close_button.pressed.connect(_on_close_pressed)
 	card_vbox.add_child(close_button)
 
@@ -442,6 +433,10 @@ func _apply_palette() -> void:
 	var is_night: bool = _is_night_mode()
 	var bg_col: Color = _palette_color("bg")
 	var text_col: Color = _palette_color("text")
+	var grid_col: Color = _palette_color("grid")
+	var positive_col: Color = _palette_color("positive")
+	var border_col: Color = grid_col.lightened(0.16) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.16)
 
 	if backdrop != null:
 		if is_night:
@@ -451,23 +446,43 @@ func _apply_palette() -> void:
 			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.46)
 
 	if card != null:
-		ArtAssetsScript.style_card_panel(
-			card, is_night, Color("#3C335C") if is_night else Color("#FFF9EE"), 28.0, 28.0, CARD_CORNER_RADIUS
+		var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
+		var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
+		var card_box: StyleBoxFlat = _make_rounded_box(
+			card_fill,
+			CARD_CORNER_RADIUS,
+			border_col,
+			2,
+			card_shadow,
+			16,
+			Vector2(0.0, 8.0)
 		)
+		card_box.content_margin_left = 28.0
+		card_box.content_margin_top = 32.0
+		card_box.content_margin_right = 28.0
+		card_box.content_margin_bottom = 28.0
+		card.add_theme_stylebox_override("panel", card_box)
 
 	if title_label != null:
 		title_label.add_theme_color_override("font_color", text_col)
 
 	if watch_button != null:
-		ArtAssetsScript.style_secondary_button(watch_button, is_night, Color(0, 0, 0, 0), 20.0, 16.0, BUTTON_CORNER_RADIUS)
+		_apply_button_palette(watch_button, grid_col, border_col, text_col, shadow_col, 20.0)
 
 	if buy_button != null:
-		var buy_text_col: Color = Color("#231B36") if is_night else Color("#4A3B32")
-		ArtAssetsScript.style_primary_button(buy_button, is_night, 20.0, 16.0, BUTTON_CORNER_RADIUS)
+		var buy_text_col: Color = bg_col if is_night else text_col
+		_apply_button_palette(
+			buy_button,
+			positive_col,
+			positive_col.darkened(0.12),
+			buy_text_col,
+			shadow_col,
+			20.0
+		)
 		_refresh_buy_visuals(buy_text_col)
 
 	if close_button != null:
-		ArtAssetsScript.style_secondary_button(close_button, is_night, Color(0, 0, 0, 0), 20.0, 16.0, BUTTON_CORNER_RADIUS)
+		_apply_button_palette(close_button, grid_col, border_col, text_col, shadow_col, 20.0)
 
 
 func _apply_button_palette(

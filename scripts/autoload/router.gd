@@ -3,7 +3,6 @@ extends Node
 const SaveManagerScript = preload("res://scripts/autoload/save_manager.gd")
 
 const SCENES: Dictionary = {
-	"splash": "res://scenes/splash_screen.tscn",
 	"main_menu": "res://scenes/main_menu.tscn",
 	"game": "res://scenes/game.tscn",
 	"daily": "res://scenes/daily.tscn",

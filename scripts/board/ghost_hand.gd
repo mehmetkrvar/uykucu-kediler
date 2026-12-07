@@ -11,7 +11,6 @@ extends Control
 signal finished
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 
 const DEFAULT_DRAG_SEC: float = 1.1
 const TAP_TOTAL_SEC: float = 1.0
@@ -75,6 +74,12 @@ var _ring_t: float = 0.0:
 		_ring_t = value
 		queue_redraw()
 var _ring_pos: Vector2 = Vector2.ZERO
+
+var _geo_built: bool = false
+var _paw_outline: PackedVector2Array = PackedVector2Array()
+var _glow_layers: Array[PackedVector2Array] = []
+var _cuff: PackedVector2Array = PackedVector2Array()
+var _knuckles: Array[Vector2] = []
 
 
 func _init() -> void:
@@ -314,10 +319,13 @@ func _on_theme_changed(_is_night: bool) -> void:
 func _draw() -> void:
 	if _alpha <= 0.002:
 		return
+	_ensure_geometry()
 
 	var is_night: bool = _is_night_mode()
 	var ink: Color = _ink_color()
+	var cream: Color = _cream_color(is_night)
 	var glow: Color = _lamp_color()
+	var bean: Color = _bean_color()
 	var a: float = _alpha
 	var s: float = hand_scale
 
@@ -327,37 +335,170 @@ func _draw() -> void:
 		var ring_r: float = (8.0 + RING_MAX_RADIUS * rt) * s
 		var ring_col: Color = (glow if is_night else ink)
 		draw_circle(_ring_pos, ring_r, Color(glow.r, glow.g, glow.b, 0.22 * (1.0 - rt) * a))
-		draw_arc(_ring_pos, ring_r, 0.0, TAU, 36, Color(ring_col.r, ring_col.g, ring_col.b, 0.45 * (1.0 - rt) * a),
+		draw_arc(_ring_pos, ring_r, 0.0, TAU, 40, Color(ring_col.r, ring_col.g, ring_col.b, 0.45 * (1.0 - rt) * a),
 			maxf(1.0, 3.0 * (1.0 - rt) * s), true)
 
-	# Pick matching illustrated Ghost Paw pose (tap / press / drag).
-	var tex_name: String = "ghost_press"
-	if _mode == _Mode.DRAG:
-		tex_name = "ghost_drag" if _squash > 0.25 else "ghost_press"
-	elif _mode == _Mode.TAP:
-		tex_name = "ghost_tap"
-	var paw_tex: Texture2D = ArtAssetsScript.board_tex(tex_name)
-	if paw_tex == null:
-		return
+	# Soft contact shadow / glow spot under the fingertip: tighter and stronger as the paw touches.
+	var near: float = 1.0 - clampf(_lift, 0.0, 1.0)
+	var spot_col: Color = glow if is_night else ink
+	draw_circle(_pos, (9.0 + 9.0 * _lift) * s, Color(spot_col.r, spot_col.g, spot_col.b, (0.08 + 0.12 * near) * a))
 
-	# Align the pink toe-bean fingertip hotspot directly onto `_pos`.
+	# Paw transform: hot spot at the origin, tilted, lifted away from the glass, squashed when pressed.
 	var mirror: float = -1.0 if _flip else 1.0
+	var angle: float = TILT_RAD * mirror
+	var back_dir: Vector2 = Vector2(0.0, 1.0).rotated(angle)
 	var lift_scale: float = 1.0 + LIFT_GROW * _lift
-	var back_dir: Vector2 = Vector2(0.35 * mirror, 1.0).normalized()
 	var origin: Vector2 = _pos + back_dir * (LIFT_DISTANCE * _lift * s)
 	var sc: Vector2 = Vector2(
 		s * lift_scale * (1.0 + SQUASH_X * _squash) * mirror,
 		s * lift_scale * (1.0 - SQUASH_Y * _squash)
 	)
-	draw_set_transform(origin, 0.0, sc)
+	draw_set_transform(origin, angle, sc)
 
-	var draw_sz: Vector2 = Vector2(124.0, 130.0)
-	# Fingertip bean sits near (0.27, 0.26) in ghost_tap/press/drag sprites.
-	var hotspot_uv: Vector2 = Vector2(0.24, 0.29) if tex_name == "ghost_drag" else Vector2(0.28, 0.26)
-	var dst: Rect2 = Rect2(-draw_sz * hotspot_uv, draw_sz)
-	var tint: Color = Color(1.0, 0.97, 0.90, 0.92 * a) if is_night else Color(1.0, 1.0, 1.0, 0.94 * a)
-	draw_texture_rect(paw_tex, dst, false, tint)
+	# Warm glow halo.
+	var glow_strength: float = 1.6 if is_night else 1.0
+	var glow_alphas: Array[float] = [0.16, 0.09, 0.045]
+	for i: int in range(_glow_layers.size()):
+		draw_colored_polygon(_glow_layers[i], Color(glow.r, glow.g, glow.b, glow_alphas[i] * glow_strength * a))
+
+	# Paw body.
+	draw_colored_polygon(_paw_outline, Color(cream.r, cream.g, cream.b, FILL_ALPHA * a))
+
+	# Gentle shading on the curled fingers so the knuckles read.
+	var crease: Color = Color(ink.r, ink.g, ink.b, 0.28 * a)
+	draw_arc(Vector2(31.0, 38.0), 13.0, deg_to_rad(105.0), deg_to_rad(190.0), 10, crease, 2.0, true)
+	draw_arc(Vector2(46.0, 49.0), 12.0, deg_to_rad(110.0), deg_to_rad(190.0), 10, crease, 2.0, true)
+
+	# Toe beans: the hot-spot bean on the fingertip, little beans on the knuckles, the big palm pad.
+	var bean_col: Color = Color(bean.r, bean.g, bean.b, 0.9 * a)
+	var bean_soft: Color = Color(bean.r, bean.g, bean.b, 0.7 * a)
+	_draw_ellipse(Vector2(0.0, 1.0), 7.5, 8.5, bean_col)
+	for k: Vector2 in _knuckles:
+		draw_circle(k, 3.6, bean_soft)
+	_draw_ellipse(Vector2(19.0, 70.0), 13.5, 10.5, bean_soft)
+
+	# Sheen on the pointing finger.
+	draw_polyline(PackedVector2Array([Vector2(-8.5, 8.0), Vector2(-9.0, 20.0), Vector2(-8.0, 32.0)]),
+		Color(1.0, 1.0, 1.0, 0.55 * a), 2.4, true)
+
+	# Cuff (cozy knitted band) over the wrist.
+	var cuff_fill: Color = _cuff_color(is_night)
+	draw_colored_polygon(_cuff, Color(cuff_fill.r, cuff_fill.g, cuff_fill.b, 0.92 * a))
+	draw_polyline(_closed(_cuff), Color(ink.r, ink.g, ink.b, OUTLINE_ALPHA * a), OUTLINE_WIDTH * 0.85, true)
+	var rib: Color = Color(ink.r, ink.g, ink.b, 0.25 * a)
+	for rx: float in [10.0, 18.0, 26.0, 34.0]:
+		draw_line(Vector2(rx, 99.0), Vector2(rx, 108.0), rib, 1.6, true)
+
+	# Crisp but soft outline of the paw.
+	draw_polyline(_closed(_paw_outline), Color(ink.r, ink.g, ink.b, OUTLINE_ALPHA * a), OUTLINE_WIDTH, true)
+
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _ensure_geometry() -> void:
+	if _geo_built:
+		return
+	_geo_built = true
+
+	var finger: PackedVector2Array = _capsule(Vector2(0.0, 0.0), Vector2(0.0, 36.0), 15.0)
+	var shapes: Array[PackedVector2Array] = [
+		_ellipse_points(Vector2(18.0, 64.0), 33.0, 29.0, 36),          # palm
+		_ellipse_points(Vector2(31.0, 38.0), 13.5, 13.5, 24),          # curled finger 1
+		_ellipse_points(Vector2(46.0, 49.0), 12.5, 12.5, 24),          # curled finger 2
+		_ellipse_points(Vector2(52.0, 65.0), 11.0, 11.0, 20),          # curled finger 3
+		_ellipse_points(Vector2(-13.0, 64.0), 11.0, 13.5, 20),         # thumb
+		PackedVector2Array([Vector2(4.0, 76.0), Vector2(40.0, 76.0), Vector2(40.0, 102.0), Vector2(4.0, 102.0)]),  # wrist
+	]
+	var merged: PackedVector2Array = finger
+	for shape: PackedVector2Array in shapes:
+		merged = _union(merged, shape)
+	_paw_outline = merged
+
+	_glow_layers.clear()
+	for d: float in [4.0, 9.0, 15.0]:
+		var grown: Array[PackedVector2Array] = Geometry2D.offset_polygon(_paw_outline, d, Geometry2D.JOIN_ROUND)
+		_glow_layers.append(_largest(grown) if not grown.is_empty() else _paw_outline)
+
+	_cuff = _rounded_rect(Rect2(Vector2(0.0, 95.0), Vector2(44.0, 17.0)), 7.5)
+	_knuckles = [Vector2(27.0, 43.0), Vector2(42.0, 54.0), Vector2(47.0, 68.0)]
+
+
+func _union(a: PackedVector2Array, b: PackedVector2Array) -> PackedVector2Array:
+	var result: Array[PackedVector2Array] = Geometry2D.merge_polygons(a, b)
+	if result.is_empty():
+		return a
+	return _largest(result)
+
+
+func _largest(polys: Array[PackedVector2Array]) -> PackedVector2Array:
+	var best: PackedVector2Array = polys[0]
+	var best_area: float = -1.0
+	for poly: PackedVector2Array in polys:
+		var area: float = absf(_signed_area(poly))
+		if area > best_area:
+			best_area = area
+			best = poly
+	return best
+
+
+func _signed_area(poly: PackedVector2Array) -> float:
+	var sum: float = 0.0
+	var n: int = poly.size()
+	for i: int in range(n):
+		var p: Vector2 = poly[i]
+		var q: Vector2 = poly[(i + 1) % n]
+		sum += p.x * q.y - q.x * p.y
+	return sum * 0.5
+
+
+func _capsule(a: Vector2, b: Vector2, r: float) -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array()
+	var segs: int = 14
+	# Top cap around a (finger tip, pointing -y), then bottom cap around b.
+	for i: int in range(segs + 1):
+		var ang: float = lerpf(PI, TAU, float(i) / float(segs))
+		pts.append(a + Vector2(cos(ang), sin(ang)) * r)
+	for i: int in range(segs + 1):
+		var ang: float = lerpf(0.0, PI, float(i) / float(segs))
+		pts.append(b + Vector2(cos(ang), sin(ang)) * r)
+	return pts
+
+
+func _ellipse_points(center: Vector2, rx: float, ry: float, segments: int) -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array()
+	pts.resize(segments)
+	for i: int in range(segments):
+		var ang: float = float(i) / float(segments) * TAU
+		pts[i] = center + Vector2(cos(ang) * rx, sin(ang) * ry)
+	return pts
+
+
+func _rounded_rect(r: Rect2, radius: float) -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array()
+	var rad: float = minf(radius, minf(r.size.x, r.size.y) * 0.5)
+	var centers: Array[Vector2] = [
+		Vector2(r.end.x - rad, r.position.y + rad),
+		Vector2(r.end.x - rad, r.end.y - rad),
+		Vector2(r.position.x + rad, r.end.y - rad),
+		Vector2(r.position.x + rad, r.position.y + rad),
+	]
+	var start_angles: Array[float] = [-PI * 0.5, 0.0, PI * 0.5, PI]
+	for c: int in range(4):
+		for i: int in range(7):
+			var ang: float = start_angles[c] + PI * 0.5 * float(i) / 6.0
+			pts.append(centers[c] + Vector2(cos(ang), sin(ang)) * rad)
+	return pts
+
+
+func _draw_ellipse(center: Vector2, rx: float, ry: float, col: Color) -> void:
+	draw_colored_polygon(_ellipse_points(center, rx, ry, 20), col)
+
+
+func _closed(pts: PackedVector2Array) -> PackedVector2Array:
+	var closed: PackedVector2Array = pts.duplicate()
+	if not closed.is_empty():
+		closed.append(closed[0])
+	return closed
 
 
 # --- Settings / palette ----------------------------------------------------------------------
@@ -390,3 +531,29 @@ func _ink_color() -> Color:
 
 func _lamp_color() -> Color:
 	return PaletteScript.NIGHT["lamp"]
+
+
+func _cream_color(is_night: bool) -> Color:
+	var base: Color = PaletteScript.DAY["bg"]
+	if is_night:
+		return base.lerp(_lamp_color(), 0.10)
+	return base.lightened(0.5)
+
+
+func _bean_color() -> Color:
+	var palette_node: Node = _get_palette()
+	if palette_node != null and palette_node.has_method("blanket_color"):
+		var col: Variant = palette_node.call("blanket_color", 5)
+		if col is Color:
+			return col as Color
+	return PaletteScript.BLANKETS[5]
+
+
+func _cuff_color(is_night: bool) -> Color:
+	var palette_node: Node = _get_palette()
+	var col: Color = PaletteScript.BLANKETS[2]
+	if palette_node != null and palette_node.has_method("blanket_color"):
+		var v: Variant = palette_node.call("blanket_color", 2)
+		if v is Color:
+			col = v as Color
+	return col.lerp(Color.WHITE, 0.1 if is_night else 0.25)

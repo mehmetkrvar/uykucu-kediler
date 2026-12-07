@@ -13,7 +13,6 @@ const CatViewScript = preload("res://scripts/board/cat_view.gd")
 const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
 const CatAlbumScript = preload("res://scripts/core/cat_album.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
-const ArtAssetsScript = preload("res://scripts/core/art_assets.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const FILTER_ALL: int = -1
@@ -237,7 +236,6 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
-	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -531,7 +529,6 @@ func _build_detail_modal() -> void:
 	detail_golden_button.name = "GoldenButton"
 	detail_golden_button.custom_minimum_size = Vector2(0.0, 80.0)
 	detail_golden_button.add_theme_font_size_override("font_size", 24)
-	ArtAssetsScript.apply_button_icon(detail_golden_button, ArtAssetsScript.album_cat("card_golden"), 34, 10)
 	detail_golden_button.pressed.connect(_on_detail_golden_pressed)
 	outer_box.add_child(detail_golden_button)
 
@@ -539,7 +536,6 @@ func _build_detail_modal() -> void:
 	detail_close_button.name = "CloseButton"
 	detail_close_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	detail_close_button.add_theme_font_size_override("font_size", 30)
-	ArtAssetsScript.apply_button_icon(detail_close_button, ArtAssetsScript.icon("close_x"), 24, 8)
 	detail_close_button.pressed.connect(_on_detail_close_pressed)
 	outer_box.add_child(detail_close_button)
 
@@ -706,7 +702,6 @@ func _create_tile(entry: Dictionary, unlocked: bool, unseen: bool, golden: bool)
 		cv.name = "CatPortrait"
 		cv.custom_minimum_size = Vector2(TILE_CAT_SIZE, TILE_CAT_SIZE)
 		cv.show_badge = false
-		cv.album_cat_id = cid
 		cv.custom_look = CatCatalogScript.look(cid, golden)
 		cv.silhouette = not unlocked
 		cv.golden_aura = golden
@@ -765,7 +760,6 @@ func _refresh_detail_content() -> void:
 	else:
 		detail_cat_view.visible = true
 		detail_secret_mark.visible = false
-		detail_cat_view.album_cat_id = detail_cat_id
 		detail_cat_view.custom_look = CatCatalogScript.look(detail_cat_id, golden)
 		detail_cat_view.silhouette = not unlocked
 		detail_cat_view.golden_aura = golden
@@ -836,21 +830,26 @@ func _apply_palette() -> void:
 	var grid_col: Color = _palette_color("grid")
 	var positive_col: Color = _palette_color("positive")
 	var lamp_col: Color = PaletteScript.NIGHT["lamp"] as Color
-	var border_col: Color = ArtAssetsScript.outline_color(is_night, false)
-	var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
-	var shadow_col: Color = Color(0.06, 0.04, 0.14, 0.34) if is_night else Color(0.29, 0.23, 0.20, 0.18)
+	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
+	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var btn_on_accent_text: Color = Color("#2C241E")
+	var btn_on_accent_text: Color = bg_col if is_night else text_col
 
 	_background.color = bg_col
 	title_label.add_theme_color_override("font_color", text_col)
 	progress_label.add_theme_color_override("font_color", text_col)
 	shard_label.add_theme_color_override("font_color", text_col)
 
-	ArtAssetsScript.style_secondary_button(back_button, is_night, card_fill, 20.0, 14.0, BUTTON_CORNER_RADIUS)
-	ArtAssetsScript.style_card_panel(progress_pill, is_night, card_fill, 16.0, 10.0, PILL_CORNER_RADIUS)
-	var shard_fill: Color = Color("#463E74") if is_night else Color("#FFF4DE")
-	ArtAssetsScript.style_card_panel(shard_pill, is_night, shard_fill, 16.0, 10.0, PILL_CORNER_RADIUS)
+	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 20.0)
+
+	var pill_style: StyleBoxFlat = _make_box(grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 5, Vector2(0.0, 2.0))
+	_set_margins(pill_style, 16.0, 10.0)
+	progress_pill.add_theme_stylebox_override("panel", pill_style)
+
+	var shard_fill: Color = _palette_blanket_color(4).lerp(grid_col, 0.55 if is_night else 0.45)
+	var shard_style: StyleBoxFlat = _make_box(shard_fill, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 5, Vector2(0.0, 2.0))
+	_set_margins(shard_style, 16.0, 10.0)
+	shard_pill.add_theme_stylebox_override("panel", shard_style)
 
 	var paw: _PawBadge = _progress_paw as _PawBadge
 	if paw != null:
@@ -878,9 +877,9 @@ func _apply_palette() -> void:
 		var active: bool = (rarity == active_filter)
 		if active:
 			var accent: Color = _rarity_color(rarity)
-			_apply_button_palette(btn, accent, border_col, btn_on_accent_text, shadow_col, 8.0, 20, 10.0)
+			_apply_button_palette(btn, accent, accent.darkened(0.14), btn_on_accent_text, shadow_col, 8.0, 20, 10.0)
 		else:
-			_apply_button_palette(btn, card_fill, border_col, text_col, Color(0, 0, 0, 0), 8.0, 20, 10.0)
+			_apply_button_palette(btn, grid_col, border_col, soft_text, Color(0, 0, 0, 0), 8.0, 20, 10.0)
 
 	# Tiles.
 	var gold_border: Color = lamp_col if is_night else Color("#E0A834")
@@ -891,15 +890,15 @@ func _apply_palette() -> void:
 		var rarity: int = int(refs["rarity"])
 		var unlocked: bool = bool(refs["unlocked"])
 		var golden: bool = bool(refs["golden"])
-		var tile_fill: Color
+		var card_fill: Color
 		if unlocked:
-			tile_fill = card_fill
+			card_fill = grid_col.lightened(0.06) if is_night else bg_col.lightened(0.32)
 		else:
-			tile_fill = Color("#31294E") if is_night else Color("#F5E7D2")
-		var tile_border: Color = gold_border if golden else border_col
-		var bw: int = 3
-		var nbox: StyleBoxFlat = _make_box(tile_fill, TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 6 if unlocked else 2, Vector2(0.0, 3.0))
-		var pbox: StyleBoxFlat = _make_box(tile_fill.darkened(0.06), TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 2, Vector2(0.0, 1.0))
+			card_fill = grid_col.darkened(0.08) if is_night else grid_col.lerp(bg_col, 0.35)
+		var tile_border: Color = gold_border if golden else (_rarity_color(rarity).darkened(0.08) if unlocked else border_col)
+		var bw: int = 3 if golden else 2
+		var nbox: StyleBoxFlat = _make_box(card_fill, TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 6 if unlocked else 2, Vector2(0.0, 3.0))
+		var pbox: StyleBoxFlat = _make_box(card_fill.darkened(0.06), TILE_CORNER_RADIUS, tile_border, bw, shadow_col, 2, Vector2(0.0, 1.0))
 		tile.add_theme_stylebox_override("normal", nbox)
 		tile.add_theme_stylebox_override("hover", nbox)
 		tile.add_theme_stylebox_override("pressed", pbox)
@@ -909,11 +908,11 @@ func _apply_palette() -> void:
 		(refs["name"] as Label).add_theme_color_override("font_color", text_col if unlocked else soft_text)
 		var pip: _DotMark = refs["pip"] as _DotMark
 		pip.color = _rarity_color(rarity)
-		pip.rim = tile_fill
+		pip.rim = card_fill
 		pip.queue_redraw()
 		var udot: _DotMark = refs["unseen"] as _DotMark
 		udot.color = unseen_col
-		udot.rim = tile_fill
+		udot.rim = card_fill
 		udot.queue_redraw()
 		var gstar: _StarGlyph = refs["gold_star"] as _StarGlyph
 		gstar.color = gold_border
@@ -947,11 +946,13 @@ func _apply_detail_palette(
 	else:
 		detail_backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.48)
 
-	var paper: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
-	ArtAssetsScript.style_card_panel(detail_card, is_night, paper, 26.0, 24.0, CARD_CORNER_RADIUS)
+	var paper: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col.lightened(0.28)
+	var card_style: StyleBoxFlat = _make_box(paper, CARD_CORNER_RADIUS, border_col, 2, shadow_col, 14, Vector2(0.0, 6.0))
+	_set_margins(card_style, 26.0, 24.0)
+	detail_card.add_theme_stylebox_override("panel", card_style)
 
-	var inset_fill: Color = Color("#31294E") if is_night else Color("#FFF3E0")
-	var inset_style: StyleBoxFlat = _make_box(inset_fill, 20, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	var inset_fill: Color = grid_col.darkened(0.05) if is_night else grid_col.lerp(bg_col, 0.35)
+	var inset_style: StyleBoxFlat = _make_box(inset_fill, 20, border_col, 1, Color(0, 0, 0, 0), 0, Vector2.ZERO)
 	_set_margins(inset_style, 18.0, 14.0)
 	detail_info_card.add_theme_stylebox_override("panel", inset_style)
 	detail_fact_card.add_theme_stylebox_override("panel", inset_style.duplicate() as StyleBoxFlat)
@@ -987,9 +988,9 @@ func _apply_detail_palette(
 		hearts.empty_color = inset_fill.lerp(text_col, 0.22)
 		hearts.queue_redraw()
 
-	var btn_text: Color = Color("#2C241E")
-	_apply_button_palette(detail_golden_button, gold_col, border_col, btn_text, shadow_col, 20.0)
-	ArtAssetsScript.style_primary_button(detail_close_button, is_night, 24.0, 16.0, BUTTON_CORNER_RADIUS)
+	var btn_text: Color = bg_col if is_night else text_col
+	_apply_button_palette(detail_golden_button, gold_col, gold_col.darkened(0.16), btn_text, shadow_col, 20.0)
+	_apply_button_palette(detail_close_button, positive_col, positive_col.darkened(0.12), btn_text, shadow_col, 24.0)
 
 
 func _rarity_color(rarity: int) -> Color:
@@ -1017,11 +1018,11 @@ func _apply_button_palette(
 	radius: int = BUTTON_CORNER_RADIUS,
 	margin_y: float = 16.0
 ) -> void:
-	var nbox: StyleBoxFlat = _make_box(fill, radius, border, 3, shadow_color, 6, Vector2(0.0, 3.0))
+	var nbox: StyleBoxFlat = _make_box(fill, radius, border, 2, shadow_color, 6, Vector2(0.0, 3.0))
 	_set_margins(nbox, margin_x, margin_y)
-	var pbox: StyleBoxFlat = _make_box(fill.darkened(0.08), radius, border, 3, shadow_color, 2, Vector2(0.0, 1.0))
+	var pbox: StyleBoxFlat = _make_box(fill.darkened(0.08), radius, border.darkened(0.10), 2, shadow_color, 2, Vector2(0.0, 1.0))
 	_set_margins(pbox, margin_x, margin_y)
-	var dbox: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.48), radius, Color(border.r, border.g, border.b, 0.48), 3, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+	var dbox: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.48), radius, Color(border.r, border.g, border.b, 0.48), 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
 	_set_margins(dbox, margin_x, margin_y)
 	button.add_theme_stylebox_override("normal", nbox)
 	button.add_theme_stylebox_override("hover", nbox)
@@ -1259,11 +1260,6 @@ class _DotMark extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		if name == "UnseenDot":
-			var dot_tex: Texture2D = ArtAssetsScript.kit("notif_dot")
-			if dot_tex != null:
-				ArtAssetsScript.draw_contain(self, dot_tex, Rect2(Vector2.ZERO, size), Color.WHITE)
-				return
 		var c: Vector2 = size * 0.5
 		var r: float = minf(size.x, size.y) * 0.5
 		draw_circle(c, r, rim)
@@ -1278,9 +1274,19 @@ class _StarGlyph extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var tex: Texture2D = ArtAssetsScript.icon("golden_shard") if name == "ShardStar" else ArtAssetsScript.vfx("gold_star")
-		if tex != null:
-			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var c: Vector2 = size * 0.5
+		var r: float = minf(size.x, size.y) * 0.46
+		var inner: float = r * 0.36
+		var pts: PackedVector2Array = PackedVector2Array([
+			c + Vector2(0.0, -r), c + Vector2(inner, -inner),
+			c + Vector2(r, 0.0), c + Vector2(inner, inner),
+			c + Vector2(0.0, r), c + Vector2(-inner, inner),
+			c + Vector2(-r, 0.0), c + Vector2(-inner, -inner),
+		])
+		draw_colored_polygon(pts, color)
+		var closed: PackedVector2Array = pts.duplicate()
+		closed.append(pts[0])
+		draw_polyline(closed, Color(outline.r, outline.g, outline.b, 0.65), 1.4, true)
 
 
 class _PawBadge extends Control:
@@ -1290,9 +1296,11 @@ class _PawBadge extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var tex: Texture2D = ArtAssetsScript.icon("album")
-		if tex != null:
-			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var c: Vector2 = size * 0.5
+		var u: float = minf(size.x, size.y) * 0.5
+		draw_circle(c + Vector2(0.0, u * 0.30), u * 0.38, color)
+		for toe: Vector2 in [Vector2(-0.58, -0.10), Vector2(-0.22, -0.48), Vector2(0.22, -0.48), Vector2(0.58, -0.10)]:
+			draw_circle(c + toe * u, u * 0.19, color)
 
 
 class _SecretMark extends Control:
@@ -1303,9 +1311,17 @@ class _SecretMark extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var tex: Texture2D = ArtAssetsScript.album_cat("card_secret")
-		if tex != null:
-			ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2.ZERO, size), Color.WHITE)
+		var c: Vector2 = size * 0.5
+		var r: float = minf(size.x, size.y) * 0.38
+		draw_circle(c, r, Color(fill.r, fill.g, fill.b, 0.55))
+		draw_arc(c, r, 0.0, TAU, 28, Color(ink.r, ink.g, ink.b, 0.35), 2.2, true)
+		var font: Font = ThemeDB.fallback_font
+		var fsize: int = maxi(int(r * 1.15), 22)
+		var text: String = "?"
+		var ts: Vector2 = font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
+		var ascent: float = font.get_ascent(fsize)
+		var pos: Vector2 = Vector2(c.x - ts.x * 0.5, c.y + ascent * 0.36)
+		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(ink.r, ink.g, ink.b, 0.78))
 
 
 class _HeartsRow extends Control:
@@ -1319,12 +1335,19 @@ class _HeartsRow extends Control:
 
 	func _draw() -> void:
 		var step: float = size.x / float(maxi(total, 1))
-		var sz: float = minf(step * 0.86, size.y * 0.94)
-		var full_tex: Texture2D = ArtAssetsScript.album_cat("heart_full")
-		var empty_tex: Texture2D = ArtAssetsScript.album_cat("heart_empty")
+		var r: float = minf(step * 0.34, size.y * 0.38)
 		for i: int in range(total):
 			var cx: float = step * (float(i) + 0.5)
-			var cy: float = size.y * 0.5
-			var tex: Texture2D = full_tex if i < filled else empty_tex
-			if tex != null:
-				ArtAssetsScript.draw_contain(self, tex, Rect2(Vector2(cx - sz * 0.5, cy - sz * 0.5), Vector2(sz, sz)), Color.WHITE)
+			var cy: float = size.y * 0.52
+			var col: Color = fill_color if i < filled else empty_color
+			_draw_heart(Vector2(cx, cy), r, col)
+
+	func _draw_heart(c: Vector2, r: float, col: Color) -> void:
+		draw_circle(c + Vector2(-r * 0.45, -r * 0.22), r * 0.52, col)
+		draw_circle(c + Vector2(r * 0.45, -r * 0.22), r * 0.52, col)
+		var tri: PackedVector2Array = PackedVector2Array([
+			c + Vector2(-r * 0.94, -r * 0.04),
+			c + Vector2(r * 0.94, -r * 0.04),
+			c + Vector2(0.0, r * 0.92),
+		])
+		draw_colored_polygon(tri, col)
