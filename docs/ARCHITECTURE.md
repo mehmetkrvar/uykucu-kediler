@@ -2402,3 +2402,93 @@ Quests and Pajama update their cards in place instead of rebuilding on every tap
 ## Tests
 New: tests/test_ui_tokens_theme.gd (tokens), tests/test_ui_draw_icons.gd (draw), tests/test_ui_widgets.gd (widgets).
 All existing tests must keep passing.
+
+# Redesign Stage 2 — Animated opening (code-drawn)
+
+Source: docs/redesign/menu_and_flow.md 3.1 (this section wins where they differ). Uses the Stage 1 design system
+(UiTokens, UiDraw, UiIcons). No image files. Motion off (settings.reduce_motion) = no animation, settled frames.
+
+## CatPainter (scripts/ui/design/cat_painter.gd, class_name CatPainter, extends RefCounted) — owner: painter
+The one cute cat drawer that later stages (board, Cat House, album) will also use. Reads the same look Dictionary
+CatCatalog.look(id) returns: "fur": Color, "pattern": StringName (SignatureCats PATTERN_NONE / PLUSH / TABBY / CALICO /
+MANE / VAN / POINTS / SPOTS, CatCatalog PATTERN_TUXEDO / BOOTS / STARS), "pattern_color": Color, "eyes": [Color, Color],
+"accessory": StringName, "ears": StringName (EARS_NORMAL / EARS_FOLDED), "tail": StringName (TAIL_*), optional "golden".
+Every pattern must look clearly different (tabby stripes on head, back and tail; tuxedo bib and white paws; boots white
+socks and bib; calico three patches; points dark mask, ears, paws and tail with soft blend; van head patches and coloured
+tail; spots leopard dots; mane fluffy ruff; plush extra fluffy outline; stars little star marks; none plain but with a
+lighter belly). Soft drop shadow under the cat, gentle shading (darker back, lighter belly), 1.5-2 px warm outline
+(fur darkened, never pure black), blush, tiny pink nose, whiskers.
+```
+enum Pose { CURL, LOAF, SIT }
+static func pamuk_look() -> Dictionary        # cream-white Pamuk, pink inner ears, blue-grey eyes, red scarf accessory &"scarf"
+static func draw_cat(ci: CanvasItem, center: Vector2, size: float, look: Dictionary, state: Dictionary = {}) -> void
+	# size = body height in px (cat fits in a size*1.3 x size box centred on center; feet / bottom at center.y + size*0.5)
+	# state keys, all optional: "pose": int Pose (default SIT), "breath": float -1..1 (body scale 1 +/- 0.025),
+	# "eye_open": float 0..1 (0 = closed happy arcs), "yawn": float 0..1 (mouth opens, eyes squeeze, head tilts up),
+	# "ear_twitch": float -1..1, "tail": float -1..1 (sway), "facing": int 1 or -1, "alpha": float 0..1, "night": bool (cooler shading)
+```
+CURL = sleeping curled ball with tail wrapped round, head on paws; LOAF = tucked paws, head up; SIT = upright, front paws, tail curled at side.
+
+## CatPuppet (scripts/ui/design/cat_puppet.gd, class_name CatPuppet, extends Control, node) — owner: painter
+Animated wrapper around CatPainter. Draws the cat centred in its rect (size = min(rect.y, rect.x / 1.3) * 0.9).
+```
+signal woke_up
+signal fell_asleep
+var look: Dictionary          # setter queues redraw
+var pose: int                 # CatPainter.Pose, default CURL
+var show_zzz: bool = true     # rising vector z (UiDraw.draw_z) while asleep (CURL with eye_open 0)
+func wake_up(delay: float = 0.0) -> void    # ear twitch, eyes open, yawn (~0.6 s), CURL -> SIT (pose cross-fade, small hop); ~1.3 s; emits woke_up
+func fall_asleep(delay: float = 0.0) -> void # yawn, eyes close, SIT -> CURL; ~1.1 s; emits fell_asleep
+func blink() -> void
+func yawn() -> void
+func is_awake() -> bool
+func set_awake_now(awake: bool) -> void       # no animation
+```
+Idle life while visible and motion on: breathing (3.2 s sine asleep, 2.4 s awake), tail sway, random blink every 2.5-5 s
+when awake, rare ear twitch. Uses _process only while visible and motion on; redraws at most 30 times a second. Motion off:
+wake_up / fall_asleep jump to the end state and still emit their signal (deferred).
+
+## LogoView (scripts/ui/design/logo_view.gd, class_name LogoView, extends Control, node) — owner: logo
+The game title lockup drawn in code: tr("TITLE") (Sleepy Cats / Uykucu Kediler) in Nunito ExtraBold (UiTokens.font(&"display")),
+size fits the rect width (max 72 px), warm text colour with a soft 3-layer shadow and a cream inner highlight, a small
+golden crescent moon (UiIcons &"moon_star" style) resting on the last word, 3 twinkling 4-point sparkles, and a stitched
+ribbon underline (UiDraw.draw_stitched_border style) with a tiny paw in its middle. Night: lamp-gold moon glow.
+```
+signal revealed
+func play_reveal(delay: float = 0.0) -> void  # letters rise 18 px + fade in with 0.03 s stagger (TRANS_BACK), moon swings in, ribbon draws from the centre, sparkles pop; ~1.0 s; emits revealed
+func show_settled() -> void                   # final frame immediately
+func is_revealed() -> bool
+```
+Re-reads tr("TITLE") on NOTIFICATION_TRANSLATION_CHANGED. Sparkle twinkle idle only while visible and motion on.
+
+## BootIntro (scenes/boot_intro.tscn + scripts/ui/boot_intro.gd, class_name BootIntro, extends Control) — owner: intro
+The new first scene (chef sets application/run/main_scene). Full rect. Timeline with motion on (total DURATION = 3.2 s):
+- 0.00-0.40 backdrop: starts as plain Palette bg (same as the boot splash colour, no flash), blooms into the Stage 1
+  backdrop (UiDraw.backdrop_material); at night 18 faint twinkling stars and the lamp glow.
+- 0.30-1.00 a round patchwork quilt cushion (4 blanket colours, stitched seams, soft shadow) pops in at about 58 % height;
+  three CatPuppets curled asleep on it with zzz: Pamuk in the middle (CatPainter.pamuk_look()), a ginger tabby and a grey
+  tuxedo either side (use CatCatalog.look ids that give those, or literal look dictionaries), stagger 0.08 s.
+- 1.00-2.20 day: the cats wake one by one (0.25 s apart, Pamuk last) and sit up; night: the side cats stay asleep, Pamuk
+  wakes, yawns and blinks. One Audio.play_sfx(&"mrr") when Pamuk wakes, if /root/Audio exists.
+- 1.30-2.40 LogoView.play_reveal at about 22 % height.
+- 3.20 route once to the main menu.
+Tap anywhere or Android back after 0.25 s skips straight to routing. Motion off: settled frame (cats awake by day, Pamuk awake
+by night, logo settled) for 0.6 s, then route.
+```
+signal finished
+const DURATION := 3.2
+@export var auto_route: bool = true   # false in tests: emits finished but does not call Router
+var logo: LogoView
+var cats: Array[CatPuppet]            # [left, pamuk, right]
+func skip() -> void
+func is_done() -> bool
+```
+Routing: calls Router.go_to("main_menu") exactly once, only when auto_route is true; emits finished either way.
+
+## Router (scripts/autoload/router.gd) — owner: intro
+Add "boot_intro": "res://scenes/boot_intro.tscn" to SCENES. Fade tweens use TRANS_CUBIC / EASE_IN_OUT; total time unchanged.
+
+## Tests
+New: tests/test_cat_painter.gd (painter: every catalog look and every pose draws without errors, puppet wake_up /
+fall_asleep emit their signals with motion on and off), tests/test_logo_view.gd (logo), tests/test_boot_intro.gd (intro:
+day and night, skip, natural finish emits finished once, motion off finishes fast, auto_route false never calls Router).
