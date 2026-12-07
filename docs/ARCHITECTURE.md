@@ -2258,3 +2258,147 @@ Goal (design 11.3, 12.2, 12.3, EK D): three gentle modes/loops that enrich daily
   applies exponential deceleration momentum, stops on hide/focus-out, and checks higher sibling `MOUSE_FILTER_STOP`
   overlays (e.g., `AlbumScreen.detail_overlay`, `CatHouseScreen.comfort_overlay`) so modals block scrolling behind them.
 - `tests/test_touch_scroll.gd`: 43 assertions simulating paired Android touch + emulated mouse sequences across all 5 screens.
+
+# Redesign Stage 1 — Design system (code-drawn, no image files)
+
+Source: docs/redesign/design_system.md (review). Everything below is the contract; where the review and this
+section differ, this section wins. All sizes are 720x1280 logical px. No image files, no addons, no project.godot edits.
+New folder `scripts/ui/design/`. All new classes are static helpers unless marked as nodes. They must work in
+headless tests with or without autoloads: look autoloads up with
+`(Engine.get_main_loop() as SceneTree).root.get_node_or_null(^"Palette")` and fall back to the DAY values.
+
+## Palette (scripts/autoload/palette.gd) — owner: tokens
+Keep every existing key, value, method and signal. Add these keys to BOTH `DAY` and `NIGHT` (DAY gets `lamp` too):
+
+| key | DAY | NIGHT |
+| --- | --- | --- |
+| bg_bottom | #F5E5D1 | #1E1830 |
+| surface | #FFFBF5 | #362E50 |
+| surface_alt | #F6E9D7 | #2E2646 |
+| border | #E2CCB0 | #524675 |
+| border_strong | #C4A484 | #7C6DAE |
+| highlight | #FFFFFF8C | #FFE9BE1F |
+| shadow | #4A3B3229 | #0B07186B |
+| text_muted | #735F52 | #C2B6CF |
+| on_positive | #233A25 | #19291B |
+| accent | #F2A65A | #EDB572 |
+| lamp | #FFD98E (DAY, new) | #FFD98E (kept) |
+| info | #76B5D9 | #78A7C9 |
+| pajama | #B69AE6 | #A78ED6 |
+| backdrop | #3B2C227A | #100B1FB8 |
+
+## UiTokens (scripts/ui/design/ui_tokens.gd, class_name UiTokens, extends RefCounted) — owner: tokens
+```
+const SP_XS := 4, SP_SM := 8, SP_MD := 16, SP_LG := 24, SP_XL := 32
+const R_SM := 14, R_MD := 20, R_LG := 26, R_XL := 32, R_PILL := 999
+const TYPE_HERO := 52, TYPE_TITLE := 42, TYPE_H1 := 34, TYPE_H2 := 28, TYPE_BODY := 24, TYPE_CAPTION := 20, TYPE_MICRO := 17
+const BTN_PRIMARY_H := 112, BTN_H := 96, CHIP_H := 64
+const DUR_PRESS_DOWN := 0.07, DUR_PRESS_UP := 0.16, DUR_MICRO := 0.14, DUR_PROGRESS := 0.30
+const DUR_MODAL_IN := 0.24, DUR_FADE := 0.18, DUR_CARD_STAGGER := 0.05
+const DUR_TOAST_IN := 0.16, TOAST_HOLD := 1.2, DUR_TOAST_OUT := 0.24
+const FONT_BODY := "res://assets/fonts/Nunito-SemiBold.ttf"
+const FONT_BOLD := "res://assets/fonts/Nunito-Bold.ttf"
+const FONT_DISPLAY := "res://assets/fonts/Nunito-ExtraBold.ttf"
+static func font(weight: StringName = &"body") -> Font      # &"body" | &"bold" | &"display"; cached; dyslexia on -> AppSettings.dyslexia_variation(); missing file -> ThemeDB.fallback_font
+static func color(key: String) -> Color                       # Palette.color(key), else Palette DAY const value
+static func is_night() -> bool
+static func motion_enabled() -> bool                          # false when settings.reduce_motion
+static func high_contrast() -> bool                           # AppSettings.is_high_contrast_grid()
+static func scaled_font_size(base: int) -> int                # base * AppSettings.font_scale(), rounded
+```
+
+## UiTheme (scripts/ui/design/ui_theme.gd, class_name UiTheme, extends RefCounted) — owner: tokens
+Caches every StyleBoxFlat by (variant or kind, state, night, high contrast): repeated calls allocate nothing new.
+```
+enum Variant { PRIMARY, ACCENT, SECONDARY, CHIP_IDLE, CHIP_ACTIVE, DANGER_GHOST }
+static func button_box(variant: int, state: StringName) -> StyleBoxFlat   # state: &"normal" &"hover" &"pressed" &"disabled" &"focus"
+static func apply_button(btn: Button, variant: int = Variant.SECONDARY, font_size: int = UiTokens.TYPE_H2) -> void
+	# sets the 5 styleboxes, font (bold), font_size, font colours (normal/hover/pressed/disabled/focus);
+	# min height: PRIMARY BTN_PRIMARY_H, chips CHIP_H, others BTN_H unless the button already has a larger custom_minimum_size.y;
+	# calls attach_press_feel(btn); stores meta &"ui_variant". Calling it again (theme change) just re-applies.
+static func card_box(kind: StringName = &"card") -> StyleBoxFlat           # &"card" &"hero" &"inset" &"pill" &"popup" &"toast"
+static func apply_card(panel: Control, kind: StringName = &"card") -> void  # add_theme_stylebox_override(&"panel", ...)
+static func apply_label(label: Label, size: int, weight: StringName = &"body", color_key: String = "text") -> void
+static func attach_press_feel(btn: BaseButton) -> void   # idempotent (meta); scale 0.96 down / 1.0 back (TRANS_BACK), pivot = size/2; nothing when motion off or disabled
+static func apply_slider(slider: Slider) -> void         # code-drawn knob ImageTexture (Image.create, cached per theme) + 12 px rounded track
+static func apply_scroll(scroll: ScrollContainer) -> void # slim 6 px pill grabber, transparent track
+static func apply_screen_backdrop(rect: ColorRect) -> void # rect.color = color("bg") (tests read it) + material = UiDraw.backdrop_material(is_night)
+static func clear_cache() -> void
+```
+Button styles: border 2 px, bottom border 6 px as a lip (fill darkened 0.18 day / 0.26 night), shadow 10 / offset (0,5);
+pressed: bottom 2, content_margin_top +3 / bottom -3, fill darkened 0.08, shadow 2 / (0,1); disabled: fill lerp surface_alt 0.45
+at alpha 0.62, flat; focus: 3 px outline accent (day) / lamp (night), expand 3. Radii: buttons R_LG, chips R_SM, cards R_LG,
+hero and popup R_XL, pills R_PILL. corner_detail 12, anti_aliasing true. High contrast: borders 3 px border_strong.
+Variant colours: PRIMARY positive / on_positive text; ACCENT accent / text; SECONDARY surface / text; CHIP_IDLE surface_alt / text;
+CHIP_ACTIVE blanket_color(1) tint with border_strong; DANGER_GHOST surface with warning border and warning text.
+
+## Theme file — owner: tokens
+`scripts/tools/build_theme.gd` sets default_font = Nunito-SemiBold, Button font = Nunito-Bold, default font size 24 and the
+new button/panel styles; the chef regenerates `ui/theme/main_theme.tres`. `AppSettings.dyslexia_variation()` uses
+Nunito-SemiBold as base_font (same spacing values; fallback ThemeDB.fallback_font if the file is missing).
+
+## UiDraw (scripts/ui/design/ui_draw.gd, class_name UiDraw, extends RefCounted) — owner: draw
+No StyleBoxFlat.new() inside these. All static, first argument the CanvasItem being drawn on.
+```
+static func rounded_rect_points(rect: Rect2, radius: float, segments: int = 6) -> PackedVector2Array
+static func draw_rounded_rect(ci: CanvasItem, rect: Rect2, radius: float, color: Color) -> void
+static func draw_soft_shadow(ci: CanvasItem, rect: Rect2, radius: float, color: Color, offset: Vector2 = Vector2(0, 4)) -> void
+static func draw_gradient_rounded_rect(ci: CanvasItem, rect: Rect2, radius: float, top: Color, bottom: Color) -> void
+static func draw_inner_rim(ci: CanvasItem, rect: Rect2, radius: float, color: Color, width: float = 1.5) -> void
+static func draw_stitched_border(ci: CanvasItem, rect: Rect2, radius: float, color: Color, inset: float = 7.0, dash: float = 9.0, gap: float = 6.0, width: float = 2.0) -> void
+static func draw_progress_bar(ci: CanvasItem, rect: Rect2, ratio: float, track: Color, fill: Color, border: Color, sheen: Color) -> void
+static func draw_z(ci: CanvasItem, center: Vector2, height: float, color: Color, width: float = 2.0) -> void   # vector sleep z
+static func backdrop_material(night: bool) -> ShaderMaterial   # cached per night; canvas_item shader string in code, gl_compatibility safe:
+	# vertical gradient bg -> bg_bottom, soft radial glow at (0.5, 0.14) (lamp, alpha 0.09 day / 0.15 night), grain amplitude 0.016
+```
+
+## UiIcons (scripts/ui/design/ui_icons.gd, class_name UiIcons) and UiIconView — owner: draw
+```
+const IDS: Array[StringName] = [&"back", &"close", &"settings", &"share", &"lock", &"check", &"plus", &"minus", &"bulb",
+	&"clock", &"globe", &"speaker", &"eye", &"loupe", &"sparkle", &"star", &"heart", &"paw", &"moon_star", &"snowflake",
+	&"chest", &"quest", &"calendar", &"zen", &"album", &"house", &"pajama_0", &"pajama_1", &"pajama_2", &"pajama_3",
+	&"pajama_4", &"pajama_5", &"pajama_6"]
+static func has(id: StringName) -> bool
+static func draw(ci: CanvasItem, id: StringName, rect: Rect2, primary: Color, secondary: Color, ink: Color) -> void
+static func draw_shape_silhouette(ci: CanvasItem, rows: PackedStringArray, rect: Rect2, fill: Color, ink: Color) -> void  # rows = ShapeLibrary.mask(...)
+```
+`scripts/ui/design/ui_icon_view.gd` (class_name UiIconView, extends Control, node): `@export var icon_id: StringName`,
+`primary_key := "accent"`, `secondary_key := "surface"`, `ink_key := "text"` (Palette keys), redraws on Palette.theme_changed,
+mouse_filter IGNORE, custom_minimum_size default 40x40.
+FishIcon.draw_fish keeps its exact signature; drawing upgraded (outline, fins, forked tail, belly, eye catchlight).
+
+## Widgets — owner: widgets
+- `scripts/ui/design/cozy_switch.gd` class_name CozySwitch extends Button (node). Drop-in for the existing On/Off buttons:
+  the screen still sets `text` and handles `pressed`. `var switch_on: bool` (setter tweens the thumb DUR_MICRO, instant when
+  motion off, queue_redraw). Draws a 64x36 pill track (positive when on, surface_alt + border when off) and a shadowed cream
+  thumb at the right edge; reserves right content margin so the text never overlaps; text left-aligned.
+- `scripts/ui/design/fish_pill.gd` class_name FishPill extends PanelContainer (node). FishIcon + `amount_label: Label`;
+  connects GameState.fish_changed itself when GameState exists; `func set_amount(value: int, animate: bool = true) -> void`
+  (count-up tween ~0.4 s when motion on). Card kind &"pill".
+- `scripts/ui/design/modal_cat_peek.gd` class_name ModalCatPeek extends Control (node): two cat ears, closed eyes and blush
+  peeking over the top edge of a popup card; mouse_filter IGNORE; colours from Palette; added as a child of the card.
+- `scripts/ui/design/ui_widgets.gd` class_name UiWidgets (static):
+```
+static func build_top_bar(title: String, with_fish: bool = true) -> Dictionary
+	# {"bar": HBoxContainer, "back": Button (UiIcons back + accessible label, SECONDARY, 96x96), "title": Label (TYPE_TITLE display), "fish": FishPill or null}
+static func show_toast(host: Control, text: String) -> PanelContainer   # bottom-centred pill above the safe area, slide +10 px + fade; returns the toast
+static func style_modal(backdrop: ColorRect, card: PanelContainer) -> void  # backdrop colour = color("backdrop"), card = card_box(&"popup"), adds ModalCatPeek once
+static func modal_open(root: Control, card: Control) -> void   # alpha 0->1 DUR_FADE + card scale 0.90->1.0 DUR_MODAL_IN TRANS_BACK; instant when motion off
+```
+- `ConfirmPopup` and `OutOfHintsPopup` use style_modal / modal_open / apply_button, call
+  `AppSettings.apply_accessibility_to_tree(self)` in open(); OutOfHintsPopup shows a FishPill with the current fish.
+  Keep every public member, signal and the synchronous close(); keep buttons >= 96 px and in the bottom half of the card.
+
+## Screens — owner: screens
+DailyScreen, QuestsScreen, PajamaScreen, ZenScreen, SettingsScreen move to the design system: UiTheme.apply_screen_backdrop on
+their background ColorRect, UiTheme.apply_button / apply_card / apply_label instead of their private _make_box /
+_apply_button_palette helpers (delete those helpers), UiIcons for every icon (Daily moon = &"moon_star", paws, snowflake;
+Quests: category icons + &"chest" on the bonus card; Pajama: &"pajama_0".."pajama_6" per stage; Zen: shape silhouettes on
+shape chips; Settings: section header icons, CozySwitch for every on/off toggle, apply_slider on sliders), UiDraw for custom
+bars and hero cards (stitched border), press feel on every button, card stagger on open (motion on only).
+Keep every public member, signal, method and node name the tests use (see docs/redesign/design_system.md section 5).
+Quests and Pajama update their cards in place instead of rebuilding on every tap. PajamaScreen connects GameState.fish_changed.
+
+## Tests
+New: tests/test_ui_tokens_theme.gd (tokens), tests/test_ui_draw_icons.gd (draw), tests/test_ui_widgets.gd (widgets).
+All existing tests must keep passing.

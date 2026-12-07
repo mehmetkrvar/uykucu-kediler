@@ -1,43 +1,25 @@
 class_name DailyScreen
 extends Control
 
-## Day 18: the Daily Puzzle screen (design 11.2, 12.1, 17.6). Built in code like MainMenu: safe area,
-## Palette colours (day / night), reduce_motion, rounded paper cards, all text from strings.csv.
-## Shows today's puzzle (weekday, board size, tier, difficulty paws), the streak with a small moon,
-## the week strip, the streak freeze row and the main button: Play / Continue, or when today is solved
-## the solved line, today's time and a Share button (copies DailyPuzzle.share_text to the clipboard).
-## The moon, paws, snowflake and week circles are drawn in code and never contain text.
+## Day 18 / Stage 1 Redesign: the Daily Puzzle screen (design 11.2, 12.1, 17.6).
+## Built on the shared design system (UiTokens, UiTheme, UiDraw, UiIcons, FishPill):
+## safe area, storybook backdrop, stitched hero card with warm weekday band, true-crescent
+## moon with twinkling star, difficulty paws, week strip with breathing today ring,
+## sky-tinted streak freeze card, and press-feel pillow buttons.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
+const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
-const BUTTON_CORNER_RADIUS: int = 28
-const CARD_CORNER_RADIUS: int = 32
-const PILL_CORNER_RADIUS: int = 28
-const CORNER_DETAIL: int = 12
-const MIN_BUTTON_HEIGHT: float = 96.0
-const MAIN_BUTTON_HEIGHT: float = 112.0
 const TOP_BUTTON_MIN_WIDTH: float = 160.0
-const MAIN_FONT_SIZE: int = 36
-const SECONDARY_FONT_SIZE: int = 28
-const TITLE_FONT_SIZE: int = 44
-const WEEKDAY_FONT_SIZE: int = 36
-const INFO_FONT_SIZE: int = 28
-const STREAK_FONT_SIZE: int = 30
-const SMALL_FONT_SIZE: int = 24
-const WEEK_LABEL_FONT_SIZE: int = 22
-const FISH_FONT_SIZE: int = 30
-const FISH_ICON_SIZE: Vector2 = Vector2(30.0, 22.0)
 const BUY_FISH_ICON_SIZE: Vector2 = Vector2(28.0, 20.0)
 const PAW_COUNT: int = 5
 const PAW_SIZE: float = 40.0
 const WEEK_CIRCLE_SIZE: float = 56.0
-const MOON_SIZE: float = 38.0
+const MOON_SIZE: float = 40.0
 const SNOWFLAKE_SIZE: float = 36.0
 const DAY_CHECK_SEC: float = 30.0
-const TOAST_SEC: float = 1.6
-const PRESS_SCALE: float = 0.96
 const FREEZE_BLANKET_INDEX: int = 3   # sky
 const PAW_BLANKET_INDEX: int = 0      # peach
 const MOON_BLANKET_INDEX: int = 4     # butter
@@ -97,14 +79,18 @@ var freezes_owned: int = 0
 var last_share_text: String = ""
 
 var _background: ColorRect
-var _fish_counter: PanelContainer
-var _fish_badge: FishIconScript
+var _fish_pill: FishPill
+var _weekday_band: PanelContainer
 var _buy_fish_icon: FishIconScript
 var _buy_row: HBoxContainer
 var _info_dot: Control
+var _card_line: Control
+var _bottom_section: VBoxContainer
 var _toast_layer: Control
 var _toast_tween: Tween
-var _press_tweens: Dictionary = {}
+var _moon_twinkle_tween: Tween
+var _today_pulse_tween: Tween
+var _stagger_tweens: Array[Tween] = []
 var _day_timer: Timer
 
 
@@ -115,11 +101,14 @@ func _ready() -> void:
 	_build_ui()
 	_connect_signals()
 	refresh()
+	var stagger_targets: Array[Control] = [info_card, freeze_card, _bottom_section]
+	_stagger_cards(stagger_targets)
 	if prebuild_on_ready:
 		DailyPuzzle.prebuild(date)
 
 
 func _exit_tree() -> void:
+	_kill_animations()
 	_disconnect_signals()
 
 
@@ -129,6 +118,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_TRANSLATION_CHANGED:
 			_refresh_texts()
+			AppSettings.apply_accessibility_to_tree(self)
 		NOTIFICATION_APPLICATION_RESUMED:
 			_check_day(true)
 		NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -137,7 +127,9 @@ func _notification(what: int) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
 		_go_back()
 
 
@@ -148,6 +140,7 @@ func refresh() -> void:
 	_refresh_texts()
 	_apply_palette()
 	AppSettings.apply_accessibility_to_tree(self)
+	_start_idle_animations()
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +162,7 @@ func _build_ui() -> void:
 	content.name = "Content"
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 20)
+	content.add_theme_constant_override("separation", UiTokens.SP_MD)
 	safe_area_container.add_child(content)
 
 	_build_top_bar(content)
@@ -196,13 +189,12 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	top_bar.name = "TopBar"
 	top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_bar.add_theme_constant_override("separation", 16)
+	top_bar.add_theme_constant_override("separation", UiTokens.SP_MD)
 	content.add_child(top_bar)
 
 	back_button = Button.new()
 	back_button.name = "BackButton"
-	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
-	back_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, float(UiTokens.BTN_H))
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -212,30 +204,12 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_bar.add_child(spacer)
 
-	_fish_counter = PanelContainer.new()
-	_fish_counter.name = "FishCounter"
-	_fish_counter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_fish_counter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_child(_fish_counter)
-
-	var fish_row: HBoxContainer = HBoxContainer.new()
-	fish_row.name = "FishRow"
-	fish_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	fish_row.add_theme_constant_override("separation", 12)
-	fish_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fish_counter.add_child(fish_row)
-
-	_fish_badge = FishIconScript.new()
-	_fish_badge.name = "FishBadge"
-	_fish_badge.custom_minimum_size = FISH_ICON_SIZE
-	_fish_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	fish_row.add_child(_fish_badge)
-
-	fish_label = Label.new()
-	fish_label.name = "FishLabel"
-	fish_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	fish_label.add_theme_font_size_override("font_size", FISH_FONT_SIZE)
-	fish_row.add_child(fish_label)
+	_fish_pill = FishPill.new()
+	_fish_pill.name = "FishCounter"
+	_fish_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_fish_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(_fish_pill)
+	fish_label = _fish_pill.amount_label
 
 
 func _build_middle(content: VBoxContainer) -> void:
@@ -244,19 +218,20 @@ func _build_middle(content: VBoxContainer) -> void:
 	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	middle.alignment = BoxContainer.ALIGNMENT_CENTER
-	middle.add_theme_constant_override("separation", 20)
+	middle.add_theme_constant_override("separation", UiTokens.SP_MD)
 	content.add_child(middle)
 
-	title_label = _make_label("TitleLabel", TITLE_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	title_label = _new_label("TitleLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	middle.add_child(title_label)
 
-	# Paper card: weekday, size + tier, paws, streak, best, week strip.
-	info_card = PanelContainer.new()
-	info_card.name = "InfoCard"
-	info_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	middle.add_child(info_card)
+	# Stitched storybook hero card: weekday band, size + tier, paws, streak, best, week strip.
+	var hero_card: _StoryHeroCard = _StoryHeroCard.new()
+	hero_card.name = "InfoCard"
+	hero_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	middle.add_child(hero_card)
+	info_card = hero_card
 
 	var card_box: VBoxContainer = VBoxContainer.new()
 	card_box.name = "CardBox"
@@ -264,17 +239,23 @@ func _build_middle(content: VBoxContainer) -> void:
 	card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_card.add_child(card_box)
 
-	weekday_label = _make_label("WeekdayLabel", WEEKDAY_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
-	card_box.add_child(weekday_label)
+	_weekday_band = PanelContainer.new()
+	_weekday_band.name = "WeekdayBand"
+	_weekday_band.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_weekday_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_box.add_child(_weekday_band)
+
+	weekday_label = _new_label("WeekdayLabel", HORIZONTAL_ALIGNMENT_CENTER)
+	_weekday_band.add_child(weekday_label)
 
 	var size_row: HBoxContainer = HBoxContainer.new()
 	size_row.name = "SizeRow"
 	size_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	size_row.add_theme_constant_override("separation", 18)
+	size_row.add_theme_constant_override("separation", UiTokens.SP_MD)
 	size_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_box.add_child(size_row)
 
-	size_label = _make_label("SizeLabel", INFO_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	size_label = _new_label("SizeLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	size_row.add_child(size_label)
 	var dot: _Dot = _Dot.new()
 	dot.name = "InfoDot"
@@ -282,7 +263,7 @@ func _build_middle(content: VBoxContainer) -> void:
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	size_row.add_child(dot)
 	_info_dot = dot
-	tier_label = _make_label("TierLabel", INFO_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	tier_label = _new_label("TierLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	size_row.add_child(tier_label)
 
 	var paw_row: _Paws = _Paws.new()
@@ -297,6 +278,7 @@ func _build_middle(content: VBoxContainer) -> void:
 	line.custom_minimum_size = Vector2(0.0, 10.0)
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_box.add_child(line)
+	_card_line = line
 
 	var streak_row: HBoxContainer = HBoxContainer.new()
 	streak_row.name = "StreakRow"
@@ -312,16 +294,16 @@ func _build_middle(content: VBoxContainer) -> void:
 	streak_row.add_child(moon_art)
 	moon = moon_art
 
-	streak_label = _make_label("StreakLabel", STREAK_FONT_SIZE, HORIZONTAL_ALIGNMENT_LEFT)
+	streak_label = _new_label("StreakLabel", HORIZONTAL_ALIGNMENT_LEFT)
 	streak_row.add_child(streak_label)
 
-	best_label = _make_label("BestLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	best_label = _new_label("BestLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	card_box.add_child(best_label)
 
 	var week_row: HBoxContainer = HBoxContainer.new()
 	week_row.name = "WeekStrip"
 	week_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	week_row.add_theme_constant_override("separation", 4)
+	week_row.add_theme_constant_override("separation", UiTokens.SP_XS)
 	week_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_box.add_child(week_row)
 	week_circles.clear()
@@ -330,7 +312,7 @@ func _build_middle(content: VBoxContainer) -> void:
 		var cell: VBoxContainer = VBoxContainer.new()
 		cell.name = "Day%d" % (i + 1)
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cell.add_theme_constant_override("separation", 4)
+		cell.add_theme_constant_override("separation", UiTokens.SP_XS)
 		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		week_row.add_child(cell)
 		var circle: _DayCircle = _DayCircle.new()
@@ -339,16 +321,17 @@ func _build_middle(content: VBoxContainer) -> void:
 		circle.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		cell.add_child(circle)
 		week_circles.append(circle)
-		var day_label: Label = _make_label("Label", WEEK_LABEL_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+		var day_label: Label = _new_label("Label", HORIZONTAL_ALIGNMENT_CENTER)
 		cell.add_child(day_label)
 		week_labels.append(day_label)
 
-	# Streak freeze card.
-	freeze_card = PanelContainer.new()
-	freeze_card.name = "FreezeCard"
-	freeze_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	freeze_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	middle.add_child(freeze_card)
+	# Sky-tinted streak freeze card.
+	var f_card: _TintedCard = _TintedCard.new()
+	f_card.name = "FreezeCard"
+	f_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	f_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	middle.add_child(f_card)
+	freeze_card = f_card
 
 	var freeze_box: VBoxContainer = VBoxContainer.new()
 	freeze_box.name = "FreezeBox"
@@ -362,14 +345,18 @@ func _build_middle(content: VBoxContainer) -> void:
 	freeze_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	freeze_box.add_child(freeze_top)
 
-	var flake: _Snowflake = _Snowflake.new()
+	var flake: UiIconView = UiIconView.new()
 	flake.name = "Snowflake"
+	flake.icon_id = &"snowflake"
+	flake.primary_key = "info"
+	flake.secondary_key = "surface"
+	flake.ink_key = "text"
 	flake.custom_minimum_size = Vector2(SNOWFLAKE_SIZE, SNOWFLAKE_SIZE)
 	flake.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	freeze_top.add_child(flake)
 	snowflake = flake
 
-	freeze_label = _make_label("FreezeLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_LEFT)
+	freeze_label = _new_label("FreezeLabel", HORIZONTAL_ALIGNMENT_LEFT)
 	freeze_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	freeze_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	freeze_top.add_child(freeze_label)
@@ -380,14 +367,14 @@ func _build_middle(content: VBoxContainer) -> void:
 	freeze_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	freeze_box.add_child(freeze_bottom)
 
-	freeze_owned_label = _make_label("FreezeOwnedLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_LEFT)
+	freeze_owned_label = _new_label("FreezeOwnedLabel", HORIZONTAL_ALIGNMENT_LEFT)
 	freeze_owned_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	freeze_owned_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	freeze_bottom.add_child(freeze_owned_label)
 
 	freeze_buy_button = Button.new()
 	freeze_buy_button.name = "FreezeBuyButton"
-	freeze_buy_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
+	freeze_buy_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, float(UiTokens.BTN_H))
 	freeze_buy_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	freeze_buy_button.pressed.connect(_on_buy_freeze_pressed)
 	freeze_bottom.add_child(freeze_buy_button)
@@ -400,57 +387,53 @@ func _build_middle(content: VBoxContainer) -> void:
 	_buy_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	freeze_buy_button.add_child(_buy_row)
 
-	freeze_buy_label = _make_label("BuyLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	freeze_buy_label = _new_label("BuyLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	_buy_row.add_child(freeze_buy_label)
 	_buy_fish_icon = FishIconScript.new()
 	_buy_fish_icon.name = "BuyFishIcon"
 	_buy_fish_icon.custom_minimum_size = BUY_FISH_ICON_SIZE
 	_buy_fish_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_buy_row.add_child(_buy_fish_icon)
-	freeze_price_label = _make_label("PriceLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	freeze_price_label = _new_label("PriceLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	_buy_row.add_child(freeze_price_label)
 
 
 func _build_bottom(content: VBoxContainer) -> void:
-	var bottom: VBoxContainer = VBoxContainer.new()
-	bottom.name = "BottomSection"
-	bottom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom.alignment = BoxContainer.ALIGNMENT_END
-	bottom.add_theme_constant_override("separation", 14)
-	content.add_child(bottom)
+	_bottom_section = VBoxContainer.new()
+	_bottom_section.name = "BottomSection"
+	_bottom_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bottom_section.alignment = BoxContainer.ALIGNMENT_END
+	_bottom_section.add_theme_constant_override("separation", 14)
+	content.add_child(_bottom_section)
 
 	solved_box = VBoxContainer.new()
 	solved_box.name = "SolvedBox"
 	solved_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	solved_box.add_theme_constant_override("separation", 10)
-	bottom.add_child(solved_box)
+	_bottom_section.add_child(solved_box)
 
-	solved_label = _make_label("SolvedLabel", SECONDARY_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	solved_label = _new_label("SolvedLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	solved_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	solved_box.add_child(solved_label)
-	time_label = _make_label("TimeLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	time_label = _new_label("TimeLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	time_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	solved_box.add_child(time_label)
 
 	share_button = Button.new()
 	share_button.name = "ShareButton"
 	share_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	share_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
-	share_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	share_button.custom_minimum_size = Vector2(0.0, float(UiTokens.BTN_H))
 	share_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	share_button.pressed.connect(_on_share_pressed)
-	_wire_press_scale(share_button)
 	solved_box.add_child(share_button)
 
 	play_button = Button.new()
 	play_button.name = "PlayButton"
 	play_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	play_button.custom_minimum_size = Vector2(0.0, MAIN_BUTTON_HEIGHT)
-	play_button.add_theme_font_size_override("font_size", MAIN_FONT_SIZE)
+	play_button.custom_minimum_size = Vector2(0.0, float(UiTokens.BTN_PRIMARY_H))
 	play_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	play_button.pressed.connect(_on_play_pressed)
-	_wire_press_scale(play_button)
-	bottom.add_child(play_button)
+	_bottom_section.add_child(play_button)
 
 
 func _build_toast() -> void:
@@ -466,17 +449,16 @@ func _build_toast() -> void:
 	toast_pill.visible = false
 	_toast_layer.add_child(toast_pill)
 
-	toast_label = _make_label("ToastLabel", SMALL_FONT_SIZE, HORIZONTAL_ALIGNMENT_CENTER)
+	toast_label = _new_label("ToastLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	toast_pill.add_child(toast_label)
 
 
-func _make_label(node_name: String, font_size: int, align: HorizontalAlignment) -> Label:
+func _new_label(node_name: String, align: HorizontalAlignment) -> Label:
 	var label: Label = Label.new()
 	label.name = node_name
 	label.horizontal_alignment = align
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", font_size)
 	return label
 
 
@@ -528,7 +510,11 @@ func _refresh_buy_button() -> void:
 
 func _refresh_texts() -> void:
 	back_button.text = tr("BACK")
-	fish_label.text = LocaleUtil.format_number(GameState.fish)
+	if _fish_pill != null:
+		_fish_pill.set_amount(GameState.fish, false)
+		fish_label = _fish_pill.amount_label
+	if fish_label != null:
+		fish_label.text = LocaleUtil.format_number(GameState.fish)
 	title_label.text = _fmt1("DAILY_TITLE_N", puzzle_number)
 	weekday_label.text = tr("WEEKDAY_%d" % weekday)
 	size_label.text = "%d × %d" % [board_width, board_height]
@@ -550,12 +536,15 @@ func _refresh_texts() -> void:
 		toast_label.text = tr("DAILY_COPIED")
 		_place_toast()
 	_fit_buy_button()
+	AppSettings.set_accessible_label(back_button, back_button.text)
+	AppSettings.set_accessible_label(play_button, play_button.text)
+	AppSettings.set_accessible_label(share_button, share_button.text)
+	AppSettings.set_accessible_label(freeze_buy_button, "%s %s" % [freeze_buy_label.text, freeze_price_label.text])
 
 
 func _fit_buy_button() -> void:
-	# The button's look comes from its own stylebox; the label row inside sets the width.
 	var row_w: float = _buy_row.get_combined_minimum_size().x
-	freeze_buy_button.custom_minimum_size = Vector2(maxf(TOP_BUTTON_MIN_WIDTH, row_w + 48.0), MIN_BUTTON_HEIGHT)
+	freeze_buy_button.custom_minimum_size = Vector2(maxf(TOP_BUTTON_MIN_WIDTH, row_w + 48.0), float(UiTokens.BTN_H))
 
 
 func _fmt1(key: String, value: int) -> String:
@@ -573,155 +562,126 @@ func _fmt_time_line(ms: int, hints: int) -> String:
 
 
 # ---------------------------------------------------------------------------
-# Palette
+# Palette & Design System
 # ---------------------------------------------------------------------------
 
 func _apply_palette() -> void:
-	var is_night: bool = Palette.is_night()
-	var bg_col: Color = Palette.color("bg")
-	var text_col: Color = Palette.color("text")
-	var grid_col: Color = Palette.color("grid")
-	var positive_col: Color = Palette.color("positive")
-	var lamp_col: Color = Palette.color("lamp")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
-	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.78)
-	var faint_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.55)
+	var is_night: bool = UiTokens.is_night()
+	var text_col: Color = UiTokens.color("text")
+	var positive_col: Color = UiTokens.color("positive")
+	var on_pos_col: Color = UiTokens.color("on_positive")
+	var lamp_col: Color = UiTokens.color("lamp")
+	var info_col: Color = UiTokens.color("info")
+	var border_col: Color = UiTokens.color("border")
 
-	_background.color = bg_col
-	var main_labels: Array[Label] = [fish_label, title_label, weekday_label, size_label, tier_label, streak_label,
-		freeze_label, solved_label, toast_label, freeze_buy_label, freeze_price_label]
-	for label: Label in main_labels:
-		label.add_theme_color_override("font_color", text_col)
-	var soft_labels: Array[Label] = [best_label, freeze_owned_label, time_label]
-	for label: Label in soft_labels:
-		label.add_theme_color_override("font_color", soft_text)
+	UiTheme.apply_screen_backdrop(_background)
+
+	UiTheme.apply_label(title_label, UiTokens.TYPE_TITLE, &"display", "text")
+	UiTheme.apply_label(weekday_label, UiTokens.TYPE_H1, &"display", "text")
+	UiTheme.apply_label(size_label, UiTokens.TYPE_H2, &"bold", "text")
+	UiTheme.apply_label(tier_label, UiTokens.TYPE_H2, &"bold", "text")
+	UiTheme.apply_label(streak_label, UiTokens.TYPE_H2, &"bold", "text")
+	UiTheme.apply_label(best_label, UiTokens.TYPE_BODY, &"body", "text_muted")
+	UiTheme.apply_label(freeze_label, UiTokens.TYPE_BODY, &"bold", "text")
+	UiTheme.apply_label(freeze_owned_label, UiTokens.TYPE_CAPTION, &"body", "text_muted")
+	UiTheme.apply_label(freeze_buy_label, UiTokens.TYPE_BODY, &"bold", "text")
+	UiTheme.apply_label(freeze_price_label, UiTokens.TYPE_BODY, &"bold", "text")
+	UiTheme.apply_label(solved_label, UiTokens.TYPE_H2, &"bold", "text")
+	UiTheme.apply_label(time_label, UiTokens.TYPE_BODY, &"body", "text_muted")
+	UiTheme.apply_label(toast_label, UiTokens.TYPE_BODY, &"bold", "text")
 	for i: int in week_labels.size():
-		week_labels[i].add_theme_color_override("font_color", text_col if (i + 1) == weekday else faint_text)
+		var is_cur: bool = (i + 1) == weekday
+		UiTheme.apply_label(
+			week_labels[i],
+			UiTokens.TYPE_CAPTION,
+			&"bold" if is_cur else &"body",
+			"text" if is_cur else "text_muted"
+		)
 
-	var pill: StyleBoxFlat = _make_rounded_box(grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	pill.content_margin_left = 22.0
-	pill.content_margin_right = 24.0
-	pill.content_margin_top = 14.0
-	pill.content_margin_bottom = 14.0
-	_fish_counter.add_theme_stylebox_override("panel", pill)
+	if _fish_pill != null:
+		UiTheme.apply_card(_fish_pill, &"pill")
+		if fish_label != null:
+			UiTheme.apply_label(fish_label, UiTokens.TYPE_H2, &"bold", "text")
 
-	var card: StyleBoxFlat = _make_rounded_box(grid_col, CARD_CORNER_RADIUS, border_col, 2, shadow_col, 10, Vector2(0.0, 4.0))
-	_set_box_margins(card, 22.0, 20.0)
-	info_card.add_theme_stylebox_override("panel", card)
+	UiTheme.apply_card(info_card, &"hero")
+	var hero_card: _StoryHeroCard = info_card as _StoryHeroCard
+	if hero_card != null:
+		var surf: Color = UiTokens.color("surface")
+		var surf_alt: Color = UiTokens.color("surface_alt")
+		hero_card.top_color = surf
+		hero_card.bottom_color = surf.lerp(surf_alt, 0.65)
+		hero_card.rim_color = UiTokens.color("highlight")
+		hero_card.stitch_color = Color(border_col.r, border_col.g, border_col.b, 0.65 if is_night else 0.78)
+		hero_card.queue_redraw()
 
-	var freeze_fill: Color = bg_col.lerp(grid_col, 0.55)
-	var freeze_box: StyleBoxFlat = _make_rounded_box(freeze_fill, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	_set_box_margins(freeze_box, 20.0, 16.0)
-	freeze_card.add_theme_stylebox_override("panel", freeze_box)
+	UiTheme.apply_card(_weekday_band, &"pill")
 
-	var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
-		shadow_col, 10, Vector2(0.0, 4.0))
-	_set_box_margins(toast_box, 28.0, 14.0)
-	toast_pill.add_theme_stylebox_override("panel", toast_box)
+	UiTheme.apply_card(freeze_card, &"card")
+	var f_card: _TintedCard = freeze_card as _TintedCard
+	if f_card != null:
+		f_card.tint_color = Color(info_col.r, info_col.g, info_col.b, 0.14 if is_night else 0.12)
+		f_card.rim_color = UiTokens.color("highlight")
+		f_card.queue_redraw()
 
-	var ink: Color = Color(text_col.r, text_col.g, text_col.b, 0.5 if is_night else 0.4)
+	UiTheme.apply_card(toast_pill, &"toast")
+
 	var dot: _Dot = _info_dot as _Dot
 	if dot != null:
 		dot.color = Color(text_col.r, text_col.g, text_col.b, 0.35)
 		dot.queue_redraw()
+
 	var paw_art: _Paws = paws as _Paws
 	if paw_art != null:
-		paw_art.fill_color = Palette.blanket_color(PAW_BLANKET_INDEX).darkened(0.0 if is_night else 0.06)
-		paw_art.empty_color = Color(text_col.r, text_col.g, text_col.b, 0.13)
+		var peach: Color = _blanket_color(PAW_BLANKET_INDEX)
+		paw_art.fill_color = peach.darkened(0.0 if is_night else 0.06)
+		paw_art.highlight_color = peach.lightened(0.25)
+		paw_art.empty_color = Color(text_col.r, text_col.g, text_col.b, 0.14)
+		paw_art.ink_color = Color(text_col.r, text_col.g, text_col.b, 0.42)
 		paw_art.queue_redraw()
+
 	var moon_art: _Moon = moon as _Moon
 	if moon_art != null:
-		moon_art.moon_color = lamp_col if is_night else Palette.blanket_color(MOON_BLANKET_INDEX).darkened(0.08)
-		moon_art.cut_color = grid_col
-		moon_art.star_color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.9) if is_night else ink
+		moon_art.moon_color = lamp_col if is_night else _blanket_color(MOON_BLANKET_INDEX).darkened(0.08)
+		moon_art.star_color = lamp_col if is_night else UiTokens.color("accent")
+		moon_art.ink_color = Color(text_col.r, text_col.g, text_col.b, 0.55)
 		moon_art.queue_redraw()
-	var line: _Line = info_card.find_child("CardLine", true, false) as _Line
+
+	var line: _Line = _card_line as _Line
 	if line != null:
-		line.color = Color(text_col.r, text_col.g, text_col.b, 0.12)
+		line.color = Color(border_col.r, border_col.g, border_col.b, 0.55)
 		line.queue_redraw()
-	var freeze_col: Color = Palette.blanket_color(FREEZE_BLANKET_INDEX)
-	var flake: _Snowflake = snowflake as _Snowflake
-	if flake != null:
-		flake.color = freeze_col.darkened(0.05 if is_night else 0.25)
-		flake.queue_redraw()
+
+	if snowflake != null:
+		snowflake.queue_redraw()
+
+	var freeze_col: Color = _blanket_color(FREEZE_BLANKET_INDEX)
 	for c: Control in week_circles:
 		var circle: _DayCircle = c as _DayCircle
 		if circle == null:
 			continue
 		circle.solved_color = positive_col
-		circle.mark_color = grid_col.lightened(0.5) if is_night else bg_col
+		circle.mark_color = on_pos_col
 		circle.freeze_color = freeze_col
-		circle.flake_color = freeze_col.darkened(0.05 if is_night else 0.3)
+		circle.flake_color = info_col.lightened(0.18) if is_night else info_col.darkened(0.22)
 		circle.ink = text_col
-		circle.ring_color = lamp_col if is_night else Color(text_col.r, text_col.g, text_col.b, 0.6)
+		circle.ring_color = lamp_col if is_night else UiTokens.color("accent")
 		circle.queue_redraw()
 
-	if _fish_badge != null:
-		_fish_badge.queue_redraw()
 	if _buy_fish_icon != null:
 		_buy_fish_icon.queue_redraw()
 
-	var main_text: Color = bg_col if is_night else text_col
-	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), main_text, shadow_col, 28.0)
-	_apply_button_palette(share_button, positive_col, positive_col.darkened(0.12), main_text, shadow_col, 24.0)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
-	var buy_fill: Color = bg_col.lerp(grid_col, 0.25) if is_night else bg_col
-	_apply_button_palette(freeze_buy_button, buy_fill, border_col, text_col, shadow_col, 20.0)
-	var buy_alpha: float = 0.45 if freeze_buy_button.disabled else 1.0
-	_buy_row.modulate = Color(1.0, 1.0, 1.0, buy_alpha)
+	UiTheme.apply_button(play_button, UiTheme.Variant.PRIMARY, UiTokens.TYPE_H1)
+	UiTheme.apply_button(share_button, UiTheme.Variant.PRIMARY, UiTokens.TYPE_H2)
+	UiTheme.apply_button(back_button, UiTheme.Variant.SECONDARY, UiTokens.TYPE_H2)
+	UiTheme.apply_button(freeze_buy_button, UiTheme.Variant.SECONDARY, UiTokens.TYPE_BODY)
+	_buy_row.modulate = Color(1.0, 1.0, 1.0, 0.45 if freeze_buy_button.disabled else 1.0)
 
 
-func _apply_button_palette(button: Button, fill: Color, border: Color, label_color: Color, shadow_color: Color,
-		margin_x: float) -> void:
-	var normal_box: StyleBoxFlat = _make_rounded_box(fill, BUTTON_CORNER_RADIUS, border, 2, shadow_color, 8, Vector2(0.0, 4.0))
-	_set_box_margins(normal_box, margin_x, 18.0)
-	var hover_box: StyleBoxFlat = _make_rounded_box(fill.lightened(0.05), BUTTON_CORNER_RADIUS, border.darkened(0.05), 2,
-		shadow_color, 10, Vector2(0.0, 5.0))
-	_set_box_margins(hover_box, margin_x, 18.0)
-	var pressed_box: StyleBoxFlat = _make_rounded_box(fill.darkened(0.08), BUTTON_CORNER_RADIUS, border.darkened(0.10), 2,
-		shadow_color, 3, Vector2(0.0, 1.0))
-	_set_box_margins(pressed_box, margin_x, 18.0)
-	var disabled_box: StyleBoxFlat = _make_rounded_box(Color(fill.r, fill.g, fill.b, 0.65), BUTTON_CORNER_RADIUS,
-		Color(border.r, border.g, border.b, 0.65), 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
-	_set_box_margins(disabled_box, margin_x, 18.0)
-	button.add_theme_stylebox_override("normal", normal_box)
-	button.add_theme_stylebox_override("hover", hover_box)
-	button.add_theme_stylebox_override("pressed", pressed_box)
-	button.add_theme_stylebox_override("hover_pressed", pressed_box.duplicate() as StyleBoxFlat)
-	button.add_theme_stylebox_override("disabled", disabled_box)
-	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	var pressed_text: Color = label_color.darkened(0.10)
-	var disabled_text: Color = Color(label_color.r, label_color.g, label_color.b, 0.45)
-	button.add_theme_color_override("font_color", label_color)
-	button.add_theme_color_override("font_hover_color", label_color)
-	button.add_theme_color_override("font_pressed_color", pressed_text)
-	button.add_theme_color_override("font_hover_pressed_color", pressed_text)
-	button.add_theme_color_override("font_focus_color", label_color)
-	button.add_theme_color_override("font_disabled_color", disabled_text)
-
-
-func _make_rounded_box(fill: Color, radius: int, border: Color, border_width: int, shadow: Color, shadow_size: int,
-		shadow_offset: Vector2) -> StyleBoxFlat:
-	var box: StyleBoxFlat = StyleBoxFlat.new()
-	box.bg_color = fill
-	box.set_corner_radius_all(radius)
-	box.corner_detail = CORNER_DETAIL
-	box.anti_aliasing = true
-	box.anti_aliasing_size = 1.0
-	box.set_border_width_all(border_width)
-	box.border_color = border
-	box.shadow_color = shadow
-	box.shadow_size = shadow_size
-	box.shadow_offset = shadow_offset
-	return box
-
-
-func _set_box_margins(box: StyleBoxFlat, margin_x: float, margin_y: float) -> void:
-	box.content_margin_left = margin_x
-	box.content_margin_top = margin_y
-	box.content_margin_right = margin_x
-	box.content_margin_bottom = margin_y
+func _blanket_color(idx: int) -> Color:
+	var p: Node = get_node_or_null(^"/root/Palette") if is_inside_tree() else null
+	if p != null and p.has_method("blanket_color"):
+		return p.call("blanket_color", idx) as Color
+	return PaletteScript.BLANKETS[posmod(idx, PaletteScript.BLANKETS.size())]
 
 
 # ---------------------------------------------------------------------------
@@ -743,13 +703,18 @@ func _disconnect_signals() -> void:
 
 
 func _on_fish_changed(_amount: int) -> void:
-	fish_label.text = LocaleUtil.format_number(GameState.fish)
+	if _fish_pill != null:
+		_fish_pill.set_amount(GameState.fish, UiTokens.motion_enabled())
+		fish_label = _fish_pill.amount_label
+	if not UiTokens.motion_enabled() and fish_label != null:
+		fish_label.text = LocaleUtil.format_number(GameState.fish)
 	_refresh_buy_button()
 	_buy_row.modulate = Color(1.0, 1.0, 1.0, 0.45 if freeze_buy_button.disabled else 1.0)
 
 
 func _on_theme_changed(_is_night: bool) -> void:
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func _on_day_timer() -> void:
@@ -821,7 +786,7 @@ func _on_buy_freeze_confirmed() -> void:
 		refresh()
 
 
-## Short message pill above the bottom buttons; fades in and out (instant with reduce_motion).
+## Short message pill above the bottom buttons; slides and fades in/out (instant with reduce_motion).
 func show_toast(text: String) -> void:
 	toast_label.text = text
 	toast_pill.visible = true
@@ -830,15 +795,19 @@ func show_toast(text: String) -> void:
 		_toast_tween.kill()
 	if not is_inside_tree():
 		return
+	var target_y: float = toast_pill.position.y
 	_toast_tween = create_tween()
-	if _reduce_motion():
+	if not UiTokens.motion_enabled():
 		toast_pill.modulate.a = 1.0
-		_toast_tween.tween_interval(TOAST_SEC)
+		_toast_tween.tween_interval(UiTokens.TOAST_HOLD)
 	else:
 		toast_pill.modulate.a = 0.0
-		_toast_tween.tween_property(toast_pill, "modulate:a", 1.0, 0.15)
-		_toast_tween.tween_interval(TOAST_SEC - 0.4)
-		_toast_tween.tween_property(toast_pill, "modulate:a", 0.0, 0.25)
+		toast_pill.position.y = target_y + 10.0
+		_toast_tween.set_parallel(true)
+		_toast_tween.tween_property(toast_pill, "modulate:a", 1.0, UiTokens.DUR_TOAST_IN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_toast_tween.tween_property(toast_pill, "position:y", target_y, UiTokens.DUR_TOAST_IN).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_toast_tween.chain().tween_interval(UiTokens.TOAST_HOLD)
+		_toast_tween.tween_property(toast_pill, "modulate:a", 0.0, UiTokens.DUR_TOAST_OUT).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
 	_toast_tween.tween_callback(_hide_toast)
 
 
@@ -850,7 +819,6 @@ func _place_toast() -> void:
 	toast_pill.reset_size()
 	var pill_size: Vector2 = toast_pill.get_combined_minimum_size()
 	toast_pill.size = pill_size
-	# Just above the bottom section (solved box or Play button).
 	var anchor_y: float = size.y * 0.7
 	var target: Control = solved_box if solved_box.visible else play_button
 	if target != null and target.is_inside_tree() and target.size.y > 0.0:
@@ -858,28 +826,70 @@ func _place_toast() -> void:
 	toast_pill.position = Vector2(roundf((size.x - pill_size.x) * 0.5), roundf(maxf(0.0, anchor_y - pill_size.y - 18.0)))
 
 
-func _reduce_motion() -> bool:
-	return bool(SaveManager.get_value("settings.reduce_motion", false))
-
-
-## Buttons shrink a little while pressed (design 17.6); skipped with reduce_motion.
-func _wire_press_scale(button: Button) -> void:
-	button.resized.connect(func() -> void: button.pivot_offset = button.size * 0.5)
-	button.button_down.connect(func() -> void: _tween_scale(button, PRESS_SCALE, 0.08))
-	button.button_up.connect(func() -> void: _tween_scale(button, 1.0, 0.14))
-
-
-func _tween_scale(button: Button, target: float, duration: float) -> void:
-	var old: Variant = _press_tweens.get(button, null)
-	if old is Tween and (old as Tween).is_valid():
-		(old as Tween).kill()
-	if _reduce_motion() or not is_inside_tree():
-		button.scale = Vector2.ONE
+func _start_idle_animations() -> void:
+	if _moon_twinkle_tween != null and _moon_twinkle_tween.is_valid():
+		_moon_twinkle_tween.kill()
+	if _today_pulse_tween != null and _today_pulse_tween.is_valid():
+		_today_pulse_tween.kill()
+	var moon_art: _Moon = moon as _Moon
+	if moon_art != null:
+		moon_art.twinkle = 1.0
+	var today_circle: _DayCircle = null
+	for c: Control in week_circles:
+		var dc: _DayCircle = c as _DayCircle
+		if dc != null:
+			dc.ring_pulse = 0.0
+			if dc.is_today:
+				today_circle = dc
+	if not UiTokens.motion_enabled() or not is_inside_tree():
 		return
-	var tw: Tween = create_tween()
-	tw.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.tween_property(button, "scale", Vector2(target, target), duration)
-	_press_tweens[button] = tw
+	if moon_art != null:
+		_moon_twinkle_tween = create_tween().set_loops()
+		_moon_twinkle_tween.tween_property(moon_art, "twinkle", 0.45, 1.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_moon_twinkle_tween.tween_property(moon_art, "twinkle", 1.0, 1.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if today_circle != null:
+		_today_pulse_tween = create_tween().set_loops()
+		_today_pulse_tween.tween_property(today_circle, "ring_pulse", 1.0, 1.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_today_pulse_tween.tween_property(today_circle, "ring_pulse", 0.0, 1.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _stagger_cards(cards: Array[Control]) -> void:
+	for tw: Tween in _stagger_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_stagger_tweens.clear()
+	if not UiTokens.motion_enabled() or not is_inside_tree():
+		for c: Control in cards:
+			if c != null:
+				c.modulate.a = 1.0
+				c.scale = Vector2.ONE
+		return
+	for i: int in range(cards.size()):
+		var c: Control = cards[i]
+		if c == null or not c.visible:
+			continue
+		c.modulate.a = 0.0
+		c.pivot_offset = c.size * 0.5
+		c.scale = Vector2(0.97, 0.97)
+		var tw: Tween = create_tween()
+		tw.set_parallel(true)
+		var delay: float = float(i) * UiTokens.DUR_CARD_STAGGER
+		tw.tween_property(c, "modulate:a", 1.0, 0.22).set_delay(delay).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_property(c, "scale", Vector2.ONE, 0.22).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_stagger_tweens.append(tw)
+
+
+func _kill_animations() -> void:
+	if _toast_tween != null and _toast_tween.is_valid():
+		_toast_tween.kill()
+	if _moon_twinkle_tween != null and _moon_twinkle_tween.is_valid():
+		_moon_twinkle_tween.kill()
+	if _today_pulse_tween != null and _today_pulse_tween.is_valid():
+		_today_pulse_tween.kill()
+	for tw: Tween in _stagger_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_stagger_tweens.clear()
 
 
 func _play_sfx(id: StringName) -> void:
@@ -891,39 +901,40 @@ func _play_sfx(id: StringName) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Drawn pieces (no text inside)
+# Drawn pieces (using UiDraw and UiIcons; no text inside)
 # ---------------------------------------------------------------------------
 
-## Shared drawing helpers.
-class _Art:
-	static func ellipse(ci: CanvasItem, c: Vector2, r: Vector2, col: Color, segments: int = 24) -> void:
-		var pts: PackedVector2Array = PackedVector2Array()
-		for i: int in segments:
-			var a: float = TAU * float(i) / float(segments)
-			pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y))
-		ci.draw_colored_polygon(pts, col)
+## Hero PanelContainer decorated with a subtle vertical gradient, inner top rim and stitched quilt seam.
+class _StoryHeroCard extends PanelContainer:
+	var top_color: Color = Color("#FFFBF5")
+	var bottom_color: Color = Color("#F6E9D7")
+	var rim_color: Color = Color(1.0, 1.0, 1.0, 0.5)
+	var stitch_color: Color = Color("#E2CCB0")
 
-	static func snowflake(ci: CanvasItem, c: Vector2, r: float, col: Color, width: float) -> void:
-		for k: int in 3:
-			var a: float = PI / 2.0 + float(k) * PI / 3.0
-			var d: Vector2 = Vector2(cos(a), sin(a))
-			ci.draw_line(c - d * r, c + d * r, col, width, true)
-			for s: float in [-1.0, 1.0]:
-				var tip: Vector2 = c + d * r * s
-				var base: Vector2 = c + d * r * s * 0.55
-				var side: Vector2 = Vector2(-d.y, d.x) * r * 0.28
-				var out: Vector2 = base + (tip - base) * 0.45
-				ci.draw_line(base, out + side, col, width * 0.8, true)
-				ci.draw_line(base, out - side, col, width * 0.8, true)
-		ci.draw_circle(c, width * 0.9, col)
+	func _draw() -> void:
+		if size.x <= 8.0 or size.y <= 8.0:
+			return
+		var inset_b: float = 3.0 if UiTokens.high_contrast() else 2.0
+		var inner: Rect2 = Rect2(Vector2(inset_b, inset_b), Vector2(size.x - inset_b * 2.0, size.y - inset_b * 2.0 - 2.0))
+		var r: float = maxf(4.0, float(UiTokens.R_XL) - inset_b)
+		UiDraw.draw_gradient_rounded_rect(self, inner, r, top_color, bottom_color)
+		UiDraw.draw_inner_rim(self, inner, r, rim_color)
+		UiDraw.draw_stitched_border(self, Rect2(Vector2.ZERO, size), float(UiTokens.R_XL), stitch_color, 8.0, 9.0, 6.0, 2.0)
 
-	static func paw(ci: CanvasItem, rect: Rect2, col: Color) -> void:
-		var s: float = minf(rect.size.x, rect.size.y)
-		var c: Vector2 = rect.get_center()
-		ellipse(ci, c + Vector2(0.0, s * 0.17), Vector2(s * 0.25, s * 0.20), col)
-		var toes: Array[Vector2] = [Vector2(-0.29, -0.06), Vector2(-0.11, -0.25), Vector2(0.11, -0.25), Vector2(0.29, -0.06)]
-		for t: Vector2 in toes:
-			ellipse(ci, c + t * s, Vector2(s * 0.095, s * 0.11), col, 16)
+
+## Secondary PanelContainer with a soft tinted wash and warm top bevel rim.
+class _TintedCard extends PanelContainer:
+	var tint_color: Color = Color(0.46, 0.71, 0.85, 0.12)
+	var rim_color: Color = Color(1.0, 1.0, 1.0, 0.5)
+
+	func _draw() -> void:
+		if size.x <= 8.0 or size.y <= 8.0:
+			return
+		var inset_b: float = 3.0 if UiTokens.high_contrast() else 2.0
+		var inner: Rect2 = Rect2(Vector2(inset_b, inset_b), Vector2(size.x - inset_b * 2.0, size.y - inset_b * 2.0))
+		var r: float = maxf(4.0, float(UiTokens.R_LG) - inset_b)
+		UiDraw.draw_rounded_rect(self, inner, r, tint_color)
+		UiDraw.draw_inner_rim(self, inner, r, rim_color)
 
 
 ## Small round dot (separator).
@@ -939,25 +950,27 @@ class _Dot extends Control:
 
 ## Thin soft divider line.
 class _Line extends Control:
-	var color: Color = Color(0.5, 0.5, 0.5, 0.15)
+	var color: Color = Color(0.5, 0.5, 0.5, 0.25)
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
 		var y: float = size.y * 0.5
-		var inset: float = size.x * 0.12
+		var inset: float = size.x * 0.10
 		draw_line(Vector2(inset, y), Vector2(size.x - inset, y), color, 2.0, true)
 
 
-## Five small paws; `filled` of them coloured (difficulty).
+## Five difficulty paws drawn via UiIcons (&"paw"); `filled` of them coloured.
 class _Paws extends Control:
 	var filled: int = 0:
 		set(value):
 			filled = clampi(value, 0, 5)
 			queue_redraw()
 	var fill_color: Color = Color(1.0, 0.7, 0.6)
-	var empty_color: Color = Color(0.3, 0.2, 0.2, 0.13)
+	var highlight_color: Color = Color(1.0, 0.86, 0.8)
+	var empty_color: Color = Color(0.3, 0.2, 0.2, 0.14)
+	var ink_color: Color = Color(0.3, 0.2, 0.2, 0.4)
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -968,52 +981,45 @@ class _Paws extends Control:
 		var gap: float = (size.x - s * float(count)) / float(maxi(1, count - 1))
 		for i: int in count:
 			var r: Rect2 = Rect2(Vector2(float(i) * (s + gap), (size.y - s) * 0.5), Vector2(s, s))
-			_Art.paw(self, r, fill_color if i < filled else empty_color)
+			if i < filled:
+				UiIcons.draw(self, &"paw", r, fill_color, highlight_color, ink_color)
+			else:
+				var faint_ink: Color = Color(ink_color.r, ink_color.g, ink_color.b, 0.12)
+				UiIcons.draw(self, &"paw", r, empty_color, empty_color, faint_ink)
 
 
-## Crescent moon with a tiny star (streak).
+## True-crescent moon with a gently twinkling star via UiIcons (&"moon_star").
 class _Moon extends Control:
 	var moon_color: Color = Color(1.0, 0.85, 0.55)
-	var cut_color: Color = Color(0.95, 0.9, 0.8)
-	var star_color: Color = Color(0.4, 0.3, 0.2, 0.4)
+	var star_color: Color = Color(1.0, 0.85, 0.55)
+	var ink_color: Color = Color(0.4, 0.3, 0.2, 0.4)
+	var twinkle: float = 1.0:
+		set(value):
+			twinkle = clampf(value, 0.2, 1.2)
+			queue_redraw()
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var s: float = minf(size.x, size.y)
-		var c: Vector2 = size * 0.5 + Vector2(-s * 0.06, s * 0.04)
-		var r: float = s * 0.40
-		draw_circle(c, r, moon_color)
-		draw_circle(c + Vector2(r * 0.48, -r * 0.30), r * 0.80, cut_color)
-		var star: Vector2 = size * 0.5 + Vector2(s * 0.34, -s * 0.30)
-		var sr: float = maxf(1.5, s * 0.07)
-		draw_line(star - Vector2(sr, 0.0), star + Vector2(sr, 0.0), star_color, maxf(1.0, s * 0.04), true)
-		draw_line(star - Vector2(0.0, sr), star + Vector2(0.0, sr), star_color, maxf(1.0, s * 0.04), true)
+		var star_col: Color = Color(star_color.r, star_color.g, star_color.b, clampf(twinkle, 0.35, 1.0))
+		UiIcons.draw(self, &"moon_star", Rect2(Vector2.ZERO, size), moon_color, star_col, ink_color)
 
 
-## Snowflake mark (streak freeze).
-class _Snowflake extends Control:
-	var color: Color = Color(0.4, 0.6, 0.8)
-
-	func _init() -> void:
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	func _draw() -> void:
-		var s: float = minf(size.x, size.y)
-		_Art.snowflake(self, size * 0.5, s * 0.42, color, maxf(1.5, s * 0.07))
-
-
-## One day of the week strip: filled (solved), snowflake (freeze), faint (missed / future), ring (today).
+## One day of the week strip: filled (solved), snowflake (freeze), faint (missed / future), breathing ring (today).
 class _DayCircle extends Control:
 	var state: String = "future"
 	var is_today: bool = false
 	var solved_color: Color = Color(0.48, 0.77, 0.5)
-	var mark_color: Color = Color(1.0, 1.0, 1.0)
+	var mark_color: Color = Color(0.14, 0.23, 0.15)
 	var freeze_color: Color = Color(0.63, 0.82, 0.92)
 	var flake_color: Color = Color(0.4, 0.6, 0.8)
 	var ink: Color = Color(0.3, 0.23, 0.2)
-	var ring_color: Color = Color(0.3, 0.23, 0.2, 0.6)
+	var ring_color: Color = Color(0.95, 0.65, 0.35)
+	var ring_pulse: float = 0.0:
+		set(value):
+			ring_pulse = value
+			queue_redraw()
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1022,24 +1028,25 @@ class _DayCircle extends Control:
 		var s: float = minf(size.x, size.y)
 		var c: Vector2 = size * 0.5
 		var ring_w: float = maxf(2.0, s * 0.06)
-		var r: float = s * 0.5 - ring_w * 1.8
+		var r: float = s * 0.5 - ring_w * 1.9
+		var icon_r: Rect2 = Rect2(c - Vector2(r * 0.62, r * 0.62), Vector2(r * 1.24, r * 1.24))
 		match state:
 			"solved":
 				draw_circle(c, r, solved_color)
-				var w: float = maxf(2.0, r * 0.17)
-				var pts: PackedVector2Array = PackedVector2Array([
-					c + Vector2(-0.42, 0.02) * r, c + Vector2(-0.12, 0.32) * r, c + Vector2(0.42, -0.28) * r])
-				draw_polyline(pts, mark_color, w, true)
+				UiIcons.draw(self, &"check", icon_r, mark_color, mark_color, mark_color)
 			"freeze":
 				draw_circle(c, r, Color(freeze_color.r, freeze_color.g, freeze_color.b, 0.55))
-				_Art.snowflake(self, c, r * 0.62, flake_color, maxf(1.5, r * 0.11))
+				UiIcons.draw(self, &"snowflake", icon_r, flake_color, freeze_color, flake_color)
 			"today":
-				draw_circle(c, r, Color(ink.r, ink.g, ink.b, 0.07))
+				draw_circle(c, r, Color(ring_color.r, ring_color.g, ring_color.b, 0.14))
 			"missed":
 				draw_circle(c, r, Color(ink.r, ink.g, ink.b, 0.10))
-				draw_line(c - Vector2(r * 0.3, 0.0), c + Vector2(r * 0.3, 0.0), Color(ink.r, ink.g, ink.b, 0.22),
+				draw_line(c - Vector2(r * 0.3, 0.0), c + Vector2(r * 0.3, 0.0), Color(ink.r, ink.g, ink.b, 0.28),
 					maxf(1.5, r * 0.1), true)
 			_:
-				draw_arc(c, r - 1.0, 0.0, TAU, 40, Color(ink.r, ink.g, ink.b, 0.20), 2.0, true)
+				draw_arc(c, r - 1.0, 0.0, TAU, 40, Color(ink.r, ink.g, ink.b, 0.22), 2.0, true)
 		if is_today:
+			if ring_pulse > 0.01:
+				var halo_col: Color = Color(ring_color.r, ring_color.g, ring_color.b, 0.28 * (1.0 - ring_pulse * 0.5))
+				draw_arc(c, r + ring_w * (0.9 + ring_pulse * 1.1), 0.0, TAU, 48, halo_col, ring_w * 0.9, true)
 			draw_arc(c, r + ring_w * 0.9, 0.0, TAU, 48, ring_color, ring_w, true)

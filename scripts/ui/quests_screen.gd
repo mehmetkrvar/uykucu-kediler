@@ -1,17 +1,15 @@
 class_name QuestsScreen
 extends Control
 
-## Day 22 (design 12.2, EK D): Daily Quests screen — 3 gentle daily quests with progress bars,
-## individual Claim buttons (15 / 25 / 40 fish), and the All-3 completion bonus (+50 fish).
+## Day 22 / Stage 1 Redesign (design 12.2, EK D): Daily Quests screen — 3 gentle daily quests
+## with animated UiDraw progress bars, category icons, individual Claim buttons (15 / 25 / 40 fish),
+## and the All-3 completion bonus chest card (+50 fish). Updates quest cards in-place without
+## rebuilding the node tree on taps.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
-const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const DailyQuestsScript = preload("res://scripts/core/daily_quests.gd")
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
-
-const CORNER_DETAIL: int = 12
-const MIN_BUTTON_HEIGHT: float = 92.0
 
 var date_override: String = ""
 
@@ -29,8 +27,13 @@ var bonus_progress_label: Label
 var bonus_button: Button
 
 var _background: ColorRect
-var _fish_badge: FishIconScript
+var _fish_pill: FishPill
+var _bonus_icon: UiIconView
+var _bonus_ready: bool = false
 var _quest_refs: Array[Dictionary] = []
+var _pulse_tweens: Array[Tween] = []
+var _stagger_tweens: Array[Tween] = []
+var _initial_refresh: bool = true
 
 
 func _ready() -> void:
@@ -40,9 +43,18 @@ func _ready() -> void:
 	_build_ui()
 	_connect_signals()
 	refresh()
+	_initial_refresh = false
+	var cards: Array[Control] = []
+	for r: Dictionary in _quest_refs:
+		var c: Control = r["card"] as Control
+		if c != null:
+			cards.append(c)
+	cards.append(bonus_card)
+	_stagger_cards(cards)
 
 
 func _exit_tree() -> void:
+	_kill_animations()
 	_disconnect_signals()
 
 
@@ -63,18 +75,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		_go_back()
 
 
+## Refreshes all 3 quest cards and the All-3 bonus card in place.
 func refresh() -> void:
 	if quest_list == null:
 		return
 	var d: String = date_override
 	back_button.text = tr("BACK")
-	fish_label.text = LocaleUtil.format_number(_current_fish())
+	if _fish_pill != null:
+		_fish_pill.set_amount(_current_fish(), false)
+		fish_label = _fish_pill.amount_label
+	if fish_label != null:
+		fish_label.text = LocaleUtil.format_number(_current_fish())
 	title_label.text = tr("QUESTS_TITLE")
 	sub_label.text = tr("QUESTS_SUB")
-	_rebuild_quest_cards(d)
+	_update_quest_cards(d)
 	_refresh_bonus_card(d)
 	_apply_palette()
 	AppSettings.apply_accessibility_to_tree(self)
+	_refresh_claim_pulses()
+	AppSettings.set_accessible_label(back_button, back_button.text)
+	AppSettings.set_accessible_label(bonus_button, bonus_button.text)
 
 
 func _build_ui() -> void:
@@ -92,19 +112,19 @@ func _build_ui() -> void:
 	content.name = "Content"
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 18)
+	content.add_theme_constant_override("separation", UiTokens.SP_MD)
 	safe_area_container.add_child(content)
 
 	# Top bar.
 	var top_bar: HBoxContainer = HBoxContainer.new()
+	top_bar.name = "TopBar"
 	top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_bar.add_theme_constant_override("separation", 12)
+	top_bar.add_theme_constant_override("separation", UiTokens.SP_MD)
 	content.add_child(top_bar)
 
 	back_button = Button.new()
 	back_button.name = "BackButton"
-	back_button.custom_minimum_size = Vector2(150.0, MIN_BUTTON_HEIGHT)
-	back_button.add_theme_font_size_override("font_size", 26)
+	back_button.custom_minimum_size = Vector2(160.0, float(UiTokens.BTN_H))
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -113,107 +133,114 @@ func _build_ui() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_bar.add_child(spacer)
 
-	fish_counter = PanelContainer.new()
-	fish_counter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	fish_counter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_child(fish_counter)
-
-	var frow: HBoxContainer = HBoxContainer.new()
-	frow.alignment = BoxContainer.ALIGNMENT_CENTER
-	frow.add_theme_constant_override("separation", 10)
-	frow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fish_counter.add_child(frow)
-
-	_fish_badge = FishIconScript.new()
-	_fish_badge.custom_minimum_size = Vector2(30.0, 22.0)
-	_fish_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	frow.add_child(_fish_badge)
-
-	fish_label = _make_label("FishLabel", 28, HORIZONTAL_ALIGNMENT_CENTER)
-	frow.add_child(fish_label)
+	_fish_pill = FishPill.new()
+	_fish_pill.name = "FishCounter"
+	_fish_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_fish_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(_fish_pill)
+	fish_counter = _fish_pill
+	fish_label = _fish_pill.amount_label
 
 	# Header.
-	title_label = _make_label("TitleLabel", 42, HORIZONTAL_ALIGNMENT_CENTER)
+	title_label = _new_label("TitleLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	content.add_child(title_label)
 
-	sub_label = _make_label("SubLabel", 23, HORIZONTAL_ALIGNMENT_CENTER)
+	sub_label = _new_label("SubLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	sub_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(sub_label)
 
-	# 3 quest cards.
+	# 3 reusable quest card slots (updated in-place on refresh).
 	quest_list = VBoxContainer.new()
 	quest_list.name = "QuestList"
 	quest_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quest_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	quest_list.add_theme_constant_override("separation", 16)
+	quest_list.add_theme_constant_override("separation", UiTokens.SP_MD)
 	content.add_child(quest_list)
+	_build_quest_slots()
 
-	# All-3 bonus chest card.
-	bonus_card = PanelContainer.new()
-	bonus_card.name = "BonusCard"
-	bonus_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_child(bonus_card)
+	# All-3 bonus chest hero card.
+	var hero_bonus: _BonusHeroCard = _BonusHeroCard.new()
+	hero_bonus.name = "BonusCard"
+	hero_bonus.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_child(hero_bonus)
+	bonus_card = hero_bonus
 
 	var bbox: VBoxContainer = VBoxContainer.new()
 	bbox.add_theme_constant_override("separation", 12)
 	bonus_card.add_child(bbox)
 
 	var bhead: HBoxContainer = HBoxContainer.new()
-	bhead.add_theme_constant_override("separation", 12)
+	bhead.alignment = BoxContainer.ALIGNMENT_CENTER
+	bhead.add_theme_constant_override("separation", 14)
 	bbox.add_child(bhead)
 
-	bonus_title_label = _make_label("BonusTitle", 28, HORIZONTAL_ALIGNMENT_LEFT)
+	_bonus_icon = UiIconView.new()
+	_bonus_icon.name = "BonusChestIcon"
+	_bonus_icon.icon_id = &"chest"
+	_bonus_icon.primary_key = "accent"
+	_bonus_icon.secondary_key = "lamp"
+	_bonus_icon.ink_key = "text"
+	_bonus_icon.custom_minimum_size = Vector2(48.0, 48.0)
+	_bonus_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bhead.add_child(_bonus_icon)
+
+	bonus_title_label = _new_label("BonusTitle", HORIZONTAL_ALIGNMENT_LEFT)
 	bonus_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bonus_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	bhead.add_child(bonus_title_label)
 
-	bonus_progress_label = _make_label("BonusProgress", 26, HORIZONTAL_ALIGNMENT_RIGHT)
+	bonus_progress_label = _new_label("BonusProgress", HORIZONTAL_ALIGNMENT_RIGHT)
 	bhead.add_child(bonus_progress_label)
 
 	bonus_button = Button.new()
 	bonus_button.name = "BonusButton"
-	bonus_button.custom_minimum_size = Vector2(0.0, 96.0)
-	bonus_button.add_theme_font_size_override("font_size", 28)
+	bonus_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bonus_button.custom_minimum_size = Vector2(0.0, float(UiTokens.BTN_H))
 	bonus_button.pressed.connect(_on_claim_bonus_pressed)
 	bbox.add_child(bonus_button)
 
 
-func _rebuild_quest_cards(d: String) -> void:
-	for child: Node in quest_list.get_children():
-		quest_list.remove_child(child)
-		child.queue_free()
-	claim_buttons.clear()
+func _build_quest_slots() -> void:
 	_quest_refs.clear()
-
-	for q: Dictionary in DailyQuestsScript.quests_for(d):
-		var qid: String = str(q["id"])
-		var tier: int = int(q["tier"])
-		var prog: int = int(q["progress"])
-		var target: int = int(q["target"])
-		var reward: int = int(q["reward"])
-		var claimed: bool = bool(q["claimed"])
-		var done: bool = prog >= target
-
+	for idx: int in range(DailyQuestsScript.QUEST_COUNT):
 		var card: PanelContainer = PanelContainer.new()
-		card.name = "QuestCard_" + qid
+		card.name = "QuestCard_%d" % idx
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		quest_list.add_child(card)
 
 		var row: HBoxContainer = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 16)
+		row.add_theme_constant_override("separation", 14)
 		card.add_child(row)
+
+		var icon_wrap: PanelContainer = PanelContainer.new()
+		icon_wrap.name = "CategoryBadge"
+		icon_wrap.custom_minimum_size = Vector2(56.0, 56.0)
+		icon_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon_wrap)
+
+		var icon_view: UiIconView = UiIconView.new()
+		icon_view.name = "CategoryIcon"
+		icon_view.icon_id = &"quest"
+		icon_view.primary_key = "accent"
+		icon_view.secondary_key = "surface"
+		icon_view.ink_key = "text"
+		icon_view.custom_minimum_size = Vector2(36.0, 36.0)
+		icon_view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		icon_view.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_wrap.add_child(icon_view)
 
 		var left: VBoxContainer = VBoxContainer.new()
 		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		left.add_theme_constant_override("separation", 8)
+		left.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		left.add_theme_constant_override("separation", 6)
 		row.add_child(left)
 
-		var tier_lbl: Label = _make_label("Tier", 19, HORIZONTAL_ALIGNMENT_LEFT)
-		tier_lbl.text = tr(DailyQuestsScript.tier_key(tier))
+		var tier_lbl: Label = _new_label("Tier", HORIZONTAL_ALIGNMENT_LEFT)
 		left.add_child(tier_lbl)
 
-		var name_lbl: Label = _make_label("Name", 25, HORIZONTAL_ALIGNMENT_LEFT)
+		var name_lbl: Label = _new_label("Name", HORIZONTAL_ALIGNMENT_LEFT)
 		name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		name_lbl.text = tr(DailyQuestsScript.title_key(qid))
 		left.add_child(name_lbl)
 
 		var prog_row: HBoxContainer = HBoxContainer.new()
@@ -221,21 +248,63 @@ func _rebuild_quest_cards(d: String) -> void:
 		left.add_child(prog_row)
 
 		var bar: _QuestBar = _QuestBar.new()
+		bar.name = "ProgressBar"
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.custom_minimum_size = Vector2(0.0, 16.0)
-		bar.ratio = float(prog) / float(maxi(target, 1))
+		bar.custom_minimum_size = Vector2(0.0, 18.0)
 		prog_row.add_child(bar)
 
-		var prog_lbl: Label = _make_label("Prog", 21, HORIZONTAL_ALIGNMENT_RIGHT)
-		prog_lbl.text = "%d / %d" % [prog, target]
+		var prog_lbl: Label = _new_label("Prog", HORIZONTAL_ALIGNMENT_RIGHT)
 		prog_row.add_child(prog_lbl)
 
 		var btn: Button = Button.new()
-		btn.name = "Claim_" + qid
-		btn.custom_minimum_size = Vector2(156.0, 88.0)
+		btn.name = "Claim_%d" % idx
+		btn.custom_minimum_size = Vector2(156.0, float(UiTokens.BTN_H))
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		btn.add_theme_font_size_override("font_size", 23)
+		btn.pressed.connect(_on_claim_slot_pressed.bind(idx))
+		row.add_child(btn)
+
+		_quest_refs.append({
+			"card": card,
+			"icon_wrap": icon_wrap,
+			"icon_view": icon_view,
+			"tier_lbl": tier_lbl,
+			"name_lbl": name_lbl,
+			"prog_lbl": prog_lbl,
+			"bar": bar,
+			"btn": btn,
+			"quest_id": "",
+			"tier": 0,
+			"cat": "",
+			"ready": false,
+			"claimed": false,
+		})
+
+
+func _update_quest_cards(d: String) -> void:
+	claim_buttons.clear()
+	var quests: Array[Dictionary] = DailyQuestsScript.quests_for(d)
+	var animate_bars: bool = (not _initial_refresh) and UiTokens.motion_enabled()
+	for i: int in range(_quest_refs.size()):
+		var slot: Dictionary = _quest_refs[i]
+		var card: PanelContainer = slot["card"] as PanelContainer
+		if i >= quests.size():
+			card.visible = false
+			continue
+		card.visible = true
+		var q: Dictionary = quests[i]
+		var qid: String = str(q["id"])
+		var tier: int = int(q["tier"])
+		var cat: String = str(q.get("cat", ""))
+		var prog: int = int(q["progress"])
+		var target: int = int(q["target"])
+		var reward: int = int(q["reward"])
+		var claimed: bool = bool(q["claimed"])
+		var done: bool = prog >= target
+
+		card.name = "QuestCard_" + qid
+		var btn: Button = slot["btn"] as Button
+		btn.name = "Claim_" + qid
 		btn.disabled = (not done) or claimed
 		if claimed:
 			btn.text = tr("QUEST_CLAIMED")
@@ -243,21 +312,32 @@ func _rebuild_quest_cards(d: String) -> void:
 			btn.text = _format_tr("QUEST_CLAIM_N", reward)
 		else:
 			btn.text = "+%d" % reward
-		btn.pressed.connect(_on_claim_quest_pressed.bind(qid))
-		row.add_child(btn)
 		claim_buttons[qid] = btn
 
-		_quest_refs.append({
-			"card": card,
-			"tier": tier,
-			"tier_lbl": tier_lbl,
-			"name_lbl": name_lbl,
-			"prog_lbl": prog_lbl,
-			"bar": bar,
-			"btn": btn,
-			"ready": done and not claimed,
-			"claimed": claimed,
-		})
+		var icon_view: UiIconView = slot["icon_view"] as UiIconView
+		icon_view.icon_id = _category_icon_id(cat)
+		icon_view.primary_key = _category_color_key(cat)
+		icon_view.queue_redraw()
+
+		var tier_lbl: Label = slot["tier_lbl"] as Label
+		tier_lbl.text = tr(DailyQuestsScript.tier_key(tier))
+
+		var name_lbl: Label = slot["name_lbl"] as Label
+		name_lbl.text = tr(DailyQuestsScript.title_key(qid))
+
+		var prog_lbl: Label = slot["prog_lbl"] as Label
+		prog_lbl.text = "%d / %d" % [prog, target]
+
+		var bar: _QuestBar = slot["bar"] as _QuestBar
+		var ratio: float = float(prog) / float(maxi(target, 1))
+		bar.set_ratio(ratio, animate_bars)
+
+		slot["quest_id"] = qid
+		slot["tier"] = tier
+		slot["cat"] = cat
+		slot["ready"] = done and not claimed
+		slot["claimed"] = claimed
+		AppSettings.set_accessible_label(btn, "%s: %s" % [name_lbl.text, btn.text])
 
 
 func _refresh_bonus_card(d: String) -> void:
@@ -265,6 +345,7 @@ func _refresh_bonus_card(d: String) -> void:
 	var st: Dictionary = DailyQuestsScript.state(d)
 	var claimed: bool = bool(st.get("bonus_claimed", false))
 	var ready: bool = DailyQuestsScript.can_claim_all_bonus(d)
+	_bonus_ready = ready
 	bonus_title_label.text = _format_tr("QUESTS_ALL_BONUS", DailyQuestsScript.ALL_BONUS_FISH)
 	bonus_progress_label.text = "%d / %d" % [comp, DailyQuestsScript.QUEST_COUNT]
 	bonus_button.disabled = not ready
@@ -277,56 +358,173 @@ func _refresh_bonus_card(d: String) -> void:
 
 
 func _apply_palette() -> void:
-	var is_night: bool = _is_night_mode()
-	var bg_col: Color = _palette_color("bg")
-	var text_col: Color = _palette_color("text")
-	var grid_col: Color = _palette_color("grid")
-	var pos_col: Color = _palette_color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.14)
-	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
-	var on_accent: Color = bg_col if is_night else text_col
+	var is_night: bool = UiTokens.is_night()
+	var pos_col: Color = UiTokens.color("positive")
+	var surf_alt: Color = UiTokens.color("surface_alt")
+	var border_col: Color = UiTokens.color("border")
+	var highlight_col: Color = UiTokens.color("highlight")
 
-	_background.color = bg_col
-	title_label.add_theme_color_override("font_color", text_col)
-	sub_label.add_theme_color_override("font_color", soft_text)
-	fish_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col)
+	UiTheme.apply_screen_backdrop(_background)
+	UiTheme.apply_label(title_label, UiTokens.TYPE_TITLE, &"display", "text")
+	UiTheme.apply_label(sub_label, UiTokens.TYPE_CAPTION, &"body", "text_muted")
+	UiTheme.apply_button(back_button, UiTheme.Variant.SECONDARY, UiTokens.TYPE_H2)
 
-	var f_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
-	_set_margins(f_style, 18.0, 12.0)
-	fish_counter.add_theme_stylebox_override("panel", f_style)
-	if _fish_badge != null:
-		_fish_badge.queue_redraw()
+	if _fish_pill != null:
+		UiTheme.apply_card(_fish_pill, &"pill")
+		if fish_label != null:
+			UiTheme.apply_label(fish_label, UiTokens.TYPE_H2, &"bold", "text")
 
 	for r: Dictionary in _quest_refs:
 		var card: PanelContainer = r["card"] as PanelContainer
-		var c_fill: Color = grid_col.lightened(0.04) if is_night else bg_col.lightened(0.28)
-		var c_style: StyleBoxFlat = _make_box(c_fill, 26, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-		_set_margins(c_style, 20.0, 18.0)
-		card.add_theme_stylebox_override("panel", c_style)
-		var tier: int = int(r["tier"])
-		var tier_col: Color = _palette_blanket_color(1 if tier == 0 else (3 if tier == 1 else 2))
-		(r["tier_lbl"] as Label).add_theme_color_override("font_color", tier_col.darkened(0.32) if not is_night else tier_col)
-		(r["name_lbl"] as Label).add_theme_color_override("font_color", text_col)
-		(r["prog_lbl"] as Label).add_theme_color_override("font_color", soft_text)
-		var bar: _QuestBar = r["bar"] as _QuestBar
-		bar.track_color = bg_col if not is_night else bg_col.lightened(0.08)
-		bar.fill_color = pos_col
-		bar.queue_redraw()
-		var btn: Button = r["btn"] as Button
-		if bool(r["ready"]):
-			_apply_button_palette(btn, pos_col, pos_col.darkened(0.12), on_accent, shadow_col)
-		else:
-			_apply_button_palette(btn, grid_col, border_col, text_col, Color(0, 0, 0, 0))
+		UiTheme.apply_card(card, &"card")
+		var icon_wrap: PanelContainer = r["icon_wrap"] as PanelContainer
+		UiTheme.apply_card(icon_wrap, &"inset")
+		var icon_view: UiIconView = r["icon_view"] as UiIconView
+		icon_view.queue_redraw()
 
-	var b_fill: Color = _palette_blanket_color(4).lerp(grid_col, 0.55 if is_night else 0.45)
-	var b_style: StyleBoxFlat = _make_box(b_fill, 28, border_col, 2, shadow_col, 8, Vector2(0.0, 4.0))
-	_set_margins(b_style, 22.0, 20.0)
-	bonus_card.add_theme_stylebox_override("panel", b_style)
-	bonus_title_label.add_theme_color_override("font_color", text_col)
-	bonus_progress_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(bonus_button, pos_col, pos_col.darkened(0.12), on_accent, shadow_col)
+		var tier: int = int(r["tier"])
+		var tier_lbl: Label = r["tier_lbl"] as Label
+		UiTheme.apply_label(tier_lbl, UiTokens.TYPE_MICRO, &"bold", "text_muted")
+		var tier_col: Color = _blanket_color(1 if tier == 0 else (3 if tier == 1 else 2))
+		tier_lbl.add_theme_color_override("font_color", tier_col.darkened(0.32) if not is_night else tier_col)
+
+		var name_lbl: Label = r["name_lbl"] as Label
+		UiTheme.apply_label(name_lbl, UiTokens.TYPE_BODY, &"bold", "text")
+		var prog_lbl: Label = r["prog_lbl"] as Label
+		UiTheme.apply_label(prog_lbl, UiTokens.TYPE_CAPTION, &"bold", "text_muted")
+
+		var bar: _QuestBar = r["bar"] as _QuestBar
+		bar.track_color = surf_alt
+		bar.fill_color = pos_col
+		bar.border_color = border_col
+		bar.sheen_color = highlight_col
+		bar.queue_redraw()
+
+		var btn: Button = r["btn"] as Button
+		var ready: bool = bool(r["ready"])
+		UiTheme.apply_button(btn, UiTheme.Variant.ACCENT if ready else UiTheme.Variant.SECONDARY, UiTokens.TYPE_BODY)
+
+	UiTheme.apply_card(bonus_card, &"hero")
+	var hero_bonus: _BonusHeroCard = bonus_card as _BonusHeroCard
+	if hero_bonus != null:
+		var accent_col: Color = UiTokens.color("accent")
+		hero_bonus.tint_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.14 if is_night else 0.16)
+		hero_bonus.rim_color = highlight_col
+		hero_bonus.stitch_color = Color(border_col.r, border_col.g, border_col.b, 0.72)
+		hero_bonus.queue_redraw()
+	if _bonus_icon != null:
+		_bonus_icon.queue_redraw()
+	UiTheme.apply_label(bonus_title_label, UiTokens.TYPE_H2, &"bold", "text")
+	UiTheme.apply_label(bonus_progress_label, UiTokens.TYPE_H2, &"bold", "text")
+	UiTheme.apply_button(
+		bonus_button,
+		UiTheme.Variant.ACCENT if _bonus_ready else UiTheme.Variant.SECONDARY,
+		UiTokens.TYPE_H2
+	)
+
+
+func _refresh_claim_pulses() -> void:
+	for tw: Tween in _pulse_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_pulse_tweens.clear()
+	for r: Dictionary in _quest_refs:
+		var btn: Button = r["btn"] as Button
+		btn.modulate = Color.WHITE
+	if bonus_button != null:
+		bonus_button.modulate = Color.WHITE
+	if not UiTokens.motion_enabled() or not is_inside_tree():
+		return
+	for r: Dictionary in _quest_refs:
+		if bool(r["ready"]):
+			_start_halo_pulse(r["btn"] as Button)
+	if _bonus_ready and bonus_button != null:
+		_start_halo_pulse(bonus_button)
+
+
+func _start_halo_pulse(btn: Button) -> void:
+	if btn == null or not is_inside_tree():
+		return
+	var glow: Color = Color(1.06, 1.04, 0.98, 1.0)
+	var tw: Tween = create_tween().set_loops()
+	tw.tween_property(btn, "modulate", glow, 1.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(btn, "modulate", Color.WHITE, 1.3).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_pulse_tweens.append(tw)
+
+
+func _stagger_cards(cards: Array[Control]) -> void:
+	for tw: Tween in _stagger_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_stagger_tweens.clear()
+	if not UiTokens.motion_enabled() or not is_inside_tree():
+		for c: Control in cards:
+			if c != null:
+				c.modulate.a = 1.0
+				c.scale = Vector2.ONE
+		return
+	for i: int in range(cards.size()):
+		var c: Control = cards[i]
+		if c == null or not c.visible:
+			continue
+		c.modulate.a = 0.0
+		c.pivot_offset = c.size * 0.5
+		c.scale = Vector2(0.97, 0.97)
+		var tw: Tween = create_tween()
+		tw.set_parallel(true)
+		var delay: float = float(i) * UiTokens.DUR_CARD_STAGGER
+		tw.tween_property(c, "modulate:a", 1.0, 0.22).set_delay(delay).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tw.tween_property(c, "scale", Vector2.ONE, 0.22).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_stagger_tweens.append(tw)
+
+
+func _kill_animations() -> void:
+	for tw: Tween in _pulse_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_pulse_tweens.clear()
+	for tw: Tween in _stagger_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_stagger_tweens.clear()
+
+
+func _category_icon_id(cat: String) -> StringName:
+	match cat:
+		"levels":
+			return &"paw"
+		"blankets":
+			return &"sparkle"
+		"daily":
+			return &"calendar"
+		"big_bed", "peak":
+			return &"star"
+		"house":
+			return &"house"
+		"perfect":
+			return &"heart"
+		"speed":
+			return &"clock"
+		"routine":
+			return &"moon_star"
+		"kind":
+			return &"eye"
+		"pajama":
+			return &"pajama_0"
+		_:
+			return &"quest"
+
+
+func _category_color_key(cat: String) -> String:
+	match cat:
+		"perfect", "levels":
+			return "positive"
+		"daily", "speed":
+			return "info"
+		"pajama", "routine":
+			return "pajama"
+		_:
+			return "accent"
 
 
 func _on_back_pressed() -> void:
@@ -340,7 +538,12 @@ func _go_back() -> void:
 		router.call("go_to", "main_menu")
 
 
-func _on_claim_quest_pressed(qid: String) -> void:
+func _on_claim_slot_pressed(slot_idx: int) -> void:
+	if slot_idx < 0 or slot_idx >= _quest_refs.size():
+		return
+	var qid: String = str(_quest_refs[slot_idx].get("quest_id", ""))
+	if qid.is_empty():
+		return
 	if DailyQuestsScript.claim(qid, date_override) > 0:
 		_play_sfx(&"fish_fly")
 		refresh()
@@ -372,78 +575,31 @@ func _disconnect_signals() -> void:
 
 func _on_theme_changed(_n: bool) -> void:
 	_apply_palette()
+	AppSettings.apply_accessibility_to_tree(self)
 
 
 func _on_fish_changed(_a: int) -> void:
-	fish_label.text = LocaleUtil.format_number(_current_fish())
+	if _fish_pill != null:
+		_fish_pill.set_amount(_current_fish(), UiTokens.motion_enabled())
+		fish_label = _fish_pill.amount_label
+	if not UiTokens.motion_enabled() and fish_label != null:
+		fish_label.text = LocaleUtil.format_number(_current_fish())
 
 
-func _make_label(n: String, fs: int, align: HorizontalAlignment) -> Label:
+func _new_label(n: String, align: HorizontalAlignment) -> Label:
 	var l: Label = Label.new()
 	l.name = n
 	l.horizontal_alignment = align
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_size_override("font_size", fs)
 	return l
-
-
-func _apply_button_palette(btn: Button, fill: Color, border: Color, text_c: Color, shadow: Color) -> void:
-	var nb: StyleBoxFlat = _make_box(fill, 24, border, 2, shadow, 5, Vector2(0.0, 3.0))
-	_set_margins(nb, 18.0, 14.0)
-	var pb: StyleBoxFlat = _make_box(fill.darkened(0.08), 24, border.darkened(0.1), 2, shadow, 2, Vector2(0.0, 1.0))
-	_set_margins(pb, 18.0, 14.0)
-	var db: StyleBoxFlat = _make_box(Color(fill.r, fill.g, fill.b, 0.5), 24, Color(border.r, border.g, border.b, 0.5), 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
-	_set_margins(db, 18.0, 14.0)
-	btn.add_theme_stylebox_override("normal", nb)
-	btn.add_theme_stylebox_override("hover", nb)
-	btn.add_theme_stylebox_override("pressed", pb)
-	btn.add_theme_stylebox_override("disabled", db)
-	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	btn.add_theme_color_override("font_color", text_c)
-	btn.add_theme_color_override("font_hover_color", text_c)
-	btn.add_theme_color_override("font_pressed_color", text_c)
-	btn.add_theme_color_override("font_disabled_color", Color(text_c.r, text_c.g, text_c.b, 0.5))
-
-
-func _make_box(fill: Color, rad: int, border: Color, bw: int, sh: Color, sh_s: int, sh_o: Vector2) -> StyleBoxFlat:
-	var b: StyleBoxFlat = StyleBoxFlat.new()
-	b.bg_color = fill
-	b.set_corner_radius_all(rad)
-	b.corner_detail = CORNER_DETAIL
-	b.anti_aliasing = true
-	b.set_border_width_all(bw)
-	b.border_color = border
-	b.shadow_color = sh
-	b.shadow_size = sh_s
-	b.shadow_offset = sh_o
-	return b
-
-
-func _set_margins(b: StyleBoxFlat, mx: float, my: float) -> void:
-	b.content_margin_left = mx
-	b.content_margin_right = mx
-	b.content_margin_top = my
-	b.content_margin_bottom = my
 
 
 func _get_autoload(n: String) -> Node:
 	return get_node_or_null("/root/" + n) if is_inside_tree() else null
 
 
-func _is_night_mode() -> bool:
-	var p: Node = _get_autoload("Palette")
-	return bool(p.call("is_night")) if (p != null and p.has_method("is_night")) else false
-
-
-func _palette_color(k: String) -> Color:
-	var p: Node = _get_autoload("Palette")
-	if p != null and p.has_method("color"):
-		return p.call("color", k) as Color
-	return (PaletteScript.NIGHT if _is_night_mode() else PaletteScript.DAY).get(k, Color.WHITE) as Color
-
-
-func _palette_blanket_color(idx: int) -> Color:
+func _blanket_color(idx: int) -> Color:
 	var p: Node = _get_autoload("Palette")
 	if p != null and p.has_method("blanket_color"):
 		return p.call("blanket_color", idx) as Color
@@ -466,22 +622,54 @@ func _format_tr(k: String, v: int) -> String:
 	return pat % v if pat.contains("%d") else "%s %d" % [pat, v]
 
 
+## Hero bonus PanelContainer with warm honey wash, bevel rim and stitched border.
+class _BonusHeroCard extends PanelContainer:
+	var tint_color: Color = Color(0.95, 0.65, 0.35, 0.16)
+	var rim_color: Color = Color(1.0, 1.0, 1.0, 0.5)
+	var stitch_color: Color = Color("#E2CCB0")
+
+	func _draw() -> void:
+		if size.x <= 8.0 or size.y <= 8.0:
+			return
+		var inset_b: float = 3.0 if UiTokens.high_contrast() else 2.0
+		var inner: Rect2 = Rect2(Vector2(inset_b, inset_b), Vector2(size.x - inset_b * 2.0, size.y - inset_b * 2.0 - 2.0))
+		var r: float = maxf(4.0, float(UiTokens.R_XL) - inset_b)
+		UiDraw.draw_rounded_rect(self, inner, r, tint_color)
+		UiDraw.draw_inner_rim(self, inner, r, rim_color)
+		UiDraw.draw_stitched_border(self, Rect2(Vector2.ZERO, size), float(UiTokens.R_XL), stitch_color, 8.0, 9.0, 6.0, 2.0)
+
+
+## Zero-allocation progress bar drawn via UiDraw.draw_progress_bar with smooth fill tween.
 class _QuestBar extends Control:
-	var ratio: float = 0.0
-	var track_color: Color = Color("#F3E3CC")
+	var ratio: float = 0.0:
+		set(value):
+			ratio = clampf(value, 0.0, 1.0)
+			queue_redraw()
+	var track_color: Color = Color("#F6E9D7")
 	var fill_color: Color = Color("#7BC47F")
+	var border_color: Color = Color("#E2CCB0")
+	var sheen_color: Color = Color(1.0, 1.0, 1.0, 0.45)
+	var _fill_tween: Tween = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _exit_tree() -> void:
+		if _fill_tween != null and _fill_tween.is_valid():
+			_fill_tween.kill()
+
+	func set_ratio(target: float, animate: bool) -> void:
+		var clamped: float = clampf(target, 0.0, 1.0)
+		if _fill_tween != null and _fill_tween.is_valid():
+			_fill_tween.kill()
+		if not animate or not is_inside_tree() or is_equal_approx(ratio, clamped):
+			ratio = clamped
+			return
+		_fill_tween = create_tween()
+		_fill_tween.tween_property(self, "ratio", clamped, UiTokens.DUR_PROGRESS).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 	func _draw() -> void:
 		var r: Rect2 = Rect2(Vector2.ZERO, size)
 		if r.size.x <= 2.0 or r.size.y <= 2.0:
 			return
-		var sb: StyleBoxFlat = StyleBoxFlat.new()
-		sb.bg_color = track_color
-		sb.set_corner_radius_all(int(r.size.y * 0.5))
-		draw_style_box(sb, r)
-		var fw: float = clampf(ratio, 0.0, 1.0) * r.size.x
-		if fw > 2.0:
-			var fb: StyleBoxFlat = StyleBoxFlat.new()
-			fb.bg_color = fill_color
-			fb.set_corner_radius_all(int(r.size.y * 0.5))
-			draw_style_box(fb, Rect2(Vector2.ZERO, Vector2(maxf(fw, r.size.y), r.size.y)))
+		UiDraw.draw_progress_bar(self, r, ratio, track_color, fill_color, border_color, sheen_color)

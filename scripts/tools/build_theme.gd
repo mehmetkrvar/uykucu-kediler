@@ -1,15 +1,14 @@
 extends SceneTree
 
-const PALETTE_SCRIPT: GDScript = preload("res://scripts/autoload/palette.gd")
+## Headless Theme generator for res://ui/theme/main_theme.tres.
+## Uses Palette.DAY directly so output is deterministic regardless of local clock time.
+## Run: godot --headless --path . --script res://scripts/tools/build_theme.gd
+
+const PALETTE_SCRIPT = preload("res://scripts/autoload/palette.gd")
+const UI_TOKENS_SCRIPT = preload("res://scripts/ui/design/ui_tokens.gd")
 
 const OUTPUT_PATH: String = "res://ui/theme/main_theme.tres"
-const DEFAULT_FONT_SIZE: int = 34
-const BUTTON_CORNER_RADIUS: int = 28
-const BUTTON_MIN_HEIGHT: float = 96.0
-const BUTTON_MARGIN_X: float = 36.0
-const BUTTON_MIN_MARGIN_Y: float = 26.0
-const PANEL_CORNER_RADIUS: int = 32
-const PANEL_CONTENT_MARGIN: float = 24.0
+const BUTTON_MIN_MARGIN_Y: float = 16.0
 const CORNER_DETAIL: int = 12
 
 
@@ -35,162 +34,333 @@ func _initialize() -> void:
 
 
 func _build_theme() -> Theme:
-	var day: Dictionary = PALETTE_SCRIPT.DAY
-	var cream: Color = day["bg"]
-	var brown: Color = day["text"]
-	var grid: Color = day["grid"]
+	var day: Dictionary[String, Color] = PALETTE_SCRIPT.DAY
+	var body_font: Font = _load_font(UI_TOKENS_SCRIPT.FONT_BODY)
+	var bold_font: Font = _load_font(UI_TOKENS_SCRIPT.FONT_BOLD)
+	var display_font: Font = _load_font(UI_TOKENS_SCRIPT.FONT_DISPLAY)
 
 	var theme: Theme = Theme.new()
-	# Default font left unset; Nunito will be loaded from res://assets/fonts/ later.
-	theme.default_font_size = DEFAULT_FONT_SIZE
+	if body_font != null:
+		theme.default_font = body_font
+	theme.default_font_size = UI_TOKENS_SCRIPT.TYPE_BODY
 
-	var vertical_margin: float = _compute_button_vertical_margin()
-	_configure_button(theme, cream, brown, grid, vertical_margin)
-	_configure_label(theme, cream, brown)
-	_configure_panels(theme, cream, brown, grid)
+	var btn_font: Font = bold_font if bold_font != null else body_font
+	var primary_font: Font = display_font if display_font != null else btn_font
+
+	_configure_button_type(
+		theme,
+		&"Button",
+		day["surface"],
+		day["text"],
+		day,
+		btn_font,
+		UI_TOKENS_SCRIPT.TYPE_H2,
+		float(UI_TOKENS_SCRIPT.BTN_H)
+	)
+
+	theme.set_type_variation(&"PrimaryButton", &"Button")
+	_configure_button_type(
+		theme,
+		&"PrimaryButton",
+		day["positive"],
+		day["on_positive"],
+		day,
+		primary_font,
+		UI_TOKENS_SCRIPT.TYPE_H1,
+		float(UI_TOKENS_SCRIPT.BTN_PRIMARY_H)
+	)
+
+	theme.set_type_variation(&"AccentButton", &"Button")
+	_configure_button_type(
+		theme,
+		&"AccentButton",
+		day["accent"],
+		day["text"],
+		day,
+		btn_font,
+		UI_TOKENS_SCRIPT.TYPE_H2,
+		float(UI_TOKENS_SCRIPT.BTN_H)
+	)
+
+	_configure_label(theme, day, body_font)
+	_configure_panels(theme, day)
+	_configure_slider(theme, day)
+	_configure_scrollbars(theme, day)
 
 	return theme
 
 
-func _compute_button_vertical_margin() -> float:
-	var fallback_font: Font = ThemeDB.fallback_font
+func _load_font(path: String) -> Font:
+	if ResourceLoader.exists(path):
+		return load(path) as Font
+	push_warning("build_theme: font not found at '%s'" % path)
+	return null
+
+
+func _compute_button_vertical_margin(btn_font: Font, font_size: int, min_height: float) -> float:
+	var f: Font = btn_font if btn_font != null else ThemeDB.fallback_font
 	var line_height: float = 0.0
-	if fallback_font != null:
-		line_height = fallback_font.get_height(DEFAULT_FONT_SIZE)
+	if f != null:
+		line_height = f.get_height(font_size)
 	if line_height <= 0.0:
-		line_height = float(DEFAULT_FONT_SIZE) * 1.35
-	return maxf(BUTTON_MIN_MARGIN_Y, ceilf((BUTTON_MIN_HEIGHT - line_height) * 0.5))
+		line_height = float(font_size) * 1.35
+	return maxf(BUTTON_MIN_MARGIN_Y, ceilf((min_height - line_height) * 0.5))
 
 
-func _configure_button(theme: Theme, cream: Color, brown: Color, grid: Color, margin_y: float) -> void:
+func _configure_button_type(
+	theme: Theme,
+	type_name: StringName,
+	fill: Color,
+	text_color: Color,
+	day: Dictionary[String, Color],
+	btn_font: Font,
+	font_size: int,
+	min_height: float
+) -> void:
+	var lip: Color = fill.darkened(0.18)
+	var shadow: Color = day["shadow"]
+	var accent: Color = day["accent"]
+	var surface_alt: Color = day["surface_alt"]
+
+	var margin_x: float = float(UI_TOKENS_SCRIPT.SP_LG)
+	var btn_radius: int = UI_TOKENS_SCRIPT.R_LG
+	var margin_y: float = _compute_button_vertical_margin(btn_font, font_size, min_height)
+	var top_y: float = maxf(14.0, margin_y - 2.0)
+	var bottom_y: float = margin_y + 2.0
+
 	var normal_style: StyleBoxFlat = _make_rounded_box(
-		cream,
-		BUTTON_CORNER_RADIUS,
-		grid,
+		fill,
+		btn_radius,
+		lip,
 		2,
-		Color(brown.r, brown.g, brown.b, 0.16),
-		8,
-		Vector2(0.0, 4.0)
-	)
-	_set_content_margins(normal_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
-
-	var hover_style: StyleBoxFlat = _make_rounded_box(
-		cream.lightened(0.03),
-		BUTTON_CORNER_RADIUS,
-		grid.darkened(0.05),
-		2,
-		Color(brown.r, brown.g, brown.b, 0.20),
+		6,
+		shadow,
 		10,
 		Vector2(0.0, 5.0)
 	)
-	_set_content_margins(hover_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
+	_set_content_margins(normal_style, margin_x, top_y, margin_x, bottom_y)
+
+	var hover_style: StyleBoxFlat = _make_rounded_box(
+		fill.lightened(0.04),
+		btn_radius,
+		lip,
+		2,
+		6,
+		shadow,
+		12,
+		Vector2(0.0, 6.0)
+	)
+	_set_content_margins(hover_style, margin_x, top_y, margin_x, bottom_y)
 
 	var pressed_style: StyleBoxFlat = _make_rounded_box(
-		cream.lerp(brown, 0.08),
-		BUTTON_CORNER_RADIUS,
-		grid.darkened(0.10),
+		fill.darkened(0.08),
+		btn_radius,
+		lip,
 		2,
-		Color(brown.r, brown.g, brown.b, 0.12),
-		3,
+		2,
+		shadow,
+		2,
 		Vector2(0.0, 1.0)
 	)
-	_set_content_margins(pressed_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
+	_set_content_margins(pressed_style, margin_x, top_y + 3.0, margin_x, maxf(2.0, bottom_y - 3.0))
 
+	var dis_fill: Color = fill.lerp(surface_alt, 0.45)
+	dis_fill.a = 0.62
 	var disabled_style: StyleBoxFlat = _make_rounded_box(
-		Color(cream.r, cream.g, cream.b, 0.65),
-		BUTTON_CORNER_RADIUS,
-		Color(grid.r, grid.g, grid.b, 0.65),
+		dis_fill,
+		btn_radius,
+		Color(lip.r, lip.g, lip.b, 0.55),
 		2,
-		Color(brown.r, brown.g, brown.b, 0.0),
+		2,
+		Color(shadow.r, shadow.g, shadow.b, 0.0),
 		0,
 		Vector2.ZERO
 	)
-	_set_content_margins(disabled_style, BUTTON_MARGIN_X, margin_y, BUTTON_MARGIN_X, margin_y)
+	_set_content_margins(disabled_style, margin_x, top_y, margin_x, bottom_y)
 
 	var focus_style: StyleBoxFlat = StyleBoxFlat.new()
 	focus_style.draw_center = false
-	_set_corner_radius(focus_style, BUTTON_CORNER_RADIUS)
+	_set_corner_radius(focus_style, btn_radius)
 	focus_style.corner_detail = CORNER_DETAIL
 	focus_style.anti_aliasing = true
 	focus_style.anti_aliasing_size = 1.0
-	_set_border_width(focus_style, 3)
-	focus_style.border_color = Color(brown.r, brown.g, brown.b, 0.45)
+	_set_border_widths(focus_style, 3, 3, 3, 3)
+	focus_style.border_color = accent
 	_set_expand_margins(focus_style, 3.0)
 
-	theme.set_stylebox("normal", "Button", normal_style)
-	theme.set_stylebox("hover", "Button", hover_style)
-	theme.set_stylebox("pressed", "Button", pressed_style)
-	theme.set_stylebox("hover_pressed", "Button", pressed_style.duplicate() as StyleBoxFlat)
-	theme.set_stylebox("disabled", "Button", disabled_style)
-	theme.set_stylebox("focus", "Button", focus_style)
+	theme.set_stylebox(&"normal", type_name, normal_style)
+	theme.set_stylebox(&"hover", type_name, hover_style)
+	theme.set_stylebox(&"pressed", type_name, pressed_style)
+	theme.set_stylebox(&"hover_pressed", type_name, pressed_style)
+	theme.set_stylebox(&"disabled", type_name, disabled_style)
+	theme.set_stylebox(&"focus", type_name, focus_style)
 
-	var pressed_text: Color = brown.darkened(0.12)
-	var disabled_text: Color = Color(brown.r, brown.g, brown.b, 0.45)
+	var pressed_text: Color = text_color.darkened(0.08)
+	var disabled_text: Color = Color(text_color.r, text_color.g, text_color.b, 0.50)
 
-	theme.set_color("font_color", "Button", brown)
-	theme.set_color("font_hover_color", "Button", brown)
-	theme.set_color("font_pressed_color", "Button", pressed_text)
-	theme.set_color("font_hover_pressed_color", "Button", pressed_text)
-	theme.set_color("font_focus_color", "Button", brown)
-	theme.set_color("font_disabled_color", "Button", disabled_text)
-	theme.set_color("font_outline_color", "Button", cream)
+	theme.set_color(&"font_color", type_name, text_color)
+	theme.set_color(&"font_hover_color", type_name, text_color)
+	theme.set_color(&"font_pressed_color", type_name, pressed_text)
+	theme.set_color(&"font_hover_pressed_color", type_name, pressed_text)
+	theme.set_color(&"font_focus_color", type_name, text_color)
+	theme.set_color(&"font_disabled_color", type_name, disabled_text)
+	theme.set_color(&"font_outline_color", type_name, fill)
 
-	theme.set_color("icon_normal_color", "Button", brown)
-	theme.set_color("icon_hover_color", "Button", brown)
-	theme.set_color("icon_pressed_color", "Button", pressed_text)
-	theme.set_color("icon_hover_pressed_color", "Button", pressed_text)
-	theme.set_color("icon_focus_color", "Button", brown)
-	theme.set_color("icon_disabled_color", "Button", disabled_text)
+	theme.set_color(&"icon_normal_color", type_name, text_color)
+	theme.set_color(&"icon_hover_color", type_name, text_color)
+	theme.set_color(&"icon_pressed_color", type_name, pressed_text)
+	theme.set_color(&"icon_hover_pressed_color", type_name, pressed_text)
+	theme.set_color(&"icon_focus_color", type_name, text_color)
+	theme.set_color(&"icon_disabled_color", type_name, disabled_text)
 
-	theme.set_constant("h_separation", "Button", 12)
-	theme.set_constant("align_to_largest_stylebox", "Button", 1)
-	theme.set_font_size("font_size", "Button", DEFAULT_FONT_SIZE)
-
-
-func _configure_label(theme: Theme, cream: Color, brown: Color) -> void:
-	theme.set_color("font_color", "Label", brown)
-	theme.set_color("font_shadow_color", "Label", Color(brown.r, brown.g, brown.b, 0.0))
-	theme.set_color("font_outline_color", "Label", cream)
-	theme.set_font_size("font_size", "Label", DEFAULT_FONT_SIZE)
+	theme.set_constant(&"h_separation", type_name, 12)
+	theme.set_constant(&"align_to_largest_stylebox", type_name, 1)
+	if btn_font != null:
+		theme.set_font(&"font", type_name, btn_font)
+	theme.set_font_size(&"font_size", type_name, font_size)
 
 
-func _configure_panels(theme: Theme, cream: Color, brown: Color, grid: Color) -> void:
+func _configure_label(theme: Theme, day: Dictionary[String, Color], body_font: Font) -> void:
+	var text_col: Color = day["text"]
+	var surface: Color = day["surface"]
+	theme.set_color(&"font_color", &"Label", text_col)
+	theme.set_color(&"font_shadow_color", &"Label", Color(text_col.r, text_col.g, text_col.b, 0.0))
+	theme.set_color(&"font_outline_color", &"Label", surface)
+	if body_font != null:
+		theme.set_font(&"font", &"Label", body_font)
+	theme.set_font_size(&"font_size", &"Label", UI_TOKENS_SCRIPT.TYPE_BODY)
+
+
+func _configure_panels(theme: Theme, day: Dictionary[String, Color]) -> void:
+	var surface: Color = day["surface"]
+	var border: Color = day["border"]
+	var shadow: Color = day["shadow"]
+	var panel_radius: int = UI_TOKENS_SCRIPT.R_LG
+	var hero_radius: int = UI_TOKENS_SCRIPT.R_XL
+	var pill_radius: int = UI_TOKENS_SCRIPT.R_PILL
+
 	var panel_container_style: StyleBoxFlat = _make_rounded_box(
-		cream,
-		PANEL_CORNER_RADIUS,
-		grid,
+		surface,
+		panel_radius,
+		border,
 		2,
-		Color(brown.r, brown.g, brown.b, 0.14),
+		3,
+		shadow,
 		10,
 		Vector2(0.0, 4.0)
 	)
-	_set_content_margins(
-		panel_container_style,
-		PANEL_CONTENT_MARGIN,
-		PANEL_CONTENT_MARGIN,
-		PANEL_CONTENT_MARGIN,
-		PANEL_CONTENT_MARGIN
-	)
+	_set_content_margins(panel_container_style, 20.0, 18.0, 20.0, 18.0)
 
 	var panel_style: StyleBoxFlat = _make_rounded_box(
-		cream,
-		PANEL_CORNER_RADIUS,
-		grid,
+		surface,
+		panel_radius,
+		border,
 		2,
-		Color(brown.r, brown.g, brown.b, 0.14),
+		3,
+		shadow,
 		10,
 		Vector2(0.0, 4.0)
 	)
 
-	theme.set_stylebox("panel", "PanelContainer", panel_container_style)
-	theme.set_stylebox("panel", "Panel", panel_style)
+	theme.set_stylebox(&"panel", &"PanelContainer", panel_container_style)
+	theme.set_stylebox(&"panel", &"Panel", panel_style)
+
+	theme.set_type_variation(&"HeroCard", &"PanelContainer")
+	var hero_style: StyleBoxFlat = _make_rounded_box(
+		surface,
+		hero_radius,
+		border,
+		2,
+		4,
+		shadow,
+		14,
+		Vector2(0.0, 6.0)
+	)
+	_set_content_margins(hero_style, 24.0, 22.0, 24.0, 22.0)
+	theme.set_stylebox(&"panel", &"HeroCard", hero_style)
+
+	theme.set_type_variation(&"PillPanel", &"PanelContainer")
+	var pill_style: StyleBoxFlat = _make_rounded_box(
+		surface,
+		pill_radius,
+		border,
+		2,
+		3,
+		shadow,
+		6,
+		Vector2(0.0, 3.0)
+	)
+	_set_content_margins(pill_style, 18.0, 8.0, 18.0, 8.0)
+	theme.set_stylebox(&"panel", &"PillPanel", pill_style)
+
+
+func _configure_slider(theme: Theme, day: Dictionary[String, Color]) -> void:
+	var track: StyleBoxFlat = StyleBoxFlat.new()
+	track.bg_color = day["surface_alt"]
+	_set_corner_radius(track, 6)
+	track.corner_detail = 8
+	track.anti_aliasing = true
+	track.anti_aliasing_size = 1.0
+	_set_border_widths(track, 1, 1, 1, 1)
+	track.border_color = day["border"]
+	_set_content_margins(track, 6.0, 6.0, 6.0, 6.0)
+
+	var fill: StyleBoxFlat = StyleBoxFlat.new()
+	fill.bg_color = day["positive"]
+	_set_corner_radius(fill, 6)
+	fill.corner_detail = 8
+	fill.anti_aliasing = true
+	fill.anti_aliasing_size = 1.0
+	_set_content_margins(fill, 6.0, 6.0, 6.0, 6.0)
+
+	var fill_hi: StyleBoxFlat = StyleBoxFlat.new()
+	fill_hi.bg_color = day["positive"].lightened(0.08)
+	_set_corner_radius(fill_hi, 6)
+	fill_hi.corner_detail = 8
+	fill_hi.anti_aliasing = true
+	fill_hi.anti_aliasing_size = 1.0
+	_set_content_margins(fill_hi, 6.0, 6.0, 6.0, 6.0)
+
+	theme.set_stylebox(&"slider", &"HSlider", track)
+	theme.set_stylebox(&"grabber_area", &"HSlider", fill)
+	theme.set_stylebox(&"grabber_area_highlight", &"HSlider", fill_hi)
+
+
+func _configure_scrollbars(theme: Theme, day: Dictionary[String, Color]) -> void:
+	var track: StyleBoxFlat = StyleBoxFlat.new()
+	track.draw_center = false
+	_set_content_margins(track, 3.0, 3.0, 3.0, 3.0)
+
+	var bs: Color = day["border_strong"]
+	var grabber: StyleBoxFlat = _make_pill_grabber(Color(bs.r, bs.g, bs.b, 0.55))
+	var grabber_hi: StyleBoxFlat = _make_pill_grabber(Color(bs.r, bs.g, bs.b, 0.72))
+	var grabber_pr: StyleBoxFlat = _make_pill_grabber(Color(bs.r, bs.g, bs.b, 0.86))
+
+	for bar_type: StringName in [&"VScrollBar", &"HScrollBar"]:
+		theme.set_stylebox(&"scroll", bar_type, track)
+		theme.set_stylebox(&"scroll_focus", bar_type, track)
+		theme.set_stylebox(&"grabber", bar_type, grabber)
+		theme.set_stylebox(&"grabber_highlight", bar_type, grabber_hi)
+		theme.set_stylebox(&"grabber_pressed", bar_type, grabber_pr)
+
+
+func _make_pill_grabber(col: Color) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = col
+	_set_corner_radius(box, UI_TOKENS_SCRIPT.R_PILL)
+	box.corner_detail = 8
+	box.anti_aliasing = true
+	box.anti_aliasing_size = 1.0
+	_set_content_margins(box, 3.0, 3.0, 3.0, 3.0)
+	return box
 
 
 func _make_rounded_box(
 	bg_color: Color,
 	radius: int,
 	border_color: Color,
-	border_width: int,
+	side_width: int,
+	bottom_width: int,
 	shadow_color: Color,
 	shadow_size: int,
 	shadow_offset: Vector2
@@ -201,7 +371,7 @@ func _make_rounded_box(
 	box.corner_detail = CORNER_DETAIL
 	box.anti_aliasing = true
 	box.anti_aliasing_size = 1.0
-	_set_border_width(box, border_width)
+	_set_border_widths(box, side_width, side_width, side_width, bottom_width)
 	box.border_color = border_color
 	box.shadow_color = shadow_color
 	box.shadow_size = shadow_size
@@ -216,11 +386,11 @@ func _set_corner_radius(box: StyleBoxFlat, radius: int) -> void:
 	box.corner_radius_bottom_left = radius
 
 
-func _set_border_width(box: StyleBoxFlat, width: int) -> void:
-	box.border_width_left = width
-	box.border_width_top = width
-	box.border_width_right = width
-	box.border_width_bottom = width
+func _set_border_widths(box: StyleBoxFlat, left: int, top: int, right: int, bottom: int) -> void:
+	box.border_width_left = left
+	box.border_width_top = top
+	box.border_width_right = right
+	box.border_width_bottom = bottom
 
 
 func _set_content_margins(box: StyleBoxFlat, left: float, top: float, right: float, bottom: float) -> void:

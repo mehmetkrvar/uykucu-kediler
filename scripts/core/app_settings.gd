@@ -40,6 +40,7 @@ const MAX_BEDTIME_HOUR: int = 23
 const _META_BASE_FONT_SIZE: StringName = &"_a11y_base_font_size"
 const _META_DYSLEXIA_APPLIED: StringName = &"_a11y_dyslexia_applied"
 const _META_OWN_FONT: StringName = &"_a11y_had_own_font"
+const _DYSLEXIA_BASE_FONT_PATH: String = "res://assets/fonts/Nunito-SemiBold.ttf"
 
 static var _dyslexia_font_cache: FontVariation = null
 
@@ -320,7 +321,10 @@ static func dyslexia_variation() -> FontVariation:
 	if _dyslexia_font_cache != null:
 		return _dyslexia_font_cache
 	var v: FontVariation = FontVariation.new()
-	v.base_font = ThemeDB.fallback_font
+	var base: Font = null
+	if ResourceLoader.exists(_DYSLEXIA_BASE_FONT_PATH):
+		base = load(_DYSLEXIA_BASE_FONT_PATH) as Font
+	v.base_font = base if base != null else ThemeDB.fallback_font
 	v.variation_embolden = 0.18
 	v.spacing_glyph = 2
 	v.spacing_space = 4
