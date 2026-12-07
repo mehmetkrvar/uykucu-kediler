@@ -499,7 +499,7 @@ class _RoomOverlay extends Control:
 				draw_rect(Rect2(size.x - border, 0.0, border, size.y), paper)
 				draw_rect(Rect2(0.0, size.y - bottom_h, size.x, bottom_h), paper)
 			if not caption.is_empty():
-				var font: Font = ThemeDB.fallback_font
+				var font: Font = ArtAssetsScript.ui_font("bold")
 				var fsize: int = 20
 				var ts: Vector2 = font.get_string_size(caption, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
 				draw_string(font, Vector2((size.x - ts.x) * 0.5, size.y - 20.0), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color("#4A3B32"))

@@ -205,7 +205,9 @@ func _build_ui() -> void:
 	back_button.name = "BackButton"
 	back_button.custom_minimum_size = Vector2(TOP_BUTTON_WIDTH, TOP_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 26)
-	ArtAssetsScript.apply_button_icon(back_button, ArtAssetsScript.icon("back"), 26, 8)
+	ArtAssetsScript.apply_button_icon(
+		back_button, ArtAssetsScript.icon("close_x" if modal_mode else "back"), 24 if modal_mode else 26, 8
+	)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
 
@@ -314,7 +316,8 @@ func _build_ui() -> void:
 	bedtime_minus_button = Button.new()
 	bedtime_minus_button.name = "BedtimeMinus"
 	bedtime_minus_button.text = "−"
-	bedtime_minus_button.custom_minimum_size = Vector2(72.0, 54.0)
+	bedtime_minus_button.custom_minimum_size = Vector2(60.0, 60.0)
+	bedtime_minus_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bedtime_minus_button.add_theme_font_size_override("font_size", 28)
 	bedtime_minus_button.pressed.connect(_on_bedtime_hour_step.bind(-1))
 	bedtime_hour_row.add_child(bedtime_minus_button)
@@ -326,7 +329,8 @@ func _build_ui() -> void:
 	bedtime_plus_button = Button.new()
 	bedtime_plus_button.name = "BedtimePlus"
 	bedtime_plus_button.text = "+"
-	bedtime_plus_button.custom_minimum_size = Vector2(72.0, 54.0)
+	bedtime_plus_button.custom_minimum_size = Vector2(60.0, 60.0)
+	bedtime_plus_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bedtime_plus_button.add_theme_font_size_override("font_size", 28)
 	bedtime_plus_button.pressed.connect(_on_bedtime_hour_step.bind(1))
 	bedtime_hour_row.add_child(bedtime_plus_button)
@@ -688,10 +692,10 @@ func _apply_palette() -> void:
 	for panel: PanelContainer in _section_panels:
 		ArtAssetsScript.style_card_panel(panel, is_night, card_fill, 20.0, 16.0, CORNER_RADIUS)
 
-	_style_button(back_button, card_fill, card_border, text_col, shadow, PILL_RADIUS)
-	_style_button(bedtime_minus_button, idle_fill, card_border, text_col, shadow, 16)
-	_style_button(bedtime_plus_button, idle_fill, card_border, text_col, shadow, 16)
-	_style_button(reset_button, card_fill, card_border, text_col, shadow, PILL_RADIUS)
+	ArtAssetsScript.style_secondary_button(back_button, is_night, Color(0, 0, 0, 0), 18.0, 14.0, PILL_RADIUS)
+	ArtAssetsScript.style_circle_button(bedtime_minus_button, is_night)
+	ArtAssetsScript.style_circle_button(bedtime_plus_button, is_night)
+	ArtAssetsScript.style_secondary_button(reset_button, is_night, Color(0, 0, 0, 0), 18.0, 14.0, PILL_RADIUS)
 
 	# Language buttons
 	var active_lang: String = AppSettingsScript.active_language()

@@ -879,12 +879,8 @@ func _apply_palette() -> void:
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
-	# Room card: bold storybook cream/indigo frame with cozy vignette inside.
-	var card_style: StyleBoxFlat = ArtAssetsScript.make_storybook_box(
-		card_fill, border_col, PANEL_CORNER_RADIUS, 3, shadow_col, 8, Vector2(0.0, 5.0), 18.0, 18.0
-	)
-	card_style.content_margin_bottom = 22.0
-	room_card.add_theme_stylebox_override("panel", card_style)
+	# Room card: hand-drawn storybook card_panel in Day / deep twilight card in Night.
+	ArtAssetsScript.style_card_panel(room_card, is_night, Color(0, 0, 0, 0), 18.0, 18.0, PANEL_CORNER_RADIUS)
 
 	var wall_col: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
 	var art_style: StyleBoxFlat = _make_rounded_box(

@@ -320,6 +320,7 @@ func _ensure_ui() -> void:
 	close_button.name = "CloseButton"
 	close_button.custom_minimum_size = Vector2(0.0, BUTTON_HEIGHT)
 	close_button.add_theme_font_size_override("font_size", BUTTON_FONT_SIZE)
+	ArtAssetsScript.apply_button_icon(close_button, ArtAssetsScript.icon("close_x"), 24, 8)
 	close_button.pressed.connect(_on_close_pressed)
 	_front.add_child(close_button)
 

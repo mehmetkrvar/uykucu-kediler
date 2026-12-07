@@ -245,7 +245,8 @@ func _build_ui() -> void:
 	tier_minus_button = Button.new()
 	tier_minus_button.name = "TierMinus"
 	tier_minus_button.text = "−"
-	tier_minus_button.custom_minimum_size = Vector2(88.0, 68.0)
+	tier_minus_button.custom_minimum_size = Vector2(66.0, 66.0)
+	tier_minus_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tier_minus_button.add_theme_font_size_override("font_size", 32)
 	tier_minus_button.pressed.connect(_on_tier_step.bind(-1))
 	tier_row.add_child(tier_minus_button)
@@ -257,7 +258,8 @@ func _build_ui() -> void:
 	tier_plus_button = Button.new()
 	tier_plus_button.name = "TierPlus"
 	tier_plus_button.text = "+"
-	tier_plus_button.custom_minimum_size = Vector2(88.0, 68.0)
+	tier_plus_button.custom_minimum_size = Vector2(66.0, 66.0)
+	tier_plus_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tier_plus_button.add_theme_font_size_override("font_size", 32)
 	tier_plus_button.pressed.connect(_on_tier_step.bind(1))
 	tier_row.add_child(tier_plus_button)
@@ -383,8 +385,8 @@ func _apply_palette() -> void:
 		_apply_button_palette(size_buttons[i], _palette_blanket_color(1) if active else idle_fill,
 			border_col, on_accent if active else text_col, Color(0, 0, 0, 0), 16, 8.0)
 
-	_apply_button_palette(tier_minus_button, idle_fill, border_col, text_col, shadow_col, 20, 8.0)
-	_apply_button_palette(tier_plus_button, idle_fill, border_col, text_col, shadow_col, 20, 8.0)
+	ArtAssetsScript.style_circle_button(tier_minus_button, is_night)
+	ArtAssetsScript.style_circle_button(tier_plus_button, is_night)
 
 	var active_kinds: Array = config["kinds"] as Array
 	for k: String in ZenModeScript.ALLOWED_KINDS:

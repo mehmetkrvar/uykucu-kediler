@@ -1,6 +1,8 @@
 extends SceneTree
 
 const PALETTE_SCRIPT: GDScript = preload("res://scripts/autoload/palette.gd")
+const FONT_SEMIBOLD_PATH: String = "res://assets/fonts/Nunito-SemiBold.ttf"
+const FONT_BOLD_PATH: String = "res://assets/fonts/Nunito-Bold.ttf"
 
 const OUTPUT_PATH: String = "res://ui/theme/main_theme.tres"
 const DEFAULT_FONT_SIZE: int = 34
@@ -41,19 +43,22 @@ func _build_theme() -> Theme:
 	var outline: Color = Color("#4A3B32")
 
 	var theme: Theme = Theme.new()
-	# Default font left unset; Nunito will be loaded from res://assets/fonts/ later.
+	var semi_font: Font = ResourceLoader.load(FONT_SEMIBOLD_PATH) as Font if ResourceLoader.exists(FONT_SEMIBOLD_PATH) else null
+	var bold_font: Font = ResourceLoader.load(FONT_BOLD_PATH) as Font if ResourceLoader.exists(FONT_BOLD_PATH) else semi_font
+	if semi_font != null:
+		theme.default_font = semi_font
 	theme.default_font_size = DEFAULT_FONT_SIZE
 
-	var vertical_margin: float = _compute_button_vertical_margin()
-	_configure_button(theme, cream, brown, outline, vertical_margin)
-	_configure_label(theme, cream, brown)
+	var vertical_margin: float = _compute_button_vertical_margin(bold_font)
+	_configure_button(theme, cream, brown, outline, vertical_margin, bold_font)
+	_configure_label(theme, cream, brown, semi_font)
 	_configure_panels(theme, cream, brown, outline)
 
 	return theme
 
 
-func _compute_button_vertical_margin() -> float:
-	var fallback_font: Font = ThemeDB.fallback_font
+func _compute_button_vertical_margin(font: Font) -> float:
+	var fallback_font: Font = font if font != null else ThemeDB.fallback_font
 	var line_height: float = 0.0
 	if fallback_font != null:
 		line_height = fallback_font.get_height(DEFAULT_FONT_SIZE)
@@ -62,7 +67,7 @@ func _compute_button_vertical_margin() -> float:
 	return maxf(BUTTON_MIN_MARGIN_Y, ceilf((BUTTON_MIN_HEIGHT - line_height) * 0.5))
 
 
-func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color, margin_y: float) -> void:
+func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color, margin_y: float, bold_font: Font) -> void:
 	var normal_style: StyleBoxFlat = _make_rounded_box(
 		cream,
 		BUTTON_CORNER_RADIUS,
@@ -145,13 +150,17 @@ func _configure_button(theme: Theme, cream: Color, brown: Color, outline: Color,
 	theme.set_constant("h_separation", "Button", 12)
 	theme.set_constant("align_to_largest_stylebox", "Button", 1)
 	theme.set_font_size("font_size", "Button", DEFAULT_FONT_SIZE)
+	if bold_font != null:
+		theme.set_font("font", "Button", bold_font)
 
 
-func _configure_label(theme: Theme, cream: Color, brown: Color) -> void:
+func _configure_label(theme: Theme, cream: Color, brown: Color, semi_font: Font) -> void:
 	theme.set_color("font_color", "Label", brown)
 	theme.set_color("font_shadow_color", "Label", Color(brown.r, brown.g, brown.b, 0.0))
 	theme.set_color("font_outline_color", "Label", cream)
 	theme.set_font_size("font_size", "Label", DEFAULT_FONT_SIZE)
+	if semi_font != null:
+		theme.set_font("font", "Label", semi_font)
 
 
 func _configure_panels(theme: Theme, cream: Color, brown: Color, outline: Color) -> void:

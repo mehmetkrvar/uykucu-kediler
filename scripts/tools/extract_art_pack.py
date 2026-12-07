@@ -207,64 +207,76 @@ def make_contact_sheet(paths_and_labels, out_path: str, thumb: int = 120, cols: 
 # 1. APP ICONS, SPLASH, LOGOS & STORE GRAPHIC
 # ==============================================================================
 def build_icons_and_logos():
-    print("[1/11] Building icons, splash, logos...")
+    print("[1/11] Building icons, logos, store graphic...")
     sq = load_rgb("01_ikon_logo_ve_giris_ekranlari/app_icon_main_square.jpg")
-    for sz in (192, 256, 512, 1024):
+    for sz in (192, 512, 1024):
         save_png(sq.resize((sz, sz), Image.LANCZOS), os.path.join(ICON, f"icon_{sz}.png"))
 
-    # Adaptive Background (432x432): full-bleed night sky + crescent moon & stars
-    # Copy top 480px (sky + moon/stars) and softly fill bottom half with dark sky gradient
+    # Adaptive Background (432x432): smooth night sky gradient + crescent moon & stars safely inside Android 66% safe zone
     bg_arr = np.asarray(sq, dtype=np.float32)
     sky_grad = np.zeros((1024, 1024, 3), dtype=np.float32)
     top_col = bg_arr[10, 512]
     mid_col = bg_arr[420, 120]
-    bot_col = mid_col * 0.92
+    bot_col = mid_col * 0.90
     for y in range(1024):
         t = y / 1023.0
         sky_grad[y, :] = top_col * (1.0 - t) + bot_col * t
-    # Keep moon & stars from upper-right quadrant ONLY (well clear of cat's right ear at x<695, y>260!)
-    moon_src = bg_arr[0:290, 710:1024]
-    moon_dist = np.linalg.norm(moon_src - sky_grad[0:290, 710:1024], axis=2)
-    m_alpha = np.clip((moon_dist - 16.0) / 45.0, 0.0, 1.0)[:, :, None]
-    sky_grad[0:290, 710:1024] = sky_grad[0:290, 710:1024] * (1.0 - m_alpha) + moon_src * m_alpha
+
+    # Separate connected components against sky gradient so cat's right ear is NEVER clipped and moon/stars are 100% pure
+    dist = np.linalg.norm(bg_arr - sky_grad, axis=2)
+    non_sky = dist > 34.0
+    lbl, ncomp = ndimage.label(non_sky)
+    sizes = ndimage.sum(non_sky, lbl, range(1, ncomp + 1)) if ncomp > 0 else []
+    fg_core = np.zeros((1024, 1024), dtype=bool)
+    moon_core = np.zeros((1024, 1024), dtype=bool)
+    for cid, csz in enumerate(sizes, start=1):
+        if csz < 30:
+            continue
+        comp = (lbl == cid)
+        ys, xs = np.where(comp)
+        xmin, xmax, ymin, ymax = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+        if csz > 100000:
+            # Main sleeping tabby + patchwork quilt body (preserve 100% of ears + fill any interior dark specks)
+            fg_core |= ndimage.binary_fill_holes(comp)
+        elif xmax < 600 and ymax < 340 and csz >= 500:
+            # Floating "Z z z" letters above the cat
+            fg_core |= comp
+        elif xmin >= 660 and ymax <= 340:
+            # Crescent moon and surrounding stars in upper-right sky
+            moon_core |= comp
+
+    # Build pure moon+stars RGBA sprite using soft halo strictly away from the cat's ear
+    moon_halo = ndimage.binary_dilation(moon_core, iterations=14) & (~ndimage.binary_dilation(fg_core, iterations=5))
+    moon_soft = ndimage.gaussian_filter(moon_halo.astype(np.float32), sigma=3.0)
+    moon_alpha = np.clip((dist - 10.0) / 34.0, 0.0, 1.0) * np.clip(moon_soft * 1.4, 0.0, 1.0)
+    mx0, my0, mx1, my1 = 670, 58, 990, 326
+    moon_rgba = np.dstack([bg_arr[my0:my1, mx0:mx1], moon_alpha[my0:my1, mx0:mx1] * 255.0]).astype(np.uint8)
+    moon_im = Image.fromarray(moon_rgba, "RGBA").resize((92, 78), Image.LANCZOS)
     adaptive_bg = Image.fromarray(np.clip(sky_grad, 0, 255).astype(np.uint8), "RGB").resize((432, 432), Image.LANCZOS)
+    # Position moon comfortably inside Android's inscribed 66% circle (r=144 around center 216,216)
+    adaptive_bg.paste(moon_im, (238, 100), moon_im)
     save_png(adaptive_bg, os.path.join(ICON, "adaptive_bg_432.png"))
 
-    # Adaptive Foreground (432x432): transparent outside cat + patchwork blanket + Zzz, inside 288x288 safe zone
-    fg_arr = np.asarray(sq, dtype=np.float32)
-    fg_clean = fg_arr.copy()
-    # Erase moon & stars in upper-right corner (x >= 710, y < 290) without touching cat ear!
-    fg_clean[0:290, 710:1024] = sky_grad[0:290, 710:1024]
-    # Also erase small scattered stars on upper-right edge (x >= 720, y 290..350)
-    star_patch = fg_clean[290:360, 735:1024]
-    fg_clean[290:360, 735:1024] = sky_grad[290:360, 735:1024]
-    sky_dist = np.linalg.norm(fg_clean - sky_grad, axis=2)
-    sky_cand = sky_dist < 42.0
-    lbl, _ = ndimage.label(sky_cand)
-    top_labels = set(np.unique(lbl[0, :]))
-    top_labels.discard(0)
-    is_sky = np.isin(lbl, list(top_labels))
-    alpha = np.ones((1024, 1024), dtype=np.float32)
-    alpha[is_sky & (sky_dist < 22.0)] = 0.0
-    mid = is_sky & (sky_dist >= 22.0) & (sky_dist < 42.0)
-    alpha[mid] = np.clip((sky_dist[mid] - 22.0) / 20.0, 0.0, 1.0)
-    # Softly fade bottom edge of patchwork blanket into a cozy rounded safe-zone mask
-    fg_rgba = np.dstack([fg_clean, alpha * 255.0]).astype(np.uint8)
-    fg_im = Image.fromarray(fg_rgba, "RGBA")
-    # Crop around cat + blanket + Zzz and place comfortably centered in 432x432 (288 safe zone)
-    # Use circular soft clip at radius 172px around center so Android adaptive circle/squircle masks look crisp
-    fg_scaled = fg_im.resize((308, 308), Image.LANCZOS)
-    fg_canvas = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
-    fg_canvas.paste(fg_scaled, (62, 74), fg_scaled)
-    # Apply gentle circular mask at r=168 so bottom corners don't poke awkwardly
-    yy, xx = np.ogrid[:432, :432]
-    rr = np.sqrt((xx - 216.0) ** 2 + (yy - 216.0) ** 2)
-    cmask = np.clip((174.0 - rr) / 14.0, 0.0, 1.0)
-    fg_c_arr = np.asarray(fg_canvas, dtype=np.float32)
-    fg_c_arr[:, :, 3] *= cmask
-    save_png(Image.fromarray(fg_c_arr.astype(np.uint8), "RGBA"), os.path.join(ICON, "adaptive_fg_432.png"))
+    # Adaptive Foreground (432x432): pure transparent sky + intact tabby + Zzz + full-bleed patchwork quilt at bottom
+    fg_band = ndimage.binary_dilation(fg_core, iterations=4)
+    alpha = np.zeros((1024, 1024), dtype=np.float32)
+    alpha[fg_core] = 1.0
+    rim = fg_band & (~fg_core)
+    alpha[rim] = np.clip((dist[rim] - 16.0) / 20.0, 0.0, 1.0)
+    fg_rgba = np.dstack([bg_arr, alpha * 255.0]).astype(np.uint8)
+    # Scale to 340x340 and place at (46, 76) so Zzz & cat sit 100% inside Android's circular mask,
+    # then extend the patchwork quilt smoothly to left/right/bottom edges (0..432) for full-bleed on all masks!
+    fg_im = Image.fromarray(fg_rgba, "RGBA").resize((340, 340), Image.LANCZOS)
+    fg_arr_s = np.asarray(fg_im, dtype=np.uint8)
+    fg_canvas = np.zeros((432, 432, 4), dtype=np.uint8)
+    fg_canvas[76:416, 46:386] = fg_arr_s
+    # Mirror-pad bottom 16px and left/right 46px (only affects the lower quilt since top is transparent!)
+    fg_canvas[416:432, 46:386] = fg_arr_s[-1:-17:-1, :]
+    fg_canvas[76:432, 0:46] = fg_canvas[76:432, 91:45:-1]
+    fg_canvas[76:432, 386:432] = fg_canvas[76:432, 385:339:-1]
+    save_png(Image.fromarray(fg_canvas, "RGBA"), os.path.join(ICON, "adaptive_fg_432.png"))
 
-    # Adaptive Monochrome (432x432): white silhouette on transparent background
+    # Adaptive Monochrome (432x432): white silhouette on transparent background (fitted inside circular mask)
     mono_src = load_rgb("01_ikon_logo_ve_giris_ekranlari/app_icon_android_monochrome.jpg")
     m_arr = np.asarray(mono_src, dtype=np.float32)
     lum = 0.299 * m_arr[:, :, 0] + 0.587 * m_arr[:, :, 1] + 0.114 * m_arr[:, :, 2]
@@ -273,7 +285,7 @@ def build_icons_and_logos():
     mono_rgba[:, :, 0:3] = 255
     mono_rgba[:, :, 3] = (m_alpha * 255.0).astype(np.uint8)
     mono_im = trim_alpha(Image.fromarray(mono_rgba, "RGBA"), pad=4)
-    mono_im.thumbnail((270, 270), Image.LANCZOS)
+    mono_im.thumbnail((224, 224), Image.LANCZOS)
     mono_out = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
     mono_out.paste(mono_im, ((432 - mono_im.width) // 2, (432 - mono_im.height) // 2), mono_im)
     save_png(mono_out, os.path.join(ICON, "adaptive_mono_432.png"))

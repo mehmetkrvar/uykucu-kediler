@@ -812,7 +812,7 @@ class _IntroIllustration extends Control:
 			var br_pos: Vector2 = cr.position + Vector2(cr.size.x - bsz * 1.08, bsz * 0.08)
 			if badge_tex != null:
 				ArtAssetsScript.draw_contain(self, badge_tex, Rect2(br_pos, Vector2(bsz, bsz)), Color.WHITE)
-			var font: Font = ThemeDB.fallback_font
+			var font: Font = ArtAssetsScript.ui_font("extrabold")
 			if font != null:
 				var fsz: int = maxi(12, int(round(bsz * 0.62)))
 				var txt: String = str(c_info["n"])

@@ -141,6 +141,8 @@ func _ensure_ui() -> void:
 	close_button.name = "CloseButton"
 	close_button.custom_minimum_size = Vector2(0.0, BUTTON_HEIGHT)
 	close_button.add_theme_font_size_override("font_size", 32)
+	ArtAssetsScript.apply_button_icon(close_button, ArtAssetsScript.icon("close_x"), 24, 8)
+	ArtAssetsScript.style_primary_button(close_button, false, 24.0, 16.0, 30)
 	close_button.pressed.connect(close)
 	box.add_child(close_button)
 
@@ -204,3 +206,6 @@ class _Paper:
 		var heart_tex: Texture2D = ArtAssetsScript.icon("heart")
 		if heart_tex != null:
 			ArtAssetsScript.draw_contain(self, heart_tex, Rect2(Vector2(size.x - 86.0, 30.0), Vector2(46.0, 46.0)), Color(1.0, 1.0, 1.0, 0.85))
+		var door_tex: Texture2D = ArtAssetsScript.kit("doorway")
+		if door_tex != null:
+			ArtAssetsScript.draw_contain(self, door_tex, Rect2(Vector2(24.0, size.y - 168.0), Vector2(48.0, 64.0)), Color(1.0, 1.0, 1.0, 0.72))

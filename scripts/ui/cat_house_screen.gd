@@ -394,10 +394,16 @@ func _build_room_stage(content: VBoxContainer) -> void:
 
 	var lock_box: VBoxContainer = VBoxContainer.new()
 	lock_box.custom_minimum_size = Vector2(520.0, 0.0)
-	lock_box.add_theme_constant_override("separation", 18)
+	lock_box.add_theme_constant_override("separation", 12)
 	lock_center.add_child(lock_box)
 
-	bedroom_lock_label = _make_label("BedroomLockLabel", 26, HORIZONTAL_ALIGNMENT_CENTER)
+	var door_tex: Texture2D = ArtAssetsScript.kit("doorway")
+	if door_tex != null:
+		var door_rect: TextureRect = ArtAssetsScript.make_icon_rect(door_tex, Vector2(96.0, 126.0), "BedroomDoorwayArt")
+		door_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		lock_box.add_child(door_rect)
+
+	bedroom_lock_label = _make_label("BedroomLockLabel", 24, HORIZONTAL_ALIGNMENT_CENTER)
 	bedroom_lock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lock_box.add_child(bedroom_lock_label)
 
@@ -641,6 +647,7 @@ func _build_comfort_modal() -> void:
 	comfort_close_button.name = "ComfortCloseButton"
 	comfort_close_button.custom_minimum_size = Vector2(0.0, 84.0)
 	comfort_close_button.add_theme_font_size_override("font_size", 26)
+	_apply_icon(comfort_close_button, ArtAssetsScript.icon("close_x"), 22)
 	comfort_close_button.pressed.connect(_on_comfort_close_pressed)
 	vbox.add_child(comfort_close_button)
 

@@ -1107,14 +1107,8 @@ func _apply_palette() -> void:
 			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.42)
 
 	if card != null:
-		var card_fill: Color = Color("#3C335C") if is_night else Color("#FFF9EE")
-		var card_shadow: Color = Color(0.06, 0.04, 0.14, 0.44) if is_night else Color(0.29, 0.23, 0.20, 0.24)
 		var pad_x: float = 20.0 if _current_card_width() < 400.0 else 30.0
-		var card_box: StyleBoxFlat = ArtAssetsScript.make_storybook_box(
-			card_fill, border_col, CARD_CORNER_RADIUS, 3, card_shadow, 16, Vector2(0.0, 8.0), pad_x, 28.0
-		)
-		card_box.content_margin_top = 26.0
-		card.add_theme_stylebox_override("panel", card_box)
+		ArtAssetsScript.style_card_panel(card, is_night, Color(0, 0, 0, 0), pad_x, 26.0, CARD_CORNER_RADIUS)
 
 	if _medallion != null:
 		var halo_col: Color = Color(honey_col.r, honey_col.g, honey_col.b, 0.26 if is_night else 0.24)

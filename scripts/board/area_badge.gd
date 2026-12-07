@@ -102,7 +102,7 @@ func _kill_pop_tween() -> void:
 
 
 func _measure_badge_size(label: String) -> Vector2:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = ArtAssetsScript.ui_font("extrabold")
 	if font == null:
 		return Vector2(MIN_WIDTH, MIN_HEIGHT)
 	var text_size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE)
@@ -154,7 +154,7 @@ func _draw() -> void:
 	var text_outline_col: Color = _palette_color("positive", Color("#7BC47F")).darkened(0.36) if _correct else outline
 
 	# Centered area label.
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = ArtAssetsScript.ui_font("extrabold")
 	if font == null or _text.is_empty():
 		return
 	var text_size: Vector2 = font.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE)

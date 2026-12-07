@@ -235,8 +235,8 @@ func _global_rect_to_local(r: Rect2) -> Rect2:
 
 func _font() -> Font:
 	var f: Font = get_theme_default_font() if is_inside_tree() else null
-	if f == null:
-		f = ThemeDB.fallback_font
+	if f == null or f == ThemeDB.fallback_font:
+		f = ArtAssets.ui_font("semibold")
 	return f
 
 

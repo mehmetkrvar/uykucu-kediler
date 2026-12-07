@@ -531,6 +531,7 @@ func _build_detail_modal() -> void:
 	detail_golden_button.name = "GoldenButton"
 	detail_golden_button.custom_minimum_size = Vector2(0.0, 80.0)
 	detail_golden_button.add_theme_font_size_override("font_size", 24)
+	ArtAssetsScript.apply_button_icon(detail_golden_button, ArtAssetsScript.album_cat("card_golden"), 34, 10)
 	detail_golden_button.pressed.connect(_on_detail_golden_pressed)
 	outer_box.add_child(detail_golden_button)
 
@@ -538,6 +539,7 @@ func _build_detail_modal() -> void:
 	detail_close_button.name = "CloseButton"
 	detail_close_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
 	detail_close_button.add_theme_font_size_override("font_size", 30)
+	ArtAssetsScript.apply_button_icon(detail_close_button, ArtAssetsScript.icon("close_x"), 24, 8)
 	detail_close_button.pressed.connect(_on_detail_close_pressed)
 	outer_box.add_child(detail_close_button)
 

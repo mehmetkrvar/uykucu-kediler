@@ -1253,7 +1253,7 @@ func _draw_badge(cx: float, top_y: float, s: float, outline: Color) -> void:
 			ArtAssetsScript.draw_contain(self, btex, badge_rect)
 
 	if kind_key != "mystery":
-		var font: Font = ThemeDB.fallback_font
+		var font: Font = ArtAssetsScript.ui_font("extrabold")
 		if font != null:
 			var fs: int = clampi(int(roundf(badge_d * (0.50 if label.length() >= 3 else 0.58))), 12, 24)
 			var ts: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs)

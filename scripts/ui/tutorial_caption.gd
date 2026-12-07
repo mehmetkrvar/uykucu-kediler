@@ -114,8 +114,8 @@ func _on_theme_changed(_is_night: bool) -> void:
 
 func _font() -> Font:
 	var f: Font = get_theme_default_font() if is_inside_tree() else null
-	if f == null:
-		f = ThemeDB.fallback_font
+	if f == null or f == ThemeDB.fallback_font:
+		f = ArtAssets.ui_font("semibold")
 	return f
 
 

@@ -279,7 +279,7 @@ func _draw_lens(canvas: Control) -> void:
 		canvas.draw_rect(prect, pedge, false, 3.0, true)
 
 	# 5) Cats + enlarged crisp number badges
-	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else ThemeDB.fallback_font
+	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else ArtAssetsScript.ui_font("extrabold")
 	for cat: CatData in lvl.cats:
 		if cat == null:
 			continue
