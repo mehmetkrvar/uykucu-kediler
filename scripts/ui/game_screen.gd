@@ -940,6 +940,7 @@ func _apply_help_settings() -> void:
 		board_view.show_mistakes = AppSettingsScript.is_show_mistakes()
 		board_view.sure_glow = AppSettingsScript.is_sure_glow()
 		board_view.high_contrast_grid = AppSettingsScript.is_high_contrast_grid()
+		board_view.refresh_badges()
 		if level != null:
 			for cat: CatData in level.cats:
 				var cv: CatView = board_view.cat_view_at(cat.pos)

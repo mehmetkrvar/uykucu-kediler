@@ -54,9 +54,11 @@ var seed: int = 0:
 			_build_stars()
 			queue_redraw()
 
+const TWINKLE_REDRAW_STEP_SEC: float = 1.0 / 20.0
 var _stars: Array[_Star] = []
 var _moon_on_right: bool = true
 var _time: float = 0.0
+var _redraw_accum: float = 0.0
 var _fade: float = 0.0:
 	set(value):
 		var clamped: float = clampf(value, 0.0, 1.0)
@@ -101,8 +103,12 @@ func _process(delta: float) -> void:
 		_sync_processing()
 		queue_redraw()
 		return
-	_time += clampf(delta, 0.0, 0.1)
-	queue_redraw()
+	var dt: float = clampf(delta, 0.0, 0.1)
+	_time += dt
+	_redraw_accum += dt
+	if _redraw_accum >= TWINKLE_REDRAW_STEP_SEC:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 
 # --- Public API ---------------------------------------------------------------------------------
@@ -226,21 +232,42 @@ func _draw() -> void:
 	var lamp: Color = PaletteScript.NIGHT["lamp"]
 	var cream: Color = PaletteScript.NIGHT["text"]
 	_draw_moon_glow(lamp, cream)
+
+	var star_tex_1: Texture2D = ArtAssets.vfx("star_glow_1")
+	var star_tex_2: Texture2D = ArtAssets.vfx("star_glow_2")
+	var glow1_rects: Array[Rect2] = []
+	var glow1_alphas: PackedFloat32Array = PackedFloat32Array()
+	var glow2_rects: Array[Rect2] = []
+	var glow2_alphas: PackedFloat32Array = PackedFloat32Array()
+
+	# Pass 1: all circle stars together (1 batched draw call instead of alternating with sprites!).
 	for st: _Star in _stars:
 		var a: float = _star_twinkle_alpha(st) * _fade
 		if a <= 0.003:
 			continue
 		var pos: Vector2 = Vector2(st.norm.x * size.x, st.norm.y * size.y)
-		var col: Color = cream.lerp(lamp, 0.25 + 0.45 * st.warmth)
-		# Art pack: the brightest stars are the painted glowing stars (vfx/star_glow_1 / _2).
 		if st.radius >= SPRITE_STAR_MIN_RADIUS:
-			var star_tex: Texture2D = ArtAssets.vfx("star_glow_1" if st.warmth < 0.5 else "star_glow_2")
-			if star_tex != null:
-				var sz: float = st.radius * SPRITE_STAR_SIZE
-				draw_texture_rect(star_tex, Rect2(pos - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), false, Color(1.0, 1.0, 1.0, a))
+			var sz: float = st.radius * SPRITE_STAR_SIZE
+			var r: Rect2 = Rect2(pos - Vector2(sz, sz) * 0.5, Vector2(sz, sz))
+			if st.warmth < 0.5 and star_tex_1 != null:
+				glow1_rects.append(r)
+				glow1_alphas.append(a)
 				continue
+			elif st.warmth >= 0.5 and star_tex_2 != null:
+				glow2_rects.append(r)
+				glow2_alphas.append(a)
+				continue
+		var col: Color = cream.lerp(lamp, 0.25 + 0.45 * st.warmth)
 		draw_circle(pos, st.radius * 2.6, Color(col.r, col.g, col.b, a * 0.16))
 		draw_circle(pos, st.radius, Color(col.r, col.g, col.b, a))
+
+	# Pass 2 & 3: sprite stars grouped by texture (2 batched draw calls total).
+	if star_tex_1 != null:
+		for i: int in range(glow1_rects.size()):
+			draw_texture_rect(star_tex_1, glow1_rects[i], false, Color(1.0, 1.0, 1.0, glow1_alphas[i]))
+	if star_tex_2 != null:
+		for i: int in range(glow2_rects.size()):
+			draw_texture_rect(star_tex_2, glow2_rects[i], false, Color(1.0, 1.0, 1.0, glow2_alphas[i]))
 
 
 func _draw_moon_glow(lamp: Color, cream: Color) -> void:

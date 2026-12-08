@@ -1510,7 +1510,7 @@ class _AlbumPortrait extends Control:
 	const BREATH_AWAKE_SEC: float = 3.0
 	const BREATH_DOZE_SEC: float = 4.2
 	const BREATH_NAP_SEC: float = 5.2
-	const FRAME_STEP_SEC: float = 1.0 / 30.0
+	const FRAME_STEP_SEC: float = 1.0 / 20.0
 
 	static var _gold_frame_box: StyleBoxTexture = null
 

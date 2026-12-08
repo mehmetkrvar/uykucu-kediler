@@ -233,6 +233,85 @@ const _QUILT_SPECS: Dictionary = {
 }
 
 
+## Static bounded cache of single-surface ArrayMeshes for quilts (keyed by quilt key, size, and scale k).
+static var _quilt_mesh_cache: Dictionary = {}
+const _QUILT_CACHE_MAX: int = 160
+
+
+static func clear_quilt_cache() -> void:
+	_quilt_mesh_cache.clear()
+
+
+## Builds a single ArrayMesh combining every non-void cell of a painted floor so the whole floor draws
+## in ONE draw call instead of W*H separate draw_polygon calls.
+static func build_floor_picture_mesh(
+	level: LevelData,
+	layout: BoardLayout,
+	room_index: int,
+	radius: float
+) -> ArrayMesh:
+	var tex: Texture2D = floor_picture(room_index)
+	if level == null or layout == null or tex == null:
+		return null
+	var tsz: Vector2 = tex.get_size()
+	if tsz.x <= 0.0 or tsz.y <= 0.0:
+		return null
+	var spec: Vector3 = floor_tile_spec(room_index)
+	var n: int = maxi(int(spec.z), 1)
+	var pitch: float = maxf(spec.y, 1.0)
+	var tile: Vector2 = Vector2(pitch, pitch)
+	var inv_tsz: Vector2 = Vector2(1.0 / tsz.x, 1.0 / tsz.y)
+
+	var verts: PackedVector2Array = PackedVector2Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) == LevelData.CELL_VOID:
+				continue
+			var r: Rect2 = layout.cell_rect(p)
+			if r.size.x < 2.0 or r.size.y < 2.0:
+				continue
+			var up_void: bool = level.cell(Vector2i(x, y - 1)) == LevelData.CELL_VOID
+			var dn_void: bool = level.cell(Vector2i(x, y + 1)) == LevelData.CELL_VOID
+			var lf_void: bool = level.cell(Vector2i(x - 1, y)) == LevelData.CELL_VOID
+			var rt_void: bool = level.cell(Vector2i(x + 1, y)) == LevelData.CELL_VOID
+			var radii: Vector4 = Vector4(
+				radius if (up_void and lf_void) else 0.0,
+				radius if (up_void and rt_void) else 0.0,
+				radius if (dn_void and rt_void) else 0.0,
+				radius if (dn_void and lf_void) else 0.0
+			)
+			var src_pos: Vector2 = Vector2(spec.x, spec.x) + Vector2(float(posmod(x, n)), float(posmod(y, n))) * pitch
+			var pts: PackedVector2Array = _rr(r, radii)
+			var pc: int = pts.size()
+			if pc < 3:
+				continue
+			var inv_rsize: Vector2 = Vector2(1.0 / r.size.x, 1.0 / r.size.y)
+			var p0: Vector2 = pts[0]
+			var uv0: Vector2 = (src_pos + (p0 - r.position) * inv_rsize * tile) * inv_tsz
+			for i: int in range(1, pc - 1):
+				var p1: Vector2 = pts[i]
+				var p2: Vector2 = pts[i + 1]
+				var uv1: Vector2 = (src_pos + (p1 - r.position) * inv_rsize * tile) * inv_tsz
+				var uv2: Vector2 = (src_pos + (p2 - r.position) * inv_rsize * tile) * inv_tsz
+				verts.append(p0)
+				verts.append(p1)
+				verts.append(p2)
+				uvs.append(uv0)
+				uvs.append(uv1)
+				uvs.append(uv2)
+	if verts.is_empty():
+		return null
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 ## Painted floor picture for a room (floor_01..09; rooms without their own theme use the Living Room's).
 static func floor_picture(room_index: int) -> Texture2D:
 	return ArtAssets.floor_tex(_floor_art_index(room_index))
@@ -348,10 +427,17 @@ static func blanket_key(color_index: int) -> String:
 	return str(posmod(color_index, 6))
 
 
-## Draws a blanket picture as a 9-slice quilt whose brown outline lands on br. The border band and
-## corners keep their shape at uniform scale k (picture px -> screen px); the middle repeats or skips
-## seam-free spans (see _QUILT_SPECS) and stretches only the remainder, so stitches and patterns keep
-## their proportions on long or tiny blankets. Returns false when the picture is missing.
+## Mutable reference-counted geometry buffer for batching quilts into a single ArrayMesh without
+## GDScript PackedArray copy-on-write detachment.
+class QuiltBuffer extends RefCounted:
+	var verts: PackedVector2Array = PackedVector2Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var cols: PackedColorArray = PackedColorArray()
+
+
+## Draws a blanket picture as a 9-slice quilt whose brown outline lands on br, using a single cached
+## ArrayMesh (tiles + blended seams in ONE draw call instead of 15-48 draw calls). Returns false when
+## the picture is missing.
 static func draw_quilt(ci: CanvasItem, key: String, br: Rect2, k: float, modulate: Color = Color.WHITE) -> bool:
 	if ci == null or not _QUILT_SPECS.has(key):
 		return false
@@ -360,9 +446,69 @@ static func draw_quilt(ci: CanvasItem, key: String, br: Rect2, k: float, modulat
 		return false
 	if br.size.x < 4.0 or br.size.y < 4.0 or k <= 0.0:
 		return true
+	var mesh: ArrayMesh = _get_quilt_mesh(key, tex, br.size, k)
+	if mesh == null:
+		return false
+	ci.draw_mesh(mesh, tex, Transform2D(0.0, br.position), modulate)
+	return true
+
+
+## Appends all tile and seam-blend triangles for one quilt at rect `br` into a QuiltBuffer so
+## BoardView can batch every static blanket sharing the same texture into ONE single draw call.
+static func append_quilt_geometry(
+	buf: QuiltBuffer,
+	key: String,
+	br: Rect2,
+	k: float,
+	modulate: Color = Color.WHITE
+) -> bool:
+	if buf == null or not _QUILT_SPECS.has(key):
+		return false
+	var tex: Texture2D = quilt_texture(key)
+	if tex == null:
+		return false
+	if br.size.x < 4.0 or br.size.y < 4.0 or k <= 0.0:
+		return true
+	_emit_quilt_arrays(buf, key, tex, br, k, modulate)
+	return true
+
+
+static func _get_quilt_mesh(key: String, tex: Texture2D, sz: Vector2, k: float) -> ArrayMesh:
+	var cache_key: String = "%s|%d|%d|%d" % [key, roundi(sz.x * 2.0), roundi(sz.y * 2.0), roundi(k * 200.0)]
+	if _quilt_mesh_cache.has(cache_key):
+		return _quilt_mesh_cache[cache_key] as ArrayMesh
+	var buf: QuiltBuffer = QuiltBuffer.new()
+	_emit_quilt_arrays(buf, key, tex, Rect2(Vector2.ZERO, sz), k, Color.WHITE)
+	if buf.verts.is_empty():
+		return null
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = buf.verts
+	arrays[Mesh.ARRAY_TEX_UV] = buf.uvs
+	arrays[Mesh.ARRAY_COLOR] = buf.cols
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if _quilt_mesh_cache.size() >= _QUILT_CACHE_MAX:
+		_quilt_mesh_cache.clear()
+	_quilt_mesh_cache[cache_key] = mesh
+	return mesh
+
+
+static func _emit_quilt_arrays(
+	buf: QuiltBuffer,
+	key: String,
+	tex: Texture2D,
+	br: Rect2,
+	k: float,
+	modulate: Color
+) -> void:
 	var spec: Dictionary = _QUILT_SPECS[key]
 	var cut: Vector2i = spec.get("cut_x", Vector2i(-1, -1)) as Vector2i
-	var vsz: Vector2 = tex.get_size()
+	var tsz: Vector2 = tex.get_size()
+	if tsz.x <= 0.0 or tsz.y <= 0.0:
+		return
+	var inv_tsz: Vector2 = Vector2(1.0 / tsz.x, 1.0 / tsz.y)
+	var vsz: Vector2 = tsz
 	if cut.x >= 0:
 		vsz.x -= float(cut.y - cut.x)
 	var content: Rect2 = spec["content"] as Rect2
@@ -381,29 +527,65 @@ static func draw_quilt(ci: CanvasItem, key: String, br: Rect2, k: float, modulat
 	if cut.x >= 0:
 		xs = _quilt_split_cut(xs, cut)
 	for ys_seg: Vector4 in ys:
+		if ys_seg.w <= 0.01:
+			continue
+		var y0: float = ys_seg.z
+		var y1: float = y0 + ys_seg.w
+		var v0: float = ys_seg.x * inv_tsz.y
+		var v1: float = (ys_seg.x + ys_seg.y) * inv_tsz.y
 		for xs_seg: Vector4 in xs:
-			if xs_seg.w <= 0.01 or ys_seg.w <= 0.01:
+			if xs_seg.w <= 0.01:
 				continue
-			ci.draw_texture_rect_region(
-				tex,
-				Rect2(xs_seg.z, ys_seg.z, xs_seg.w, ys_seg.w),
-				Rect2(xs_seg.x, ys_seg.x, xs_seg.y, ys_seg.y),
-				modulate
-			)
-	var tsz: Vector2 = tex.get_size()
-	_quilt_blend_seams(ci, tex, xs, ys, true, tsz.x - m.z, cut, modulate)
-	_quilt_blend_seams(ci, tex, ys, xs, false, tsz.y - m.w, Vector2i(-1, -1), modulate)
-	return true
+			var x0: float = xs_seg.z
+			var x1: float = x0 + xs_seg.w
+			var u0: float = xs_seg.x * inv_tsz.x
+			var u1: float = (xs_seg.x + xs_seg.y) * inv_tsz.x
+			_push_quad(buf,
+				Vector2(x0, y0), Vector2(x1, y0), Vector2(x1, y1), Vector2(x0, y1),
+				Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1),
+				modulate, modulate, modulate, modulate)
+	_append_seam_blends(buf, inv_tsz, xs, ys, true, tsz.x - m.z, cut, modulate)
+	_append_seam_blends(buf, inv_tsz, ys, xs, false, tsz.y - m.w, Vector2i(-1, -1), modulate)
 
 
-## Hides the tone step where a repeated or skipped span meets its neighbour: the piece before each seam
-## runs on past it (its own picture continues there) for up to 18 px, fading from opaque to clear, so the
-## watercolour shading blends instead of jumping. along = pieces of the seam axis, across = the other axis.
-## src_hi = where the far border band starts (never blend into it); cut = blanket_mystery's removed span
-## (never blend into its "?" medallion).
-static func _quilt_blend_seams(ci: CanvasItem, tex: Texture2D, along: Array[Vector4], across: Array[Vector4],
-		horizontal: bool, src_hi: float, cut: Vector2i, modulate: Color) -> void:
-	var tsz: Vector2 = tex.get_size()
+static func _push_quad(
+	buf: QuiltBuffer,
+	p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2,
+	uv0: Vector2, uv1: Vector2, uv2: Vector2, uv3: Vector2,
+	c0: Color, c1: Color, c2: Color, c3: Color
+) -> void:
+	buf.verts.append(p0)
+	buf.verts.append(p1)
+	buf.verts.append(p2)
+	buf.verts.append(p0)
+	buf.verts.append(p2)
+	buf.verts.append(p3)
+	buf.uvs.append(uv0)
+	buf.uvs.append(uv1)
+	buf.uvs.append(uv2)
+	buf.uvs.append(uv0)
+	buf.uvs.append(uv2)
+	buf.uvs.append(uv3)
+	buf.cols.append(c0)
+	buf.cols.append(c1)
+	buf.cols.append(c2)
+	buf.cols.append(c0)
+	buf.cols.append(c2)
+	buf.cols.append(c3)
+
+
+## Hides the tone step where a repeated or skipped span meets its neighbour by emitting faded quads
+## straight into the same ArrayMesh surface (0 extra draw calls).
+static func _append_seam_blends(
+	buf: QuiltBuffer,
+	inv_tsz: Vector2,
+	along: Array[Vector4],
+	across: Array[Vector4],
+	horizontal: bool,
+	src_hi: float,
+	cut: Vector2i,
+	modulate: Color
+) -> void:
 	var clear: Color = Color(modulate.r, modulate.g, modulate.b, 0.0)
 	for i: int in range(along.size() - 1):
 		var a: Vector4 = along[i]
@@ -424,23 +606,20 @@ static func _quilt_blend_seams(ci: CanvasItem, tex: Texture2D, along: Array[Vect
 		for c: Vector4 in across:
 			if c.w <= 0.01 or c.y <= 0.01:
 				continue
-			var pts: PackedVector2Array
-			var uvs: PackedVector2Array
 			if horizontal:
-				pts = PackedVector2Array([Vector2(d, c.z), Vector2(d + w_dst, c.z),
-					Vector2(d + w_dst, c.z + c.w), Vector2(d, c.z + c.w)])
-				uvs = PackedVector2Array([Vector2(a_end, c.x), Vector2(a_end + w_src, c.x),
-					Vector2(a_end + w_src, c.x + c.y), Vector2(a_end, c.x + c.y)])
+				_push_quad(buf,
+					Vector2(d, c.z), Vector2(d + w_dst, c.z),
+					Vector2(d + w_dst, c.z + c.w), Vector2(d, c.z + c.w),
+					Vector2(a_end, c.x) * inv_tsz, Vector2(a_end + w_src, c.x) * inv_tsz,
+					Vector2(a_end + w_src, c.x + c.y) * inv_tsz, Vector2(a_end, c.x + c.y) * inv_tsz,
+					modulate, clear, clear, modulate)
 			else:
-				pts = PackedVector2Array([Vector2(c.z, d), Vector2(c.z + c.w, d),
-					Vector2(c.z + c.w, d + w_dst), Vector2(c.z, d + w_dst)])
-				uvs = PackedVector2Array([Vector2(c.x, a_end), Vector2(c.x + c.y, a_end),
-					Vector2(c.x + c.y, a_end + w_src), Vector2(c.x, a_end + w_src)])
-			for j: int in range(4):
-				uvs[j] = uvs[j] / tsz
-			var cols: PackedColorArray = PackedColorArray([modulate, clear, clear, modulate]) if horizontal \
-					else PackedColorArray([modulate, modulate, clear, clear])
-			ci.draw_polygon(pts, cols, uvs, tex)
+				_push_quad(buf,
+					Vector2(c.z, d), Vector2(c.z + c.w, d),
+					Vector2(c.z + c.w, d + w_dst), Vector2(c.z, d + w_dst),
+					Vector2(c.x, a_end) * inv_tsz, Vector2(c.x + c.y, a_end) * inv_tsz,
+					Vector2(c.x + c.y, a_end + w_src) * inv_tsz, Vector2(c.x, a_end + w_src) * inv_tsz,
+					modulate, modulate, clear, clear)
 
 
 ## The "?" medallion of blanket_mystery, centred on center, size px across.

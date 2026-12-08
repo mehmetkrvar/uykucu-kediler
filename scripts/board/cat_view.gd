@@ -110,14 +110,21 @@ class _ZzzItem:
 	var is_auto: bool = true
 
 
+signal badge_visual_changed
+
 var cat: CatDataScript = null
 var state: State = State.WAITING
+## When true (set by BoardView), badges & kind icons are drawn in batched passes by BoardView's
+## shared badge layer instead of breaking GL batching per CatView.
+var defer_badge_to_board: bool = false
 var badge_text: String = "":
 	set(value):
 		if badge_text != value:
 			badge_text = value
 			_sync_sprite_state()
-			queue_redraw()
+			badge_visual_changed.emit()
+			if not defer_badge_to_board:
+				queue_redraw()
 
 ## Orange badge: the cat's own kind rule (shape, pair, neighbours, window) is not met yet.
 var badge_warn: bool = false:
@@ -125,20 +132,25 @@ var badge_warn: bool = false:
 		if badge_warn != value:
 			badge_warn = value
 			_sync_sprite_state()
-			queue_redraw()
+			badge_visual_changed.emit()
+			if not defer_badge_to_board:
+				queue_redraw()
 
 ## Mystery cat: > 0 shows this number instead of "?" while sleeping.
 var revealed_number: int = 0:
 	set(value):
 		if revealed_number != value:
 			revealed_number = value
-			queue_redraw()
+			badge_visual_changed.emit()
+			if not defer_badge_to_board:
+				queue_redraw()
 
 ## Twin/kitten/mother/mirror group accent; alpha 0 = none.
 var pair_color: Color = Color(0.0, 0.0, 0.0, 0.0):
 	set(value):
 		if pair_color != value:
 			pair_color = value
+			badge_visual_changed.emit()
 			queue_redraw()
 
 ## Mirror cat: which side of the cat faces the board's middle (-1 left, +1 right, 0 unset).
@@ -188,7 +200,9 @@ var show_badge: bool = true:
 	set(value):
 		if show_badge != value:
 			show_badge = value
-			queue_redraw()
+			badge_visual_changed.emit()
+			if not defer_badge_to_board:
+				queue_redraw()
 
 var _draw_sig_look: Dictionary = {}
 var _golden_time: float = 0.0
@@ -205,7 +219,9 @@ var _reaction_amount: float = 0.0:
 		if not is_equal_approx(_reaction_amount, value):
 			_reaction_amount = value
 			_sync_sprite_state()
-			queue_redraw()
+			_sync_sprite_pose()
+			if _needs_cat_view_pose_redraw():
+				queue_redraw()
 var _reaction_timer: Timer = null
 var _reaction_tween: Tween = null
 var _ear_flick_timer: Timer = null
@@ -215,14 +231,18 @@ var _ear_flick_angle: float = 0.0:
 		if not is_equal_approx(_ear_flick_angle, value):
 			_ear_flick_angle = value
 			_sync_sprite_pose()
-			queue_redraw()
+			if _needs_cat_view_pose_redraw():
+				queue_redraw()
 var _ear_flick_side: int = 1
 var _breath_tween: Tween = null
 var _breath_scale: float = 1.0:
 	set(value):
 		if not is_equal_approx(_breath_scale, value):
 			_breath_scale = value
-			queue_redraw()
+			# When the painted CatSpriteView is active, it breathes via its own transform; skipping
+			# CatView.queue_redraw() avoids 60 Hz full badge+text redraws on every sleeping cat.
+			if not _sprite_active():
+				queue_redraw()
 var _sleep_delay_tween: Tween = null
 var _settle_tween: Tween = null
 var _settle_scale: Vector2 = Vector2.ONE:
@@ -230,7 +250,8 @@ var _settle_scale: Vector2 = Vector2.ONE:
 		if not _settle_scale.is_equal_approx(value):
 			_settle_scale = value
 			_sync_sprite_pose()
-			queue_redraw()
+			if _needs_cat_view_pose_redraw():
+				queue_redraw()
 
 var _curl_active: bool = false
 var _curl_elapsed: float = 0.0
@@ -251,6 +272,8 @@ var _mystery_bob_time: float = 0.0
 
 var _zzz_timer: Timer = null
 var _zzz_items: Array[_ZzzItem] = []
+var _passive_redraw_accum: float = 0.0
+const PASSIVE_REDRAW_INTERVAL_SEC: float = 1.0 / 24.0
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -348,20 +371,21 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	var dirty: bool = false
+	var fast_dirty: bool = false
+	var passive_dirty: bool = false
 
 	if _curl_active:
 		_curl_elapsed += delta
 		var frac: float = clampf(_curl_elapsed / CURL_DURATION_SEC, 0.0, 1.0)
 		_curl_progress = lerpf(_curl_from, 1.0, frac)
-		dirty = true
+		fast_dirty = true
 		if _curl_elapsed >= CURL_DURATION_SEC:
 			_finish_curl()
 
 	if _stretch_active:
 		_stretch_elapsed += delta
 		_stretch_progress = clampf(_stretch_elapsed / WAKE_STRETCH_DURATION_SEC, 0.0, 1.0)
-		dirty = true
+		fast_dirty = true
 		if _stretch_elapsed >= WAKE_STRETCH_DURATION_SEC:
 			_finish_stretch()
 
@@ -376,15 +400,15 @@ func _process(delta: float) -> void:
 				var u: float = clampf(_shake_elapsed / HEAD_SHAKE_DURATION_SEC, 0.0, 1.0)
 				var decay: float = exp(-1.6 * u)
 				_shake_angle = -sin(u * TAU * 1.5) * HEAD_SHAKE_MAX_RAD * decay
-		dirty = true
+		fast_dirty = true
 
 	if _needs_mystery_bob():
 		_mystery_bob_time += delta
-		dirty = true
+		passive_dirty = true
 
 	if _needs_golden_shimmer():
 		_golden_time += delta
-		dirty = true
+		passive_dirty = true
 
 	if not _zzz_items.is_empty():
 		var write_idx: int = 0
@@ -396,13 +420,24 @@ func _process(delta: float) -> void:
 				write_idx += 1
 		if write_idx < _zzz_items.size():
 			_zzz_items.resize(write_idx)
-		dirty = true
+		passive_dirty = true
 
-	if dirty:
+	if fast_dirty:
+		_passive_redraw_accum = 0.0
 		_sync_sprite_pose()
 		if _needs_golden_shimmer() and _sprite_back != null and _sprite_back.visible:
 			_sprite_back.queue_redraw()
-		queue_redraw()
+		if _needs_cat_view_pose_redraw() or not _zzz_items.is_empty() or _needs_golden_shimmer():
+			queue_redraw()
+	elif passive_dirty:
+		_passive_redraw_accum += delta
+		if _passive_redraw_accum >= PASSIVE_REDRAW_INTERVAL_SEC or _zzz_items.is_empty():
+			_passive_redraw_accum = 0.0
+			_sync_sprite_pose()
+			if _needs_golden_shimmer() and _sprite_back != null and _sprite_back.visible:
+				_sprite_back.queue_redraw()
+			if not _zzz_items.is_empty() or _needs_golden_shimmer() or _needs_cat_view_pose_redraw():
+				queue_redraw()
 	_update_processing()
 
 
@@ -434,6 +469,7 @@ func set_state(s: State) -> void:
 	var prev_state: State = state
 	var prev_curl: float = _effective_curl()
 	state = s
+	badge_visual_changed.emit()
 
 	if state != State.WAITING:
 		_is_blinking = false
@@ -849,6 +885,7 @@ func _on_reaction_timeout() -> void:
 func _on_theme_changed(_is_night: bool) -> void:
 	_sync_night_yawn()
 	_sync_sprite_look()
+	badge_visual_changed.emit()
 	queue_redraw()
 
 
@@ -915,7 +952,8 @@ func _night_rest_droop(look_amt: float, stretch_amt: float) -> bool:
 func _on_blink_timeout() -> void:
 	if _is_blinking:
 		_is_blinking = false
-		queue_redraw()
+		if not _sprite_active():
+			queue_redraw()
 		_schedule_next_blink(false)
 		return
 
@@ -927,7 +965,8 @@ func _on_blink_timeout() -> void:
 		and not _should_reduce_motion()
 	):
 		_is_blinking = true
-		queue_redraw()
+		if not _sprite_active():
+			queue_redraw()
 		if _blink_timer != null:
 			# Night: a slow, heavy-lidded blink that rests half-closed a little longer.
 			_blink_timer.start(NIGHT_BLINK_DURATION_SEC if _is_night_mode() else BLINK_DURATION_SEC)
@@ -1199,7 +1238,7 @@ func _draw() -> void:
 	elif cat.kind == CatDataScript.Kind.MIRROR and pair_color.a > 0.01:
 		_draw_mirror_sparkle(cx, top_y, s, outline, lw)
 
-	if show_badge:
+	if show_badge and not defer_badge_to_board:
 		var badge_half_w: float = _draw_badge(cx, top_y, s, outline, lw)
 		_draw_kind_badge(cx, top_y, s, badge_half_w, outline, lw)
 	if state == State.SLEEPING:
@@ -3259,6 +3298,199 @@ func _badge_label() -> String:
 	return str(cat.number)
 
 
+func _needs_cat_view_pose_redraw() -> bool:
+	if not _sprite_active():
+		return true
+	if cat == null:
+		return false
+	if cat.kind == CatDataScript.Kind.TWIN and pair_color.a > 0.01:
+		return true
+	if signature_room >= 0 or not custom_look.is_empty():
+		return _sig_accessory() != SignatureCatsScript.ACCESSORY_NONE
+	return false
+
+
+## Returns pre-calculated badge layout data in this CatView's local coordinates so BoardView can
+## batch all cat badge discs (1-3 draw calls) and all digits (1 draw call) across the entire board.
+func compute_badge_draw_data() -> Dictionary:
+	if cat == null or not show_badge or silhouette:
+		return {}
+	var s: float = minf(size.x, size.y)
+	if s < 8.0:
+		return {}
+	var cx: float = size.x * 0.5
+	var top_y: float = (size.y - s) * 0.5
+	var badge_r: float = clampf(s * 0.16, 11.2, 20.5)
+	if AppSettingsScript.is_large_text():
+		badge_r = clampf(badge_r * 1.12, 12.5, 23.0)
+	var badge_c: Vector2 = Vector2(cx, top_y + maxf(s * 0.195, badge_r + 3.0))
+	var label: String = _badge_label()
+	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else UiTokens.font(&"display")
+	var is_pill: bool = label.length() > 1
+	var fill: Color = _badge_fill_color()
+	if cat.kind == CatDataScript.Kind.MYSTERY and label == "?":
+		fill = fill.lerp(Color("#DDD0F7"), 0.35)
+	var badge_kind: String = "cream"
+	if cat.kind == CatDataScript.Kind.MYSTERY and label == "?":
+		badge_kind = "mystery"
+	if badge_warn:
+		fill = Color("#FFC07A")
+		badge_kind = "orange"
+	var font_size: int = maxi(int(round(badge_r * 1.40)), 12)
+	var text_size: Vector2 = Vector2.ZERO
+	var pill_h: float = badge_r * 2.0
+	var pill_w: float = pill_h
+	var pill_rect: Rect2 = Rect2()
+	if is_pill:
+		var scale_factor: float = 1.06 if label.length() <= 3 else 0.94
+		font_size = maxi(int(round(badge_r * scale_factor)), 10)
+		var pad_x: float = maxf(badge_r * 0.56, 6.0)
+		var max_pill_w: float = maxf(size.x - 6.0, pill_h)
+		if font != null:
+			text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+			while font_size > 9 and text_size.x + pad_x * 2.0 > max_pill_w:
+				font_size -= 1
+				text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+			pill_w = clampf(maxf(pill_h, text_size.x + pad_x * 2.0), pill_h, max_pill_w)
+		else:
+			pill_w = minf(pill_h * 1.55, max_pill_w)
+		pill_rect = Rect2(
+			Vector2(badge_c.x - pill_w * 0.5, badge_c.y - pill_h * 0.5),
+			Vector2(pill_w, pill_h)
+		)
+	elif font != null:
+		text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+	var ascent: float = font.get_ascent(font_size) if font != null else 0.0
+	var descent: float = font.get_descent(font_size) if font != null else 0.0
+	var text_pos: Vector2 = Vector2(
+		badge_c.x - text_size.x * 0.5,
+		badge_c.y + (ascent - descent) * 0.44
+	)
+	return {
+		"s": s,
+		"cx": cx,
+		"top_y": top_y,
+		"lw": clampf(s * 0.028, 1.5, 3.0),
+		"badge_r": badge_r,
+		"badge_c": badge_c,
+		"badge_kind": badge_kind,
+		"badge_half_w": pill_w * 0.5,
+		"is_pill": is_pill,
+		"pill_rect": pill_rect,
+		"fill": fill,
+		"label": label,
+		"font": font,
+		"font_size": font_size,
+		"text_pos": text_pos,
+		"outline": _outline_color(),
+	}
+
+
+func draw_kind_badge_to(ci: CanvasItem, offset: Vector2, data: Dictionary) -> void:
+	if ci == null or cat == null or cat.kind == CatDataScript.Kind.NORMAL or cat.kind == CatDataScript.Kind.MYSTERY:
+		return
+	var s: float = float(data["s"])
+	var cx: float = float(data["cx"]) + offset.x
+	var top_y: float = float(data["top_y"]) + offset.y
+	var badge_half_w: float = float(data["badge_half_w"])
+	var outline: Color = data["outline"] as Color
+	var lw: float = float(data["lw"])
+	var badge_r: float = clampf(s * 0.16, 11.2, 20.5)
+	var mini_r: float = clampf(s * 0.10, 7.0, 12.8)
+	var badge_y: float = top_y + maxf(s * 0.195, badge_r + 3.0)
+	var gap: float = maxf(s * 0.024, 1.5)
+	var mini_x: float = cx - badge_half_w - mini_r - gap
+	mini_x = maxf(mini_x, offset.x + mini_r + 3.0)
+	var c: Vector2 = Vector2(mini_x, badge_y)
+
+	var fill: Color = _badge_fill_color()
+	ci.draw_circle(c + Vector2(0.0, 1.0), mini_r, Color(outline.r, outline.g, outline.b, 0.16))
+	ci.draw_circle(c, mini_r, fill)
+	var has_pair_ring: bool = (
+		pair_color.a > 0.01
+		and (cat.kind == CatDataScript.Kind.KITTEN or cat.kind == CatDataScript.Kind.MOTHER)
+	)
+	if has_pair_ring:
+		var ring_col: Color = _pair_draw_color()
+		ci.draw_arc(c, mini_r, 0.0, TAU, 24, outline, maxf(lw * 1.10, 2.0), true)
+		ci.draw_arc(c, mini_r - maxf(lw * 0.24, 0.45), 0.0, TAU, 24, ring_col, maxf(lw * 1.02, 1.8), true)
+	else:
+		ci.draw_arc(c, mini_r, 0.0, TAU, 24, outline, maxf(lw * 0.8, 1.3), true)
+
+	var icon_r: float = mini_r * 0.54
+	var icon_lw: float = maxf(lw * 0.85, 1.4)
+	match cat.kind:
+		CatDataScript.Kind.BOX:
+			var sq_half: float = icon_r * 0.82
+			var sq: Rect2 = Rect2(c - Vector2(sq_half, sq_half), Vector2(sq_half * 2.0, sq_half * 2.0))
+			ci.draw_rect(sq, outline, false, icon_lw, true)
+		CatDataScript.Kind.LONG:
+			var lx: float = c.x - icon_r * 1.05
+			var rx_p: float = c.x + icon_r * 1.05
+			var head: float = icon_r * 0.55
+			ci.draw_line(Vector2(lx, c.y), Vector2(rx_p, c.y), outline, icon_lw, true)
+			ci.draw_polyline(PackedVector2Array([
+				Vector2(lx + head, c.y - head * 0.75),
+				Vector2(lx, c.y),
+				Vector2(lx + head, c.y + head * 0.75),
+			]), outline, icon_lw, true)
+			ci.draw_polyline(PackedVector2Array([
+				Vector2(rx_p - head, c.y - head * 0.75),
+				Vector2(rx_p, c.y),
+				Vector2(rx_p - head, c.y + head * 0.75),
+			]), outline, icon_lw, true)
+		CatDataScript.Kind.GRUMPY:
+			var bolt: PackedVector2Array = PackedVector2Array([
+				c + Vector2(icon_r * 0.25, -icon_r * 1.05),
+				c + Vector2(-icon_r * 0.55, icon_r * 0.08),
+				c + Vector2(icon_r * 0.12, icon_r * 0.08),
+				c + Vector2(-icon_r * 0.25, icon_r * 1.05),
+			])
+			ci.draw_polyline(bolt, outline, icon_lw, true)
+		CatDataScript.Kind.SOCIAL:
+			var pts: PackedVector2Array = PackedVector2Array()
+			var r_h: float = icon_r * 1.05
+			for i: int in range(16):
+				var t: float = float(i) / 16.0 * TAU
+				var hx: float = 16.0 * pow(sin(t), 3.0)
+				var hy: float = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
+				pts.append(c + Vector2(hx, hy) * (r_h / 16.0))
+			ci.draw_colored_polygon(pts, Color("#E4788A"))
+		CatDataScript.Kind.TWIN:
+			var tr_r: float = icon_r * 0.56
+			ci.draw_arc(c + Vector2(-tr_r * 0.7, 0.0), tr_r, 0.0, TAU, 16, outline, icon_lw, true)
+			ci.draw_arc(c + Vector2(tr_r * 0.7, 0.0), tr_r, 0.0, TAU, 16, outline, icon_lw, true)
+		CatDataScript.Kind.KITTEN, CatDataScript.Kind.MOTHER:
+			var paw_col: Color = _pair_draw_color().darkened(0.08) if pair_color.a > 0.01 else outline
+			var paw_scale: float = 0.92 if cat.kind == CatDataScript.Kind.KITTEN else 1.08
+			var pr: float = icon_r * paw_scale
+			ci.draw_circle(c + Vector2(0.0, pr * 0.35), pr * 0.44, paw_col)
+			ci.draw_circle(c + Vector2(-pr * 0.55, -pr * 0.25), pr * 0.24, paw_col)
+			ci.draw_circle(c + Vector2(0.0, -pr * 0.52), pr * 0.24, paw_col)
+			ci.draw_circle(c + Vector2(pr * 0.55, -pr * 0.25), pr * 0.24, paw_col)
+		CatDataScript.Kind.WINDOW:
+			ci.draw_circle(c, icon_r * 0.38, outline)
+			for i: int in range(8):
+				var ang: float = float(i) * (TAU / 8.0)
+				var dir: Vector2 = Vector2(cos(ang), sin(ang))
+				ci.draw_line(c + dir * (icon_r * 0.66), c + dir * (icon_r * 1.08), outline, maxf(icon_lw * 0.72, 1.1), true)
+		CatDataScript.Kind.SLEEPY:
+			ci.draw_circle(c, icon_r * 0.86, outline)
+			ci.draw_circle(c + Vector2(icon_r * 0.40, -icon_r * 0.14), icon_r * 0.72, fill)
+		CatDataScript.Kind.MIRROR:
+			ci.draw_line(c + Vector2(0.0, -icon_r), c + Vector2(0.0, icon_r), outline, icon_lw, true)
+			ci.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-icon_r * 0.28, -icon_r * 0.55),
+				c + Vector2(-icon_r * 0.95, 0.0),
+				c + Vector2(-icon_r * 0.28, icon_r * 0.55),
+			]), outline)
+			ci.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(icon_r * 0.28, -icon_r * 0.55),
+				c + Vector2(icon_r * 0.95, 0.0),
+				c + Vector2(icon_r * 0.28, icon_r * 0.55),
+			]), outline)
+
+
 func _draw_badge(
 	cx: float,
 	top_y: float,
@@ -3271,7 +3503,8 @@ func _draw_badge(
 		badge_r = clampf(badge_r * 1.12, 12.5, 23.0)
 	var badge_c: Vector2 = Vector2(cx, top_y + maxf(s * 0.195, badge_r + 3.0))
 	var label: String = _badge_label()
-	var font: Font = AppSettingsScript.dyslexia_variation() if AppSettingsScript.is_dyslexia_font() else ThemeDB.fallback_font
+	var use_dyslexia: bool = AppSettingsScript.is_dyslexia_font()
+	var font: Font = AppSettingsScript.dyslexia_variation() if use_dyslexia else UiTokens.font(&"display")
 	var is_pill: bool = label.length() > 1
 
 	var fill: Color = _badge_fill_color()
@@ -3339,8 +3572,8 @@ func _draw_badge(
 			badge_c.x - text_size.x * 0.5,
 			badge_c.y + (ascent - descent) * 0.44
 		)
-		# Subtle 1 px same-color stroke makes digits look warm and bold at small cell sizes.
-		draw_string_outline(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 1, outline)
+		if use_dyslexia:
+			draw_string_outline(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, 1, outline)
 		draw_string(font, text_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, outline)
 
 	return pill_w * 0.5
@@ -3469,10 +3702,13 @@ func _draw_sleep_z(cx: float, top_y: float, s: float, outline: Color) -> void:
 
 
 func _draw_rising_zzz(cx: float, top_y: float, s: float, outline: Color) -> void:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = UiTokens.font(&"bold")
 	if font == null:
 		return
 	var halo_base: Color = _badge_fill_color()
+	# Fixed base font_size scaled via GPU transform avoids FreeType glyph-atlas thrashing across sizes 9..26!
+	var base_font_size: int = clampi(int(round(s * 0.18)), 10, 22)
+	var outline_px: int = clampi(int(round(float(base_font_size) * 0.24)), 2, 4)
 	for item: _ZzzItem in _zzz_items:
 		var u: float = clampf(item.age / maxf(item.lifetime, 0.01), 0.0, 1.0)
 		var alpha: float = 1.0
@@ -3488,16 +3724,14 @@ func _draw_rising_zzz(cx: float, top_y: float, s: float, outline: Color) -> void
 		var sway: float = sin(u * TAU * item.sway_freq + item.sway_phase) * item.sway_amp_frac
 		var px: float = cx + s * (item.start_x_frac + item.drift_x_frac * u + sway)
 		var py: float = top_y + s * (item.start_y_frac - item.rise_y_frac * rise_u)
-
 		var grow: float = lerpf(0.78, 1.15, u) * item.size_scale
-		var font_size: int = clampi(int(round(s * 0.18 * grow)), 9, 26)
-		var outline_px: int = clampi(int(round(float(font_size) * 0.24)), 2, 4)
 
 		var halo_col: Color = Color(halo_base.r, halo_base.g, halo_base.b, alpha * 0.88)
 		var text_col: Color = Color(outline.r, outline.g, outline.b, alpha * 0.95)
-		var pos: Vector2 = Vector2(px, py)
-		draw_string_outline(font, pos, item.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, outline_px, halo_col)
-		draw_string(font, pos, item.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, text_col)
+		draw_set_transform(Vector2(px, py), 0.0, Vector2(grow, grow))
+		draw_string_outline(font, Vector2.ZERO, item.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, base_font_size, outline_px, halo_col)
+		draw_string(font, Vector2.ZERO, item.glyph, HORIZONTAL_ALIGNMENT_LEFT, -1.0, base_font_size, text_col)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_heart_icon(center: Vector2, r: float, col: Color) -> void:

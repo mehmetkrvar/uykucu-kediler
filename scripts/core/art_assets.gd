@@ -12,6 +12,33 @@ static var _style_cache: Dictionary = {}
 static var _sized_cache: Dictionary = {}
 static var _font_cache: Dictionary = {}
 
+const _STYLE_CACHE_MAX: int = 160
+const _SIZED_CACHE_MAX: int = 160
+const _TRANSIENT_PREFIXES: PackedStringArray = [
+	"rooms/",
+	"screens/",
+	"cat_house/",
+	"cats/album/",
+]
+
+
+## Releases strong references to large scene-specific textures (rooms, splash screens, cat house,
+## 40 album portraits) on scene changes so Godot can free unused VRAM on mobile devices.
+static func trim_transient_caches() -> void:
+	var to_drop: Array[String] = []
+	for k_v: Variant in _tex_cache.keys():
+		var k: String = str(k_v)
+		for pref: String in _TRANSIENT_PREFIXES:
+			if k.begins_with(pref):
+				to_drop.append(k)
+				break
+	for k: String in to_drop:
+		_tex_cache.erase(k)
+	if _style_cache.size() > _STYLE_CACHE_MAX:
+		_style_cache.clear()
+	if _sized_cache.size() > _SIZED_CACHE_MAX:
+		_sized_cache.clear()
+
 
 static func tex(rel_path: String) -> Texture2D:
 	if _tex_cache.has(rel_path):
@@ -320,6 +347,8 @@ static func nine_patch_style(
 	sb.axis_stretch_horizontal = mode
 	sb.axis_stretch_vertical = mode
 	sb.modulate_color = modulate
+	if _style_cache.size() >= _STYLE_CACHE_MAX:
+		_style_cache.clear()
 	_style_cache[key] = sb
 	return sb
 
@@ -362,6 +391,8 @@ static func sized_texture(texture: Texture2D, max_px: int, fit_height: bool = fa
 	var nh: int = maxi(1, roundi(float(h) * sc))
 	img.resize(nw, nh, Image.INTERPOLATE_LANCZOS)
 	var out: ImageTexture = ImageTexture.create_from_image(img)
+	if _sized_cache.size() >= _SIZED_CACHE_MAX:
+		_sized_cache.clear()
 	_sized_cache[key] = out
 	return out
 

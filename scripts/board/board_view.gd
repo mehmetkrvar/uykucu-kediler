@@ -52,6 +52,7 @@ const TEAPOT_STEAM_OFFSETS: Array[Vector2] = [
 const TEAPOT_STEAM_PHASES: Array[float] = [0.0, 0.46, 0.24]
 const TEAPOT_STEAM_RISES: Array[float] = [0.62, 0.56, 0.46]
 const TEAPOT_STEAM_SCALES: Array[float] = [1.0, 0.88, 0.78]
+const AMBIENT_REDRAW_INTERVAL_SEC: float = 1.0 / 24.0
 const MIRROR_DOT_SPACING: float = 11.0
 const MIRROR_SPARKLE_CYCLE_SEC: float = 5.4
 const MIRROR_SPARKLE_COUNT: int = 5
@@ -123,7 +124,7 @@ var preview_rect: Rect2i = Rect2i():
 	set(value):
 		if preview_rect != value:
 			preview_rect = value
-			queue_redraw()
+			_request_overlay_redraw()
 var _preview_status: int = DragLogicScript.Status.OK
 var preview_status: int:
 	get:
@@ -131,7 +132,7 @@ var preview_status: int:
 	set(value):
 		if _preview_status != value:
 			_preview_status = value
-			queue_redraw()
+			_request_overlay_redraw()
 var preview_valid: bool:
 	get:
 		return _preview_status != DragLogicScript.Status.BLOCKED
@@ -139,7 +140,7 @@ var preview_valid: bool:
 		var mapped: int = DragLogicScript.Status.OK if value else DragLogicScript.Status.BLOCKED
 		if _preview_status != mapped:
 			_preview_status = mapped
-			queue_redraw()
+			_request_overlay_redraw()
 var hint_rect: Rect2i = Rect2i():
 	set(value):
 		if hint_rect != value:
@@ -147,7 +148,7 @@ var hint_rect: Rect2i = Rect2i():
 			if _has_hint_rect():
 				_hint_pulse_time = 0.0
 			_sync_processing()
-			_request_redraw()
+			_request_overlay_redraw()
 var hint_cat: Vector2i = Vector2i(-1, -1):
 	set(value):
 		if hint_cat != value:
@@ -155,12 +156,13 @@ var hint_cat: Vector2i = Vector2i(-1, -1):
 			if _has_hint_cat():
 				_hint_pulse_time = 0.0
 			_sync_processing()
-			_request_redraw()
+			_request_overlay_redraw()
 var show_mistakes: bool = false:
 	set(value):
 		if show_mistakes != value:
 			show_mistakes = value
 			_refresh_mistakes()
+			_blankets_dirty = true
 			_request_redraw()
 var sure_glow: bool = false:
 	set(value):
@@ -177,6 +179,7 @@ var room_index: int = 0:
 	set(value):
 		if room_index != value:
 			room_index = value
+			_floor_mesh_dirty = true
 			_rebuild_steam_sources()
 			_sync_room_effects(true)
 			_sync_processing()
@@ -186,7 +189,7 @@ var focused_cell: Vector2i = Vector2i(-1, -1):
 	set(value):
 		if focused_cell != value:
 			focused_cell = value
-			_request_redraw()
+			_request_overlay_redraw()
 
 var _cat_views: Dictionary[Vector2i, CatViewScript] = {}
 var _known_blankets: Array[BlanketScript] = []
@@ -208,17 +211,37 @@ var _base_candidates_built: bool = false
 var _sure_glow_cats: Dictionary[Vector2i, bool] = {}
 var _sure_glow_dirty: bool = true
 var _sure_glow_recompute_count: int = 0
+var _overlay_layer: Control = null
+var _badges_layer: Control = null
 var _room_effects: RoomEffectsScript = null
 var _fx_effect: StringName = &""
 var _fx_rect: Rect2 = Rect2()
 var _fx_cell_size: float = 0.0
 var _camera_tween: Tween = null
 var _camera_active: bool = false
+var _floor_mesh: ArrayMesh = null
+var _floor_mesh_dirty: bool = true
+var _grid_lines: PackedVector2Array = PackedVector2Array()
+var _grid_lines_dirty: bool = true
+var _has_void_cached: bool = false
+var _void_cache_dirty: bool = true
+var _blanket_verdicts: Dictionary[int, int] = {}
+var _static_blanket_meshes: Dictionary = {}
+var _blankets_dirty: bool = true
+var _ambient_redraw_accum: float = 0.0
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	set_process(false)
+	# Lightweight overlay layer for fast-changing visuals (drag preview, steam, mirror axis, hints,
+	# puffs, invalid flashes, focus) so dragging & steam never rebuild the floor/grid/blankets!
+	_overlay_layer = Control.new()
+	_overlay_layer.name = "BoardOverlay"
+	_overlay_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay_layer.draw.connect(_on_overlay_draw)
+	add_child(_overlay_layer)
 	# Day 16: ambient room effect layer, added before CatView children so it draws above the board's
 	# own drawing and below every CatView.
 	_room_effects = RoomEffectsScript.new()
@@ -226,6 +249,13 @@ func _init() -> void:
 	_room_effects.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_room_effects)
 	_room_effects.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Batched cat-badge layer rendered strictly after all CatViews (still z_index=0 so popups/loupe stay above).
+	_badges_layer = Control.new()
+	_badges_layer.name = "BoardBadges"
+	_badges_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_badges_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_badges_layer.draw.connect(_on_badges_draw)
+	add_child(_badges_layer)
 
 
 func _ready() -> void:
@@ -263,47 +293,73 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	var dt: float = maxf(delta, 0.0)
+	var base_dirty: bool = false
+	var overlay_fast_dirty: bool = false
 
-	var expired_place_ids: Array[int] = []
-	for bid: int in _place_anims.keys():
-		var anim: _PlaceAnim = _place_anims[bid]
-		anim.elapsed += dt
-		if anim.elapsed >= anim.duration:
-			expired_place_ids.append(bid)
-	for bid: int in expired_place_ids:
-		_place_anims.erase(bid)
+	if not _place_anims.is_empty():
+		base_dirty = true
+		var expired_place_ids: Array[int] = []
+		for bid: int in _place_anims.keys():
+			var anim: _PlaceAnim = _place_anims[bid]
+			anim.elapsed += dt
+			if anim.elapsed >= anim.duration:
+				expired_place_ids.append(bid)
+		for bid: int in expired_place_ids:
+			_place_anims.erase(bid)
+			_blankets_dirty = true
 
-	for i: int in range(_remove_ghosts.size() - 1, -1, -1):
-		var ghost: _RemoveGhost = _remove_ghosts[i]
-		ghost.elapsed += dt
-		if ghost.elapsed >= ghost.duration:
-			_remove_ghosts.remove_at(i)
+	if not _remove_ghosts.is_empty():
+		base_dirty = true
+		overlay_fast_dirty = true
+		for i: int in range(_remove_ghosts.size() - 1, -1, -1):
+			var ghost: _RemoveGhost = _remove_ghosts[i]
+			ghost.elapsed += dt
+			if ghost.elapsed >= ghost.duration:
+				_remove_ghosts.remove_at(i)
 
-	for i: int in range(_invalid_flashes.size() - 1, -1, -1):
-		var flash: _InvalidFlash = _invalid_flashes[i]
-		flash.elapsed += dt
-		if flash.elapsed >= flash.duration:
-			_invalid_flashes.remove_at(i)
+	if not _invalid_flashes.is_empty():
+		overlay_fast_dirty = true
+		for i: int in range(_invalid_flashes.size() - 1, -1, -1):
+			var flash: _InvalidFlash = _invalid_flashes[i]
+			flash.elapsed += dt
+			if flash.elapsed >= flash.duration:
+				_invalid_flashes.remove_at(i)
 
-	var expired_wiggles: Array[Vector2i] = []
-	for cell: Vector2i in _obstacle_wiggles.keys():
-		var wiggle: _ObstacleWiggle = _obstacle_wiggles[cell]
-		wiggle.elapsed += dt
-		if wiggle.elapsed >= wiggle.duration:
-			expired_wiggles.append(cell)
-	for cell: Vector2i in expired_wiggles:
-		_obstacle_wiggles.erase(cell)
+	if not _obstacle_wiggles.is_empty():
+		base_dirty = true
+		var expired_wiggles: Array[Vector2i] = []
+		for cell: Vector2i in _obstacle_wiggles.keys():
+			var wiggle: _ObstacleWiggle = _obstacle_wiggles[cell]
+			wiggle.elapsed += dt
+			if wiggle.elapsed >= wiggle.duration:
+				expired_wiggles.append(cell)
+		for cell: Vector2i in expired_wiggles:
+			_obstacle_wiggles.erase(cell)
 
+	var ambient_active: bool = false
 	if _is_hint_pulsing():
 		_hint_pulse_time += dt
+		ambient_active = true
 
 	if is_effect_running():
 		_effect_time += dt
+		ambient_active = true
 
 	if _is_mirror_shimmer_running():
 		_mirror_axis_time += dt
+		ambient_active = true
 
-	_request_redraw()
+	if base_dirty:
+		_request_redraw()
+		_ambient_redraw_accum = 0.0
+	elif overlay_fast_dirty:
+		_request_overlay_redraw()
+		_ambient_redraw_accum = 0.0
+	elif ambient_active:
+		_ambient_redraw_accum += dt
+		if _ambient_redraw_accum >= AMBIENT_REDRAW_INTERVAL_SEC:
+			_ambient_redraw_accum = 0.0
+			_request_overlay_redraw()
 	_sync_processing()
 
 
@@ -333,6 +389,13 @@ func set_board(s: BoardStateScript) -> void:
 	_base_candidates_built = false
 	_sure_glow_cats.clear()
 	_sure_glow_dirty = true
+	_floor_mesh = null
+	_floor_mesh_dirty = true
+	_grid_lines_dirty = true
+	_void_cache_dirty = true
+	_blanket_verdicts.clear()
+	_static_blanket_meshes.clear()
+	_blankets_dirty = true
 
 	state = s
 	if state == null or state.level == null:
@@ -340,10 +403,13 @@ func set_board(s: BoardStateScript) -> void:
 		layout = null
 		_sync_room_effects(true)
 		_sync_processing()
-		queue_redraw()
+		if _badges_layer != null:
+			_badges_layer.queue_redraw()
+		_request_redraw()
 		return
 
 	_snapshot_blankets()
+	_refresh_blanket_verdicts()
 	for b: BlanketScript in state.blankets:
 		if b != null:
 			_blanket_placed_ms[b.get_instance_id()] = -1
@@ -351,16 +417,26 @@ func set_board(s: BoardStateScript) -> void:
 	if not state.changed.is_connected(_on_state_changed):
 		state.changed.connect(_on_state_changed)
 
+	if _overlay_layer != null and _overlay_layer.get_parent() == self:
+		move_child(_overlay_layer, 0)
 	if _room_effects != null and _room_effects.get_parent() == self:
-		move_child(_room_effects, 0)
+		move_child(_room_effects, 1 if (_overlay_layer != null and _overlay_layer.get_parent() == self) else 0)
 
 	for cat_data: CatDataScript in state.level.cats:
 		var cv: CatViewScript = CatViewScript.new()
 		cv.name = "Cat_%d_%d" % [cat_data.pos.x, cat_data.pos.y]
+		cv.defer_badge_to_board = true
+		cv.badge_visual_changed.connect(_on_cat_badge_changed)
 		cv.setup(cat_data)
+		var sp: CatSpriteView = cv.sprite_view()
+		if sp != null:
+			sp.enable_shared_material()
 		_apply_cat_view_accents(cv, cat_data, state.level)
 		add_child(cv)
 		_cat_views[cat_data.pos] = cv
+
+	if _badges_layer != null and _badges_layer.get_parent() == self:
+		move_child(_badges_layer, get_child_count() - 1)
 
 	_has_mirror_axis = _detect_mirror_axis()
 	_rebuild_steam_sources()
@@ -477,7 +553,7 @@ func flash_invalid(r: Rect2i) -> void:
 			existing.elapsed = 0.0
 			existing.duration = INVALID_FLASH_SEC
 			_sync_processing()
-			queue_redraw()
+			_request_overlay_redraw()
 			return
 	var flash: _InvalidFlash = _InvalidFlash.new()
 	flash.rect = r
@@ -485,7 +561,7 @@ func flash_invalid(r: Rect2i) -> void:
 	flash.duration = INVALID_FLASH_SEC
 	_invalid_flashes.append(flash)
 	_sync_processing()
-	queue_redraw()
+	_request_overlay_redraw()
 
 
 func play_wave(order: Array[Rect2i], step: float = 0.06) -> void:
@@ -512,6 +588,7 @@ func play_wave(order: Array[Rect2i], step: float = 0.06) -> void:
 			wave_idx += 1
 			break
 	if wave_idx > 0:
+		_blankets_dirty = true
 		_sync_processing()
 		_request_redraw()
 
@@ -636,13 +713,15 @@ func _on_state_changed() -> void:
 		_place_anims[add_id] = anim
 
 	_snapshot_blankets()
+	_refresh_blanket_verdicts()
+	_blankets_dirty = true
 	_refresh_mistakes()
 	if sure_glow:
 		_recompute_sure_glow()
 	else:
 		_sure_glow_dirty = true
 	_sync_processing()
-	queue_redraw()
+	_request_redraw()
 
 
 func _has_hint_rect() -> bool:
@@ -704,6 +783,25 @@ func _on_mistake_timer_timeout() -> void:
 func _request_redraw() -> void:
 	_redraw_requests += 1
 	queue_redraw()
+	if _overlay_layer != null:
+		_overlay_layer.queue_redraw()
+
+
+func _request_overlay_redraw() -> void:
+	_redraw_requests += 1
+	if _overlay_layer != null:
+		_overlay_layer.queue_redraw()
+	else:
+		queue_redraw()
+
+
+func _refresh_blanket_verdicts() -> void:
+	_blanket_verdicts.clear()
+	if state == null:
+		return
+	for b: BlanketScript in state.blankets:
+		if b != null:
+			_blanket_verdicts[b.get_instance_id()] = RuleCheckerScript.blanket_verdict(state, b)
 
 
 func _ensure_base_candidates() -> void:
@@ -889,9 +987,17 @@ func _should_reduce_motion() -> bool:
 	return false
 
 
+func refresh_badges() -> void:
+	if _badges_layer != null:
+		_badges_layer.queue_redraw()
+
+
 func _on_theme_changed(_is_night: bool) -> void:
+	_blankets_dirty = true
 	_sync_room_effects(true)
-	queue_redraw()
+	if _badges_layer != null:
+		_badges_layer.queue_redraw()
+	_request_redraw()
 
 
 ## Passes the room's ambient effect, the board rect and the cell size to the RoomEffects layer.
@@ -924,10 +1030,18 @@ func _recompute_layout(force_effects: bool = false) -> void:
 	)
 	var available: Rect2 = Rect2(Vector2(INNER_PADDING, INNER_PADDING), avail_size)
 	layout = BoardLayoutScript.fit(Vector2i(state.level.width, state.level.height), available)
+	_floor_mesh_dirty = true
+	_grid_lines_dirty = true
+	_blankets_dirty = true
 	_position_cat_views()
 	_sync_room_effects(force_effects)
 	layout_changed.emit()
-	queue_redraw()
+	_request_redraw()
+
+
+func _on_cat_badge_changed() -> void:
+	if _badges_layer != null:
+		_badges_layer.queue_redraw()
 
 
 func _position_cat_views() -> void:
@@ -940,6 +1054,8 @@ func _position_cat_views() -> void:
 			cv.position = r.position
 			cv.size = r.size
 			cv.queue_redraw()
+	if _badges_layer != null:
+		_badges_layer.queue_redraw()
 
 
 func _get_palette() -> Node:
@@ -999,24 +1115,103 @@ func _draw() -> void:
 
 	_draw_floor(level, grid_col, outline, is_night)
 	_draw_grid_lines(level, text_col, is_night)
-	_draw_mirror_axis(level, is_night)
 	_draw_obstacles(level, outline, is_night)
-	_draw_steam(is_night)
 	_draw_remove_ghost_bodies(outline, text_col, is_night)
 	_draw_blankets(outline, text_col, is_night)
 	_draw_sure_glow(is_night)
-	_draw_hint_rect(is_night)
-	_draw_hint_cat(is_night)
-	_draw_remove_ghost_puffs(is_night)
-	_draw_preview(is_night)
-	_draw_invalid_flashes(is_night)
-	_draw_focused_cell(is_night)
+
+
+func _on_overlay_draw() -> void:
+	if _overlay_layer == null or state == null or state.level == null or layout == null or layout.cell_size <= 0.0:
+		return
+	var ci: CanvasItem = _overlay_layer
+	var level: LevelDataScript = state.level
+	var is_night: bool = _is_night_mode()
+	_draw_mirror_axis(ci, level, is_night)
+	_draw_steam(ci, is_night)
+	_draw_hint_rect(ci, is_night)
+	_draw_hint_cat(ci, is_night)
+	_draw_remove_ghost_puffs(ci, is_night)
+	_draw_preview(ci, is_night)
+	_draw_invalid_flashes(ci, is_night)
+	_draw_focused_cell(ci, is_night)
+
+
+func _on_badges_draw() -> void:
+	if _badges_layer == null or _cat_views.is_empty():
+		return
+	var ci: CanvasItem = _badges_layer
+	var items: Array[Dictionary] = []
+	for pos: Vector2i in _cat_views.keys():
+		var cv: CatViewScript = _cat_views[pos]
+		if not is_instance_valid(cv) or not cv.visible:
+			continue
+		var info: Dictionary = cv.compute_badge_draw_data()
+		if info.is_empty():
+			continue
+		info["cv"] = cv
+		info["offset"] = cv.position
+		items.append(info)
+	if items.is_empty():
+		return
+
+	# Pass 1: all badge discs grouped by texture kind ("cream", "mystery", "orange") -> 1-3 draw calls total!
+	for kind_key: String in ["cream", "mystery", "orange"]:
+		for info: Dictionary in items:
+			if str(info["badge_kind"]) != kind_key:
+				continue
+			var off: Vector2 = info["offset"] as Vector2
+			var badge_r: float = float(info["badge_r"])
+			var badge_c: Vector2 = (info["badge_c"] as Vector2) + off
+			var is_pill: bool = bool(info["is_pill"])
+			if is_pill:
+				var pr: Rect2 = info["pill_rect"] as Rect2
+				pr.position += off
+				if not BoardDecorScript.draw_badge_pill(ci, kind_key, pr):
+					var outline: Color = info["outline"] as Color
+					var fill: Color = info["fill"] as Color
+					var lw: float = float(info["lw"])
+					var pts: PackedVector2Array = _rounded_rect_points(pr, badge_r, badge_r, badge_r, badge_r)
+					ci.draw_colored_polygon(pts, fill)
+					ci.draw_polyline(_close_polyline(pts), outline, lw, true)
+			else:
+				if not BoardDecorScript.draw_badge_disc(ci, kind_key, badge_c, badge_r):
+					var outline: Color = info["outline"] as Color
+					var fill: Color = info["fill"] as Color
+					var lw: float = float(info["lw"])
+					ci.draw_circle(badge_c, badge_r, fill)
+					ci.draw_arc(badge_c, badge_r, 0.0, TAU, 24, outline, lw, true)
+
+	# Pass 2: all badge numbers together -> 1 batched font draw call for ALL cats!
+	var use_dyslexia: bool = AppSettings.is_dyslexia_font()
+	for info: Dictionary in items:
+		var label: String = str(info["label"])
+		var font: Font = info["font"] as Font
+		if font == null or label.is_empty():
+			continue
+		var off: Vector2 = info["offset"] as Vector2
+		var tpos: Vector2 = (info["text_pos"] as Vector2) + off
+		var fsz: int = int(info["font_size"])
+		var outline: Color = info["outline"] as Color
+		if use_dyslexia:
+			ci.draw_string_outline(font, tpos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsz, 1, outline)
+		ci.draw_string(font, tpos, label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsz, outline)
+
+	# Pass 3: special-kind mini badges (only non-normal/non-mystery cats).
+	for info: Dictionary in items:
+		var cv: CatViewScript = info["cv"] as CatViewScript
+		cv.draw_kind_badge_to(ci, info["offset"] as Vector2, info)
 
 
 func _has_void_cells(level: LevelDataScript) -> bool:
+	if not _void_cache_dirty:
+		return _has_void_cached
+	_void_cache_dirty = false
+	_has_void_cached = false
 	for y: int in range(level.height):
 		for x: int in range(level.width):
 			if level.cell(Vector2i(x, y)) == LevelDataScript.CELL_VOID:
+				_has_void_cached = true
 				return true
 	return false
 
@@ -1122,11 +1317,13 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 ## shaped board a shadow per cell. Night: the picture is multiplied by the room's night floor tint.
 func _draw_floor_picture(level: LevelDataScript, tex: Texture2D, outline: Color, radius: float, is_night: bool) -> void:
 	var tint: Color = BoardDecorScript.floor_night_tint(room_index) if is_night else Color.WHITE
-	var tile_spec: Vector3 = BoardDecorScript.floor_tile_spec(room_index)
 	var shadow_col: Color = Color(0.04, 0.02, 0.10, 0.34) if is_night else Color(outline.r, outline.g, outline.b, 0.16)
 	var frame_col: Color = Color("#1E1830") if is_night else outline
 	if high_contrast_grid:
 		frame_col = Color(0.95, 0.90, 0.83) if is_night else outline.darkened(0.2)
+	if _floor_mesh_dirty:
+		_floor_mesh = BoardDecorScript.build_floor_picture_mesh(level, layout, room_index, radius)
+		_floor_mesh_dirty = false
 	if not _has_void_cells(level):
 		var br: Rect2 = layout.board_rect()
 		var frame_w: float = clampf(layout.cell_size * 0.06, 3.0, 5.0)
@@ -1135,6 +1332,10 @@ func _draw_floor_picture(level: LevelDataScript, tex: Texture2D, outline: Color,
 		draw_colored_polygon(_rounded_rect_points(Rect2(fr.position + Vector2(0.0, 5.0), fr.size),
 			fr_rad, fr_rad, fr_rad, fr_rad), shadow_col)
 		draw_colored_polygon(_rounded_rect_points(fr, fr_rad, fr_rad, fr_rad, fr_rad), frame_col)
+	elif _floor_mesh != null:
+		# Reuse the batched floor mesh offset by (0, 4) so shaped boards render their drop shadow
+		# in 1 draw call instead of 100+ per-cell polygons.
+		draw_mesh(_floor_mesh, null, Transform2D(0.0, Vector2(0.0, 4.0)), shadow_col)
 	else:
 		for y: int in range(level.height):
 			for x: int in range(level.width):
@@ -1145,13 +1346,17 @@ func _draw_floor_picture(level: LevelDataScript, tex: Texture2D, outline: Color,
 				var scr: Vector4 = _cell_outer_radii(level, sp, radius)
 				draw_colored_polygon(_rounded_rect_points(Rect2(sr.position + Vector2(0.0, 4.0), sr.size),
 					scr.x, scr.y, scr.z, scr.w), shadow_col)
-	for y: int in range(level.height):
-		for x: int in range(level.width):
-			var p: Vector2i = Vector2i(x, y)
-			if level.cell(p) == LevelDataScript.CELL_VOID:
-				continue
-			BoardDecorScript.draw_floor_picture_cell(self, tex, layout.cell_rect(p), p, tile_spec,
-				_cell_outer_radii(level, p, radius), tint)
+	if _floor_mesh != null:
+		draw_mesh(_floor_mesh, tex, Transform2D.IDENTITY, tint)
+	else:
+		var tile_spec: Vector3 = BoardDecorScript.floor_tile_spec(room_index)
+		for y: int in range(level.height):
+			for x: int in range(level.width):
+				var p: Vector2i = Vector2i(x, y)
+				if level.cell(p) == LevelDataScript.CELL_VOID:
+					continue
+				BoardDecorScript.draw_floor_picture_cell(self, tex, layout.cell_rect(p), p, tile_spec,
+					_cell_outer_radii(level, p, radius), tint)
 
 
 ## Day 16: carpet / grass / knit / straw / tile / tatami texture on every non-void cell via BoardDecor.
@@ -1233,12 +1438,22 @@ func _draw_parquet_cell(
 	draw_line(Vector2(gx, gy), Vector2(gx + r.size.x * 0.34, gy), grain, 1.0, true)
 
 
-func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -> void:
-	var line_alpha: float = 0.56 if high_contrast_grid else (0.18 if is_night else 0.16)
-	var line_w: float = 2.4 if high_contrast_grid else 1.5
-	var line_col: Color = Color(text_col.r, text_col.g, text_col.b, line_alpha)
-
-	# Draw interior cell boundaries between pairs of non-void cells.
+func _rebuild_grid_lines(level: LevelDataScript) -> void:
+	_grid_lines = PackedVector2Array()
+	_grid_lines_dirty = false
+	if level == null or layout == null or layout.cell_size <= 0.0:
+		return
+	if not _has_void_cells(level):
+		var br: Rect2 = layout.board_rect()
+		for x: int in range(1, level.width):
+			var vx: float = layout.origin.x + float(x) * layout.cell_size
+			_grid_lines.append(Vector2(vx, br.position.y))
+			_grid_lines.append(Vector2(vx, br.end.y))
+		for y: int in range(1, level.height):
+			var hy: float = layout.origin.y + float(y) * layout.cell_size
+			_grid_lines.append(Vector2(br.position.x, hy))
+			_grid_lines.append(Vector2(br.end.x, hy))
+		return
 	for y: int in range(level.height):
 		for x: int in range(level.width):
 			var p: Vector2i = Vector2i(x, y)
@@ -1247,13 +1462,26 @@ func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -
 			var r: Rect2 = layout.cell_rect(p)
 			if x + 1 < level.width and level.cell(Vector2i(x + 1, y)) != LevelDataScript.CELL_VOID:
 				var vx: float = r.end.x
-				draw_line(Vector2(vx, r.position.y), Vector2(vx, r.end.y), line_col, line_w, true)
+				_grid_lines.append(Vector2(vx, r.position.y))
+				_grid_lines.append(Vector2(vx, r.end.y))
 			if y + 1 < level.height and level.cell(Vector2i(x, y + 1)) != LevelDataScript.CELL_VOID:
 				var hy: float = r.end.y
-				draw_line(Vector2(r.position.x, hy), Vector2(r.end.x, hy), line_col, line_w, true)
+				_grid_lines.append(Vector2(r.position.x, hy))
+				_grid_lines.append(Vector2(r.end.x, hy))
 
 
-func _draw_focused_cell(is_night: bool) -> void:
+func _draw_grid_lines(level: LevelDataScript, text_col: Color, is_night: bool) -> void:
+	if _grid_lines_dirty:
+		_rebuild_grid_lines(level)
+	if _grid_lines.size() < 2:
+		return
+	var line_alpha: float = 0.56 if high_contrast_grid else (0.18 if is_night else 0.16)
+	var line_w: float = 2.4 if high_contrast_grid else 1.5
+	var line_col: Color = Color(text_col.r, text_col.g, text_col.b, line_alpha)
+	draw_multiline(_grid_lines, line_col, line_w, false)
+
+
+func _draw_focused_cell(ci: CanvasItem, is_night: bool) -> void:
 	if state == null or state.level == null or layout == null:
 		return
 	if not state.level.in_bounds(focused_cell):
@@ -1263,8 +1491,8 @@ func _draw_focused_cell(is_night: bool) -> void:
 		return
 	var ring_col: Color = _lamp_color() if is_night else _palette_color("text", Color("#4A3B32"))
 	var halo_col: Color = Color(1.0, 1.0, 1.0, 0.78) if not is_night else Color(0.15, 0.12, 0.25, 0.78)
-	draw_rect(r.grow(1.5), halo_col, false, 5.5, true)
-	draw_rect(r, ring_col, false, 3.0, true)
+	ci.draw_rect(r.grow(1.5), halo_col, false, 5.5, true)
+	ci.draw_rect(r, ring_col, false, 3.0, true)
 
 
 func _axis_row_visible(level: LevelDataScript, row_y: int) -> bool:
@@ -1279,7 +1507,7 @@ func _axis_row_visible(level: LevelDataScript, row_y: int) -> bool:
 	)
 
 
-func _draw_mirror_axis(level: LevelDataScript, is_night: bool) -> void:
+func _draw_mirror_axis(ci: CanvasItem, level: LevelDataScript, is_night: bool) -> void:
 	if not _has_mirror_axis or level == null or layout == null or layout.cell_size <= 0.0:
 		return
 	var br: Rect2 = layout.board_rect()
@@ -1305,7 +1533,7 @@ func _draw_mirror_axis(level: LevelDataScript, is_night: bool) -> void:
 			continue
 		var seg_y0: float = layout.origin.y + float(row_y) * layout.cell_size
 		var seg_y1: float = seg_y0 + layout.cell_size
-		draw_line(Vector2(axis_x, seg_y0), Vector2(axis_x, seg_y1), glow_col, glow_w, true)
+		ci.draw_line(Vector2(axis_x, seg_y0), Vector2(axis_x, seg_y1), glow_col, glow_w, true)
 
 	# Faint dotted line along the board's vertical middle.
 	var y_start: float = br.position.y + 5.0
@@ -1319,8 +1547,8 @@ func _draw_mirror_axis(level: LevelDataScript, is_night: bool) -> void:
 			var halo_a: float = (0.20 if is_night else 0.18) * wave
 			var dot_a: float = (0.58 if is_night else 0.52) * wave
 			var pt: Vector2 = Vector2(axis_x, y_pos)
-			draw_circle(pt, dot_r + 1.5, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, halo_a))
-			draw_circle(pt, dot_r, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, dot_a))
+			ci.draw_circle(pt, dot_r + 1.5, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, halo_a))
+			ci.draw_circle(pt, dot_r, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, dot_a))
 		y_pos += MIRROR_DOT_SPACING
 
 	if reduced:
@@ -1344,74 +1572,81 @@ func _draw_mirror_axis(level: LevelDataScript, is_night: bool) -> void:
 		var weave_x: float = sin(u * TAU * 1.5 + float(i) * 2.1) * clampf(layout.cell_size * 0.032, 1.5, 3.2)
 		var sp_c: Vector2 = Vector2(axis_x + weave_x, sy)
 		var sp_r: float = clampf(layout.cell_size * 0.068, 3.8, 6.8) * lerpf(0.76, 1.12, twinkle)
-		draw_circle(sp_c, sp_r * 0.85, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, alpha * 0.30))
+		ci.draw_circle(sp_c, sp_r * 0.85, Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, alpha * 0.30))
 		_draw_mirror_sparkle_star(
+			ci,
 			sp_c,
 			sp_r,
 			sp_r * 0.32,
 			Color(shimmer_base.r, shimmer_base.g, shimmer_base.b, alpha)
 		)
-		draw_circle(sp_c, maxf(sp_r * 0.24, 1.1), Color(spark_core.r, spark_core.g, spark_core.b, alpha * 0.90))
+		ci.draw_circle(sp_c, maxf(sp_r * 0.24, 1.1), Color(spark_core.r, spark_core.g, spark_core.b, alpha * 0.90))
 
 
-func _draw_mirror_sparkle_star(center: Vector2, outer_r: float, inner_r: float, col: Color) -> void:
+func _draw_mirror_sparkle_star(ci: CanvasItem, center: Vector2, outer_r: float, inner_r: float, col: Color) -> void:
 	var pts: PackedVector2Array = PackedVector2Array()
 	pts.resize(8)
 	for i: int in range(8):
 		var ang: float = float(i) * (PI * 0.25) - PI * 0.5
 		var rad: float = outer_r if (i % 2 == 0) else inner_r
 		pts[i] = center + Vector2(cos(ang) * rad, sin(ang) * rad)
-	draw_colored_polygon(pts, col)
+	ci.draw_colored_polygon(pts, col)
 
 
 func _draw_obstacles(level: LevelDataScript, outline: Color, is_night: bool) -> void:
+	var obs_cells: Array[Vector2i] = []
 	for y: int in range(level.height):
 		for x: int in range(level.width):
 			var p: Vector2i = Vector2i(x, y)
-			if level.cell(p) != LevelDataScript.CELL_OBSTACLE:
-				continue
-			var cell_r: Rect2 = layout.cell_rect(p)
-			_draw_obstacle_tile_base(cell_r, outline, is_night)
-
-			var has_xform: bool = false
-			var flash_alpha: float = 0.0
-			if _obstacle_wiggles.has(p):
-				var wiggle: _ObstacleWiggle = _obstacle_wiggles[p]
-				var wt: float = clampf(wiggle.elapsed / maxf(wiggle.duration, 0.001), 0.0, 1.0)
-				if wiggle.reduce_motion:
-					flash_alpha = sin(wt * PI) * (1.0 - wt * 0.3) * (0.42 if is_night else 0.52)
-				else:
-					var s: float = minf(cell_r.size.x, cell_r.size.y)
-					var hop_norm: float = clampf(sin(wt * PI) * (1.0 - wt) * 1.72, 0.0, 1.0)
-					var hop_y: float = s * OBSTACLE_HOP_RATIO * hop_norm
-					var spring: float = clampf(
-						sin(wt * TAU * 2.0) * exp(-2.2 * wt) * (1.0 - wt) * 1.5,
-						-1.0,
-						1.0
-					)
-					var tilt_rad: float = spring * OBSTACLE_TILT_MAX_RAD * wiggle.tilt_sign
-					var pivot: Vector2 = Vector2(
-						cell_r.get_center().x,
-						cell_r.position.y + cell_r.size.y * 0.78
-					)
-					var xform_pos: Vector2 = pivot + Vector2(0.0, -hop_y) - pivot.rotated(tilt_rad)
-					draw_set_transform(xform_pos, tilt_rad, Vector2.ONE)
-					has_xform = true
-
-			var style: StringName = RoomThemeScript.obstacle_style_at(room_index, p)
-			var variant: int = BoardDecorScript.obstacle_variant(p)
-			# Art pack: the painted prop (wiggle transform above still applies); code drawing as fallback.
-			var flip: bool = BoardDecorScript.obstacle_flip(style, variant)
-			if BoardDecorScript.draw_obstacle_picture(self, style, cell_r, is_night, variant, flip):
-				pass
+			if level.cell(p) == LevelDataScript.CELL_OBSTACLE:
+				obs_cells.append(p)
+	if obs_cells.is_empty():
+		return
+	# Pass 1: draw every recessed obstacle tile base together so all white polygons batch into 1 draw call.
+	for p: Vector2i in obs_cells:
+		_draw_obstacle_tile_base(layout.cell_rect(p), outline, is_night)
+	# Pass 2: draw all obstacle pictures / wiggles / flashes.
+	for p: Vector2i in obs_cells:
+		var cell_r: Rect2 = layout.cell_rect(p)
+		var has_xform: bool = false
+		var flash_alpha: float = 0.0
+		if _obstacle_wiggles.has(p):
+			var wiggle: _ObstacleWiggle = _obstacle_wiggles[p]
+			var wt: float = clampf(wiggle.elapsed / maxf(wiggle.duration, 0.001), 0.0, 1.0)
+			if wiggle.reduce_motion:
+				flash_alpha = sin(wt * PI) * (1.0 - wt * 0.3) * (0.42 if is_night else 0.52)
 			else:
-				_draw_obstacle_code(style, cell_r, p, outline, is_night, variant)
+				var s: float = minf(cell_r.size.x, cell_r.size.y)
+				var hop_norm: float = clampf(sin(wt * PI) * (1.0 - wt) * 1.72, 0.0, 1.0)
+				var hop_y: float = s * OBSTACLE_HOP_RATIO * hop_norm
+				var spring: float = clampf(
+					sin(wt * TAU * 2.0) * exp(-2.2 * wt) * (1.0 - wt) * 1.5,
+					-1.0,
+					1.0
+				)
+				var tilt_rad: float = spring * OBSTACLE_TILT_MAX_RAD * wiggle.tilt_sign
+				var pivot: Vector2 = Vector2(
+					cell_r.get_center().x,
+					cell_r.position.y + cell_r.size.y * 0.78
+				)
+				var xform_pos: Vector2 = pivot + Vector2(0.0, -hop_y) - pivot.rotated(tilt_rad)
+				draw_set_transform(xform_pos, tilt_rad, Vector2.ONE)
+				has_xform = true
 
-			if has_xform:
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		var style: StringName = RoomThemeScript.obstacle_style_at(room_index, p)
+		var variant: int = BoardDecorScript.obstacle_variant(p)
+		# Art pack: the painted prop (wiggle transform above still applies); code drawing as fallback.
+		var flip: bool = BoardDecorScript.obstacle_flip(style, variant)
+		if BoardDecorScript.draw_obstacle_picture(self, style, cell_r, is_night, variant, flip):
+			pass
+		else:
+			_draw_obstacle_code(style, cell_r, p, outline, is_night, variant)
 
-			if flash_alpha > 0.004:
-				_draw_obstacle_flash(cell_r, flash_alpha, is_night)
+		if has_xform:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		if flash_alpha > 0.004:
+			_draw_obstacle_flash(cell_r, flash_alpha, is_night)
 
 
 ## The code-drawn obstacle (fallback when the painted prop picture is missing).
@@ -1868,7 +2103,7 @@ func _draw_cup(cell_r: Rect2, cell: Vector2i, outline: Color, is_night: bool) ->
 	draw_polyline(_close_polyline(rim_pts), outline, lw, true)
 
 
-func _draw_steam(is_night: bool) -> void:
+func _draw_steam(ci: CanvasItem, is_night: bool) -> void:
 	if _steam_sources.is_empty():
 		return
 	if RoomThemeScript.effect(room_index) != RoomThemeScript.EFFECT_STEAM:
@@ -1900,6 +2135,7 @@ func _draw_steam(is_night: bool) -> void:
 			var static_sway: float = s * (0.055 if src.is_teapot else 0.04)
 			var static_w: float = clampf(s * (0.032 if src.is_teapot else 0.025), 1.4, 3.6)
 			_draw_steam_wisp(
+				ci,
 				static_origin,
 				static_h,
 				static_sway,
@@ -1930,7 +2166,7 @@ func _draw_steam(is_night: bool) -> void:
 				var sway: float = s * 0.055 * lerpf(0.6, 1.3, u)
 				var width: float = clampf(s * 0.034, 1.5, 4.0) * lerpf(0.75, 1.35, u) * scale_f
 				var curl_phase: float = src.phase * TAU + float(i) * 2.1 + u * 4.5
-				_draw_steam_wisp(origin_pt, wisp_h, sway, curl_phase, width, wisp_col, alpha)
+				_draw_steam_wisp(ci, origin_pt, wisp_h, sway, curl_phase, width, wisp_col, alpha)
 		else:
 			var u: float = fposmod(_effect_time / STEAM_CYCLE_CUP_SEC + src.phase, 1.0)
 			var env: float = sin(u * PI) * pow(1.0 - u, 0.45)
@@ -1944,10 +2180,11 @@ func _draw_steam(is_night: bool) -> void:
 			var sway: float = s * 0.042 * lerpf(0.6, 1.25, u)
 			var width: float = clampf(s * 0.026, 1.3, 3.2) * lerpf(0.75, 1.3, u)
 			var curl_phase: float = src.phase * TAU + u * 4.0
-			_draw_steam_wisp(origin_pt, wisp_h, sway, curl_phase, width, wisp_col, alpha)
+			_draw_steam_wisp(ci, origin_pt, wisp_h, sway, curl_phase, width, wisp_col, alpha)
 
 
 func _draw_steam_wisp(
+	ci: CanvasItem,
 	bottom: Vector2,
 	height: float,
 	sway: float,
@@ -1966,8 +2203,8 @@ func _draw_steam_wisp(
 		pts.append(Vector2(bottom.x + x_off, bottom.y - t * height))
 	var halo_col: Color = Color(col.r, col.g, col.b, alpha * 0.36)
 	var core_col: Color = Color(col.r, col.g, col.b, alpha)
-	draw_polyline(pts, halo_col, width * 2.1, true)
-	draw_polyline(pts, core_col, width, true)
+	ci.draw_polyline(pts, halo_col, width * 2.1, true)
+	ci.draw_polyline(pts, core_col, width, true)
 
 
 func _draw_remove_ghost_bodies(outline: Color, text_col: Color, is_night: bool) -> void:
@@ -1998,7 +2235,7 @@ func _draw_remove_ghost_bodies(outline: Color, text_col: Color, is_night: bool) 
 		)
 
 
-func _draw_remove_ghost_puffs(is_night: bool) -> void:
+func _draw_remove_ghost_puffs(ci: CanvasItem, is_night: bool) -> void:
 	for ghost: _RemoveGhost in _remove_ghosts:
 		if ghost.reduce_motion or ghost.elapsed < 0.0 or ghost.puff_origins.is_empty():
 			continue
@@ -2038,11 +2275,11 @@ func _draw_remove_ghost_puffs(is_night: bool) -> void:
 					+ ghost.puff_dirs[i] * (ghost.puff_travels[i] * unit * ease_t)
 				)
 				var size_p: float = clampf(unit * ghost.puff_radii[i], 6.0, 20.0) * lerpf(2.4, 2.9, ease_t)
-				BoardDecorScript.draw_poof(self, posmod(frame_idx + i % 2, 3), pos_p, size_p,
+				BoardDecorScript.draw_poof(ci, posmod(frame_idx + i % 2, 3), pos_p, size_p,
 					Color(tint.r, tint.g, tint.b, p_alpha))
 			# One bigger central burst while the quilt shrinks away.
 			var big: float = unit * lerpf(0.55, 0.95, ease_t)
-			BoardDecorScript.draw_poof(self, frame_idx, center, big, Color(tint.r, tint.g, tint.b, p_alpha * 0.9))
+			BoardDecorScript.draw_poof(ci, frame_idx, center, big, Color(tint.r, tint.g, tint.b, p_alpha * 0.9))
 			continue
 
 		var count: int = ghost.puff_origins.size()
@@ -2056,20 +2293,88 @@ func _draw_remove_ghost_puffs(is_night: bool) -> void:
 			)
 			var puff_r: float = clampf(unit * ghost.puff_radii[i], 6.0, 20.0) * lerpf(0.6, 1.2, ease_t)
 			if puff_r > 0.5:
-				draw_circle(pos, puff_r * 1.35, halo_col)
-				draw_circle(pos, puff_r, core_col)
+				ci.draw_circle(pos, puff_r * 1.35, halo_col)
+				ci.draw_circle(pos, puff_r, core_col)
 
 
-func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
+func _rebuild_static_blanket_meshes() -> void:
+	_static_blanket_meshes.clear()
+	_blankets_dirty = false
+	if state == null or layout == null or layout.cell_size <= 0.0:
+		return
+	var k: float = _quilt_k()
+	var buckets: Dictionary = {}
 	for b: BlanketScript in state.blankets:
 		if b == null or b.rect.size.x <= 0 or b.rect.size.y <= 0:
 			continue
-		var verdict: int = RuleCheckerScript.blanket_verdict(state, b)
+		var bid: int = b.get_instance_id()
+		if _place_anims.has(bid):
+			continue
+		var verdict: int = int(_blanket_verdicts.get(bid, RuleCheckerScript.Verdict.OK))
+		var key: String = "mystery" if verdict == RuleCheckerScript.Verdict.NO_CAT else BoardDecorScript.blanket_key(b.color_index)
+		if BoardDecorScript.quilt_texture(key) == null:
+			continue
+		var br: Rect2 = layout.rect_to_local(b.rect).grow(-BLANKET_INSET)
+		if br.size.x <= 4.0 or br.size.y <= 4.0:
+			continue
+		var buf: BoardDecorScript.QuiltBuffer
+		if buckets.has(key):
+			buf = buckets[key] as BoardDecorScript.QuiltBuffer
+		else:
+			buf = BoardDecorScript.QuiltBuffer.new()
+			buckets[key] = buf
+		BoardDecorScript.append_quilt_geometry(buf, key, br, k, Color.WHITE)
+	for key_v: Variant in buckets.keys():
+		var key: String = str(key_v)
+		var buf: BoardDecorScript.QuiltBuffer = buckets[key] as BoardDecorScript.QuiltBuffer
+		if buf == null or buf.verts.is_empty():
+			continue
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = buf.verts
+		arrays[Mesh.ARRAY_TEX_UV] = buf.uvs
+		arrays[Mesh.ARRAY_COLOR] = buf.cols
+		var mesh: ArrayMesh = ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		_static_blanket_meshes[key] = mesh
+
+
+func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
+	if state == null or state.blankets.is_empty():
+		return
+	if _blanket_verdicts.size() != state.blankets.size():
+		_refresh_blanket_verdicts()
+	if _blankets_dirty:
+		_rebuild_static_blanket_meshes()
+
+	# 1) Draw all static painted quilts batched by texture (<= 7 draw calls total for any board size!).
+	var quilt_tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
+	for key_v: Variant in _static_blanket_meshes.keys():
+		var key: String = str(key_v)
+		var mesh: ArrayMesh = _static_blanket_meshes[key] as ArrayMesh
+		var tex: Texture2D = BoardDecorScript.quilt_texture(key)
+		if mesh != null and tex != null:
+			draw_mesh(mesh, tex, Transform2D.IDENTITY, quilt_tint)
+
+	# 2) Draw static quilt overlays (mystery "?", MULTI_CAT / fixed / mistake edges) + animated or fallback blankets.
+	for b: BlanketScript in state.blankets:
+		if b == null or b.rect.size.x <= 0 or b.rect.size.y <= 0:
+			continue
+		var bid: int = b.get_instance_id()
+		var verdict: int = int(_blanket_verdicts.get(bid, RuleCheckerScript.blanket_verdict(state, b)))
+		var show_mistake_edge: bool = show_mistakes and _mistake_marked.has(bid)
+		var key: String = "mystery" if verdict == RuleCheckerScript.Verdict.NO_CAT else BoardDecorScript.blanket_key(b.color_index)
+		var has_quilt: bool = BoardDecorScript.quilt_texture(key) != null
+		if not _place_anims.has(bid) and has_quilt:
+			if verdict == RuleCheckerScript.Verdict.NO_CAT or verdict == RuleCheckerScript.Verdict.MULTI_CAT or b.fixed or (show_mistake_edge and not b.fixed):
+				var br: Rect2 = layout.rect_to_local(b.rect).grow(-BLANKET_INSET)
+				if br.size.x > 4.0 and br.size.y > 4.0:
+					_draw_quilt_overlays(br, b.fixed, verdict, is_night, 1.0, show_mistake_edge)
+			continue
 		var anim_scale: float = 1.0
 		var anim_alpha: float = 1.0
 		var ripple_t: float = -1.0
 		var ripple_elapsed: float = 0.0
-		var bid: int = b.get_instance_id()
 		if _place_anims.has(bid):
 			var anim: _PlaceAnim = _place_anims[bid]
 			if anim.elapsed >= 0.0:
@@ -2082,7 +2387,6 @@ func _draw_blankets(outline: Color, text_col: Color, is_night: bool) -> void:
 					if anim.elapsed < PLACE_RIPPLE_SEC:
 						ripple_t = clampf(anim.elapsed / PLACE_RIPPLE_SEC, 0.0, 1.0)
 						ripple_elapsed = anim.elapsed
-		var show_mistake_edge: bool = show_mistakes and _mistake_marked.has(bid)
 		_draw_single_blanket(
 			b.rect,
 			b.color_index,
@@ -2167,7 +2471,7 @@ func _draw_single_blanket(
 	var stitch_rad: float = maxf(rad - stitch_inset * 0.7, 2.0)
 	var stitch_alpha: float = ((0.14 if is_night else 0.24) if is_no_cat else (0.22 if is_night else 0.36)) * anim_alpha
 	var stitch_col: Color = Color(1.0, 1.0, 1.0, stitch_alpha)
-	_draw_dashed_rounded_rect(stitch_r, stitch_rad, stitch_col, 1.3, 6.0, 5.0)
+	_draw_dashed_rounded_rect(self, stitch_r, stitch_rad, stitch_col, 1.3, 6.0, 5.0)
 
 	# Outer blanket border: 3 px Palette warning border for MULTI_CAT, warm border otherwise.
 	if is_multi_cat:
@@ -2237,32 +2541,51 @@ func _draw_quilt_blanket(
 	var tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
 	var mod: Color = Color(tint.r, tint.g, tint.b, anim_alpha)
 	BoardDecorScript.draw_quilt(self, key, br, _quilt_k(), mod)
+	_draw_quilt_overlays(br, is_fixed, verdict, is_night, anim_alpha, show_mistake_edge)
+
+	if has_xform:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return true
+
+
+func _draw_quilt_overlays(
+	br: Rect2,
+	is_fixed: bool,
+	verdict: int,
+	is_night: bool,
+	anim_alpha: float,
+	show_mistake_edge: bool
+) -> void:
+	var is_no_cat: bool = verdict == RuleCheckerScript.Verdict.NO_CAT
 	if is_no_cat:
+		var tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
 		var unit: float = minf(layout.cell_size, minf(br.size.x, br.size.y))
-		BoardDecorScript.draw_mystery_mark(self, center, clampf(unit * 0.42, 20.0, 56.0), mod)
+		BoardDecorScript.draw_mystery_mark(self, br.get_center(), clampf(unit * 0.42, 20.0, 56.0),
+			Color(tint.r, tint.g, tint.b, anim_alpha))
+
+	var need_outline: bool = verdict == RuleCheckerScript.Verdict.MULTI_CAT or is_fixed
+	var need_mistake: bool = show_mistake_edge and not is_fixed
+	if not need_outline and not need_mistake:
+		return
 
 	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(br.size.x, br.size.y) * 0.24)
-	var closed_pts: PackedVector2Array = _close_polyline(_rounded_rect_points(br, rad, rad, rad, rad))
-	if verdict == RuleCheckerScript.Verdict.MULTI_CAT:
-		var warn_col: Color = _palette_color("warning", Color("#E57373"))
-		draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, (0.30 if is_night else 0.26) * anim_alpha), 6.0, true)
-		draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, warn_col.a * anim_alpha), 3.0, true)
-	elif is_fixed:
-		# Pre-placed blankets: a slightly bolder ink edge so they read as part of the puzzle.
-		var ink: Color = _outline_color()
-		draw_polyline(closed_pts, Color(ink.r, ink.g, ink.b, 0.5 * anim_alpha), 2.0, true)
+	if need_outline:
+		var closed_pts: PackedVector2Array = _close_polyline(_rounded_rect_points(br, rad, rad, rad, rad))
+		if verdict == RuleCheckerScript.Verdict.MULTI_CAT:
+			var warn_col: Color = _palette_color("warning", Color("#E57373"))
+			draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, (0.30 if is_night else 0.26) * anim_alpha), 6.0, true)
+			draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, warn_col.a * anim_alpha), 3.0, true)
+		elif is_fixed:
+			var ink: Color = _outline_color()
+			draw_polyline(closed_pts, Color(ink.r, ink.g, ink.b, 0.5 * anim_alpha), 2.0, true)
 
-	if show_mistake_edge and not is_fixed:
+	if need_mistake:
 		var warn_base: Color = _palette_color("warning", Color("#E57373"))
 		var dot_base: Color = warn_base.lightened(0.06) if is_night else warn_base.darkened(0.10)
 		var dot_col: Color = Color(dot_base.r, dot_base.g, dot_base.b, 0.96 * anim_alpha)
 		var halo_base: Color = _palette_color("grid", Color("#3A3155")).darkened(0.25) if is_night else _palette_color("bg", Color("#FFF6EC")).lightened(0.65)
 		var halo_col: Color = Color(halo_base.r, halo_base.g, halo_base.b, 0.82 * anim_alpha)
 		_draw_dotted_rounded_rect(br, rad, dot_col, halo_col, 2.7, 10.5)
-
-	if has_xform:
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	return true
 
 
 func _draw_sure_glow(is_night: bool) -> void:
@@ -2286,7 +2609,7 @@ func _draw_sure_glow(is_night: bool) -> void:
 		draw_arc(center, base_r * 0.92, 0.0, TAU, 32, Color(glow_col.r, glow_col.g, glow_col.b, rim_a), 2.2, true)
 
 
-func _draw_hint_rect(is_night: bool) -> void:
+func _draw_hint_rect(ci: CanvasItem, is_night: bool) -> void:
 	if not _has_hint_rect():
 		return
 	var hr: Rect2 = layout.rect_to_local(hint_rect).grow(-BLANKET_INSET)
@@ -2306,14 +2629,14 @@ func _draw_hint_rect(is_night: bool) -> void:
 	# Gentle warm interior tint so the target footprint reads clearly on both day and night floors.
 	var fill_pts: PackedVector2Array = _rounded_rect_points(hr, rad, rad, rad, rad)
 	var fill_alpha: float = lerpf(0.11, 0.21, pulse) if is_night else lerpf(0.10, 0.19, pulse)
-	draw_colored_polygon(fill_pts, Color(lamp_col.r, lamp_col.g, lamp_col.b, fill_alpha))
+	ci.draw_colored_polygon(fill_pts, Color(lamp_col.r, lamp_col.g, lamp_col.b, fill_alpha))
 
 	# Art pack (day): the stitched hint outline (blanket_hint) pulsing over a soft lamp glow. At night its
 	# dark stitches would vanish on the dark floor, so the lamp-coloured dashes below stay.
 	if not is_night and BoardDecorScript.quilt_texture("hint") != null:
 		var glow_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.34, 0.62, pulse))
-		draw_polyline(_close_polyline(fill_pts), glow_col, lerpf(6.0, 9.0, pulse), true)
-		BoardDecorScript.draw_quilt(self, "hint", hr, _quilt_k(), Color(1.0, 1.0, 1.0, lerpf(0.82, 1.0, pulse)))
+		ci.draw_polyline(_close_polyline(fill_pts), glow_col, lerpf(6.0, 9.0, pulse), true)
+		BoardDecorScript.draw_quilt(ci, "hint", hr, _quilt_k(), Color(1.0, 1.0, 1.0, lerpf(0.82, 1.0, pulse)))
 		return
 
 	var dash_len: float = 13.0
@@ -2322,20 +2645,20 @@ func _draw_hint_rect(is_night: bool) -> void:
 		var halo_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.24, 0.42, pulse))
 		var main_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.84, 1.0, pulse))
 		var core_col: Color = Color(warm_white.r, warm_white.g, warm_white.b, lerpf(0.55, 0.85, pulse))
-		_draw_dashed_rounded_rect(hr, rad, halo_col, lerpf(7.4, 9.2, pulse), dash_len, gap_len)
-		_draw_dashed_rounded_rect(hr, rad, main_col, lerpf(3.6, 4.4, pulse), dash_len, gap_len)
-		_draw_dashed_rounded_rect(hr, rad, core_col, 1.8, dash_len, gap_len)
+		_draw_dashed_rounded_rect(ci, hr, rad, halo_col, lerpf(7.4, 9.2, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(ci, hr, rad, main_col, lerpf(3.6, 4.4, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(ci, hr, rad, core_col, 1.8, dash_len, gap_len)
 	else:
 		var contrast_col: Color = Color(outline.r, outline.g, outline.b, lerpf(0.26, 0.38, pulse))
 		var lamp_warm: Color = lamp_col.darkened(0.10)
 		var main_col: Color = Color(lamp_warm.r, lamp_warm.g, lamp_warm.b, lerpf(0.84, 1.0, pulse))
 		var core_col: Color = Color(warm_white.r, warm_white.g, warm_white.b, lerpf(0.80, 0.96, pulse))
-		_draw_dashed_rounded_rect(hr, rad, contrast_col, lerpf(6.6, 7.8, pulse), dash_len, gap_len)
-		_draw_dashed_rounded_rect(hr, rad, main_col, lerpf(4.4, 5.2, pulse), dash_len, gap_len)
-		_draw_dashed_rounded_rect(hr, rad, core_col, 2.2, dash_len, gap_len)
+		_draw_dashed_rounded_rect(ci, hr, rad, contrast_col, lerpf(6.6, 7.8, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(ci, hr, rad, main_col, lerpf(4.4, 5.2, pulse), dash_len, gap_len)
+		_draw_dashed_rounded_rect(ci, hr, rad, core_col, 2.2, dash_len, gap_len)
 
 
-func _draw_hint_cat(is_night: bool) -> void:
+func _draw_hint_cat(ci: CanvasItem, is_night: bool) -> void:
 	if not _has_hint_cat() or not state.level.in_bounds(hint_cat):
 		return
 	var cell_r: Rect2 = layout.cell_rect(hint_cat)
@@ -2346,12 +2669,12 @@ func _draw_hint_cat(is_night: bool) -> void:
 	var outline: Color = _outline_color()
 	var ring_core: Color = lamp_col.lightened(0.28) if is_night else lamp_col.darkened(0.06)
 
-	draw_circle(center, ring_r * 1.14, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.14, 0.26, pulse)))
-	draw_circle(center, ring_r * 0.86, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.16, 0.28, pulse)))
+	ci.draw_circle(center, ring_r * 1.14, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.14, 0.26, pulse)))
+	ci.draw_circle(center, ring_r * 0.86, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.16, 0.28, pulse)))
 	if not is_night:
-		draw_arc(center, ring_r, 0.0, TAU, 36, Color(outline.r, outline.g, outline.b, lerpf(0.18, 0.28, pulse)), 5.8, true)
-	draw_arc(center, ring_r, 0.0, TAU, 36, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.38, 0.60, pulse)), lerpf(6.4, 8.2, pulse), true)
-	draw_arc(center, ring_r, 0.0, TAU, 36, Color(ring_core.r, ring_core.g, ring_core.b, lerpf(0.86, 1.0, pulse)), lerpf(3.0, 3.8, pulse), true)
+		ci.draw_arc(center, ring_r, 0.0, TAU, 36, Color(outline.r, outline.g, outline.b, lerpf(0.18, 0.28, pulse)), 5.8, true)
+	ci.draw_arc(center, ring_r, 0.0, TAU, 36, Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.38, 0.60, pulse)), lerpf(6.4, 8.2, pulse), true)
+	ci.draw_arc(center, ring_r, 0.0, TAU, 36, Color(ring_core.r, ring_core.g, ring_core.b, lerpf(0.86, 1.0, pulse)), lerpf(3.0, 3.8, pulse), true)
 
 
 func _draw_dotted_rounded_rect(
@@ -2398,7 +2721,7 @@ func _draw_dotted_rounded_rect(
 		draw_circle(pt, dot_radius, color)
 
 
-func _draw_invalid_flashes(is_night: bool) -> void:
+func _draw_invalid_flashes(ci: CanvasItem, is_night: bool) -> void:
 	if _invalid_flashes.is_empty():
 		return
 	var warn_col: Color = _palette_color("warning", Color("#E57373"))
@@ -2416,15 +2739,15 @@ func _draw_invalid_flashes(is_night: bool) -> void:
 		# Art pack: the red-bordered error quilt fades out with a soft warning halo.
 		if BoardDecorScript.quilt_texture("error") != null:
 			var tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
-			draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, (0.30 if is_night else 0.26) * fade), 7.0, true)
-			BoardDecorScript.draw_quilt(self, "error", fr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.9 * fade))
+			ci.draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, (0.30 if is_night else 0.26) * fade), 7.0, true)
+			BoardDecorScript.draw_quilt(ci, "error", fr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.9 * fade))
 			continue
 		var fill_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.34 if is_night else 0.30) * fade)
 		var halo_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.28 if is_night else 0.24) * fade)
 		var border_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.92 if is_night else 0.88) * fade)
-		draw_colored_polygon(pts, fill_col)
-		draw_polyline(closed_pts, halo_col, 6.5, true)
-		draw_polyline(closed_pts, border_col, 3.4, true)
+		ci.draw_colored_polygon(pts, fill_col)
+		ci.draw_polyline(closed_pts, halo_col, 6.5, true)
+		ci.draw_polyline(closed_pts, border_col, 3.4, true)
 
 
 func _ease_out_back(t: float) -> float:
@@ -2690,7 +3013,7 @@ func _preview_color_index(r: Rect2i) -> int:
 	return best_color
 
 
-func _draw_preview(is_night: bool) -> void:
+func _draw_preview(ci: CanvasItem, is_night: bool) -> void:
 	if preview_rect.size.x <= 0 or preview_rect.size.y <= 0:
 		return
 	if _preview_status == DragLogicScript.Status.NONE:
@@ -2714,30 +3037,28 @@ func _draw_preview(is_night: bool) -> void:
 	if _preview_status == DragLogicScript.Status.BLOCKED and use_quilt:
 		# Art pack: the red-bordered error quilt, see-through, with the warning edge on top.
 		var warn_q: Color = _palette_color("warning", Color("#E57373"))
-		BoardDecorScript.draw_quilt(self, "error", pr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.72))
-		draw_polyline(closed_pts, Color(warn_q.r, warn_q.g, warn_q.b, 0.9), 3.0, true)
+		BoardDecorScript.draw_quilt(ci, "error", pr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.72))
+		ci.draw_polyline(closed_pts, Color(warn_q.r, warn_q.g, warn_q.b, 0.9), 3.0, true)
 		return
 
 	if use_quilt:
 		# Art pack: the predicted colour's quilt, see-through, under the status edge below.
-		BoardDecorScript.draw_quilt(self, quilt_key, pr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.58 if is_night else 0.6))
+		BoardDecorScript.draw_quilt(ci, quilt_key, pr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.58 if is_night else 0.6))
 
 	if _preview_status == DragLogicScript.Status.BLOCKED:
 		var warn_col: Color = _palette_color("warning", Color("#E57373"))
 		var blocked_fabric: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, 0.24 if is_night else 0.26)
-		draw_colored_polygon(pts, blocked_fabric)
-		_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.35)
+		ci.draw_colored_polygon(pts, blocked_fabric)
 		var warn_tint: Color = Color(warn_col.r, warn_col.g, warn_col.b, 0.26 if is_night else 0.22)
-		draw_colored_polygon(pts, warn_tint)
-		draw_polyline(closed_pts, warn_col, 3.6, true)
+		ci.draw_colored_polygon(pts, warn_tint)
+		ci.draw_polyline(closed_pts, warn_col, 3.6, true)
 		return
 
-	# Semi-transparent fabric preview: predicted blanket color (~0.45 alpha) + faint pattern.
+	# Semi-transparent fabric preview fallback when painted quilt texture is unavailable.
 	if not use_quilt:
 		var fabric_alpha: float = 0.46 if is_night else 0.45
 		var fabric_fill: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, fabric_alpha)
-		draw_colored_polygon(pts, fabric_fill)
-		_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.55)
+		ci.draw_colored_polygon(pts, fabric_fill)
 
 	match _preview_status:
 		DragLogicScript.Status.CORRECT:
@@ -2745,14 +3066,14 @@ func _draw_preview(is_night: bool) -> void:
 			var pos_glow: Color = Color(pos_col.r, pos_col.g, pos_col.b, 0.24 if is_night else 0.22)
 			var pos_edge: Color = pos_col.darkened(0.28)
 			pos_edge.a = 0.35 if is_night else 0.40
-			draw_polyline(closed_pts, pos_glow, 7.2, true)
-			draw_polyline(closed_pts, pos_edge, 5.2, true)
-			draw_polyline(closed_pts, pos_col, 4.0, true)
+			ci.draw_polyline(closed_pts, pos_glow, 7.2, true)
+			ci.draw_polyline(closed_pts, pos_edge, 5.2, true)
+			ci.draw_polyline(closed_pts, pos_col, 4.0, true)
 		DragLogicScript.Status.MULTI_CAT:
 			var warn_col: Color = _palette_color("warning", Color("#E57373"))
 			var warn_back: Color = Color(outline.r, outline.g, outline.b, 0.16 if is_night else 0.12)
-			_draw_dashed_rounded_rect(pr, rad, warn_back, 4.8, 11.0, 7.0)
-			_draw_dashed_rounded_rect(pr, rad, warn_col, 3.4, 11.0, 7.0)
+			_draw_dashed_rounded_rect(ci, pr, rad, warn_back, 4.8, 11.0, 7.0)
+			_draw_dashed_rounded_rect(ci, pr, rad, warn_col, 3.4, 11.0, 7.0)
 		_:
 			# OK and NO_CAT: warm white solid border with subtle contrast halo for day/night clarity.
 			var warm_white: Color
@@ -2763,8 +3084,8 @@ func _draw_preview(is_night: bool) -> void:
 				warm_white = _palette_color("bg", Color("#FFF6EC")).lightened(0.55)
 				warm_white.a = 0.96
 			var backing: Color = Color(outline.r, outline.g, outline.b, 0.26 if is_night else 0.22)
-			draw_polyline(closed_pts, backing, 4.6, true)
-			draw_polyline(closed_pts, warm_white, 3.0, true)
+			ci.draw_polyline(closed_pts, backing, 4.6, true)
+			ci.draw_polyline(closed_pts, warm_white, 3.0, true)
 
 
 func _draw_tiny_heart(center: Vector2, r: float, col: Color) -> void:
@@ -2779,6 +3100,7 @@ func _draw_tiny_heart(center: Vector2, r: float, col: Color) -> void:
 
 
 func _draw_dashed_rounded_rect(
+	ci: CanvasItem,
 	rect: Rect2,
 	radius: float,
 	color: Color,
@@ -2817,13 +3139,13 @@ func _draw_dashed_rounded_rect(
 			remaining -= step
 			if remaining <= 0.001:
 				if drawing_dash and current_seg.size() >= 2:
-					draw_polyline(current_seg, color, width, true)
+					ci.draw_polyline(current_seg, color, width, true)
 				current_seg = PackedVector2Array()
 				drawing_dash = not drawing_dash
 				remaining = dash_len if drawing_dash else gap_len
 
 	if drawing_dash and current_seg.size() >= 2:
-		draw_polyline(current_seg, color, width, true)
+		ci.draw_polyline(current_seg, color, width, true)
 
 
 func _clip_segment_to_rect(p0: Vector2, p1: Vector2, r: Rect2) -> PackedVector2Array:

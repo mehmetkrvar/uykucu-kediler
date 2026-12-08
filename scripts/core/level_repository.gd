@@ -12,6 +12,7 @@ const CACHE_ROOT := "user://levels/"
 
 static var _build_mutex: Mutex = Mutex.new()
 static var _prebuilding: Dictionary = {}
+static var _task_ids: Array[int] = []
 static var _state_mutex: Mutex = Mutex.new()
 
 
@@ -44,6 +45,7 @@ static func load_level(number: int, help: int = 0) -> LevelData:
 ## Builds and caches level `number` on a worker thread if it is not cached yet, so opening it later
 ## is instant (big boards can take seconds to build on a phone). Safe to call repeatedly.
 static func prebuild(number: int, help: int = 0) -> void:
+	_reap_tasks()
 	if number <= handmade_count() or FileAccess.file_exists(cache_path(number, help)):
 		return
 	var key: String = "%d_h%d" % [number, help]
@@ -53,7 +55,26 @@ static func prebuild(number: int, help: int = 0) -> void:
 	_state_mutex.unlock()
 	if busy:
 		return
-	WorkerThreadPool.add_task(_prebuild_task.bind(number, help), true, "prebuild level %s" % key)
+	# Low priority so background generation never steals CPU frames from active mobile gameplay.
+	var tid: int = WorkerThreadPool.add_task(_prebuild_task.bind(number, help), false, "prebuild level %s" % key)
+	_state_mutex.lock()
+	_task_ids.append(tid)
+	_state_mutex.unlock()
+
+
+static func _reap_tasks() -> void:
+	_state_mutex.lock()
+	var completed: Array[int] = []
+	var still_running: Array[int] = []
+	for tid: int in _task_ids:
+		if WorkerThreadPool.is_task_completed(tid):
+			completed.append(tid)
+		else:
+			still_running.append(tid)
+	_task_ids = still_running
+	_state_mutex.unlock()
+	for tid: int in completed:
+		WorkerThreadPool.wait_for_task_completion(tid)
 
 
 static func _prebuild_task(number: int, help: int) -> void:

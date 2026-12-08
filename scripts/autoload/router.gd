@@ -57,6 +57,8 @@ func go_to(key: String) -> void:
 		return
 	var scene_path: String = str(SCENES[key])
 	if _is_reduce_motion():
+		ArtAssets.trim_transient_caches()
+		BoardDecor.clear_quilt_cache()
 		var err: Error = get_tree().change_scene_to_file(scene_path)
 		if err != OK:
 			push_error("Router: Failed to change scene to '%s' (err %d)." % [scene_path, err])
@@ -92,6 +94,8 @@ func _transition_to(scene_path: String) -> void:
 		_transitioning = false
 		return
 
+	ArtAssets.trim_transient_caches()
+	BoardDecor.clear_quilt_cache()
 	var err: Error = get_tree().change_scene_to_file(scene_path)
 	if err != OK:
 		push_error("Router: Failed to change scene to '%s' (err %d)." % [scene_path, err])

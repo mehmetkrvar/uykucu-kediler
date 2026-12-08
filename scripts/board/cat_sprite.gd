@@ -132,7 +132,7 @@ var breathing: bool = true:
 			return
 		breathing = value
 		_sync_process()
-		queue_redraw()
+		_sync_canvas_transform()
 
 ## Flat muted silhouette (locked portraits).
 var silhouette: bool = false:
@@ -148,7 +148,7 @@ var flip_h: bool = false:
 		if flip_h == value:
 			return
 		flip_h = value
-		queue_redraw()
+		_redraw_canvas()
 
 ## Extra pose driven by the owner (squash / stretch / tilt / bob), around the bottom centre.
 var pose_scale: Vector2 = Vector2.ONE:
@@ -156,21 +156,26 @@ var pose_scale: Vector2 = Vector2.ONE:
 		if pose_scale.is_equal_approx(value):
 			return
 		pose_scale = value
-		queue_redraw()
+		_sync_canvas_transform()
 var pose_rotation: float = 0.0:
 	set(value):
 		if is_equal_approx(pose_rotation, value):
 			return
 		pose_rotation = value
-		queue_redraw()
+		_sync_canvas_transform()
 var pose_offset: Vector2 = Vector2.ZERO:
 	set(value):
 		if pose_offset.is_equal_approx(value):
 			return
 		pose_offset = value
-		queue_redraw()
+		_sync_canvas_transform()
+
+static var _shared_mat_cache: Dictionary = {}
+const _SHARED_MAT_MAX: int = 128
 
 var _material: ShaderMaterial = null
+var _use_shared_mat: bool = false
+var _canvas: Control = null
 var _tex: Texture2D = null
 var _tex_name: String = ""
 var _prev_tex: Texture2D = null
@@ -185,11 +190,11 @@ var _shake_tween: Tween = null
 var _hop_amount: float = 0.0:
 	set(value):
 		_hop_amount = value
-		queue_redraw()
+		_sync_canvas_transform()
 var _shake_amount: float = 0.0:
 	set(value):
 		_shake_amount = value
-		queue_redraw()
+		_sync_canvas_transform()
 
 
 func _init() -> void:
@@ -197,6 +202,15 @@ func _init() -> void:
 	_material = ShaderMaterial.new()
 	_material.shader = SHADER
 	material = _material
+	# Child Control renders the static texture once and inherits the recolour material, while
+	# breathing / hop / shake / pose update only its GPU transform (0 _draw() rebuilds per frame!).
+	_canvas = Control.new()
+	_canvas.name = "SpriteCanvas"
+	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.use_parent_material = true
+	_canvas.draw.connect(_on_canvas_draw)
+	add_child(_canvas)
+	resized.connect(_on_resized)
 	if coat.is_empty():
 		coat = coat_for_index(0)
 	_refresh_picture(false)
@@ -208,8 +222,9 @@ func _ready() -> void:
 	if not visibility_changed.is_connected(_sync_process):
 		visibility_changed.connect(_sync_process)
 	_motion_off_cached = _motion_off()
+	_on_resized()
 	_sync_process()
-	queue_redraw()
+	_redraw_canvas()
 
 
 func _exit_tree() -> void:
@@ -307,7 +322,8 @@ func refresh_motion() -> void:
 		_hop_amount = 0.0
 		_shake_amount = 0.0
 	_sync_process()
-	queue_redraw()
+	_sync_canvas_transform()
+	_redraw_canvas()
 
 
 static func coat_count() -> int:
@@ -425,10 +441,68 @@ func _refresh_picture(fade: bool) -> void:
 	_tex_name = pic
 	_apply_picture_uniforms()
 	_sync_process()
-	queue_redraw()
+	_redraw_canvas()
+
+
+## Opt-in material sharing for board cats so identical coat+picture states reuse one cached
+## ShaderMaterial (reducing unique shader state switches on large mobile boards).
+func enable_shared_material() -> void:
+	if _use_shared_mat:
+		return
+	_use_shared_mat = true
+	_sync_shared_material()
+
+
+static func clear_shared_materials() -> void:
+	_shared_mat_cache.clear()
+
+
+func _sync_shared_material() -> void:
+	var c: Dictionary = coat if not coat.is_empty() else coat_for_index(0)
+	var fur: Color = c.get("fur", Color("#BE8D5E")) as Color
+	var stripe: Color = c.get("stripe", fur.darkened(0.35)) as Color
+	var belly: Color = c.get("belly", fur.lightened(0.6)) as Color
+	var eye: Color = c.get("eye", Color("#8FA647")) as Color
+	var str_s: float = clampf(float(c.get("stripe_strength", 1.0)), 0.0, 1.0)
+	var sil_f: float = 1.0 if silhouette else 0.0
+	var ground_y: float = float(GROUND_UV_Y.get(_tex_name, 2.0))
+	var has_box: bool = BOX_KEEP_UV_Y.has(_tex_name)
+	var keep_y: float = float(BOX_KEEP_UV_Y[_tex_name]) if has_box else 2.0
+	var key: String = "%s|%s|%s|%s|%.2f|%.0f|%.2f|%.2f" % [
+		fur.to_html(false), stripe.to_html(false), belly.to_html(false), eye.to_html(false),
+		str_s, sil_f, ground_y, keep_y
+	]
+	var mat: ShaderMaterial
+	if _shared_mat_cache.has(key):
+		mat = _shared_mat_cache[key] as ShaderMaterial
+	else:
+		mat = ShaderMaterial.new()
+		mat.shader = SHADER
+		mat.set_shader_parameter("fur_color", Vector3(fur.r, fur.g, fur.b))
+		mat.set_shader_parameter("stripe_color", Vector3(stripe.r, stripe.g, stripe.b))
+		mat.set_shader_parameter("belly_color", Vector3(belly.r, belly.g, belly.b))
+		mat.set_shader_parameter("eye_color", Vector3(eye.r, eye.g, eye.b))
+		mat.set_shader_parameter("stripe_strength", str_s)
+		mat.set_shader_parameter("silhouette", sil_f)
+		mat.set_shader_parameter("ground_uv_y", ground_y)
+		if has_box:
+			mat.set_shader_parameter("keep_saturation", 0.49)
+			mat.set_shader_parameter("keep_value", 0.68)
+			mat.set_shader_parameter("keep_uv_y", keep_y)
+		else:
+			mat.set_shader_parameter("keep_saturation", 2.0)
+			mat.set_shader_parameter("keep_uv_y", 2.0)
+		if _shared_mat_cache.size() >= _SHARED_MAT_MAX:
+			_shared_mat_cache.clear()
+		_shared_mat_cache[key] = mat
+	_material = mat
+	material = mat
 
 
 func _apply_picture_uniforms() -> void:
+	if _use_shared_mat:
+		_sync_shared_material()
+		return
 	if _material == null:
 		return
 	_material.set_shader_parameter("ground_uv_y", float(GROUND_UV_Y.get(_tex_name, 2.0)))
@@ -442,6 +516,10 @@ func _apply_picture_uniforms() -> void:
 
 
 func _apply_coat() -> void:
+	if _use_shared_mat:
+		_sync_shared_material()
+		_redraw_canvas()
+		return
 	if _material == null:
 		return
 	var c: Dictionary = coat if not coat.is_empty() else coat_for_index(0)
@@ -456,7 +534,7 @@ func _apply_coat() -> void:
 	_material.set_shader_parameter("stripe_strength", clampf(float(c.get("stripe_strength", 1.0)), 0.0, 1.0))
 	_material.set_shader_parameter("silhouette", 1.0 if silhouette else 0.0)
 	_apply_picture_uniforms()
-	queue_redraw()
+	_redraw_canvas()
 
 
 func _fit_rect(tex: Texture2D) -> Rect2:
@@ -497,26 +575,59 @@ func _motion_xform() -> Transform2D:
 	return xf * Transform2D(0.0, -pivot)
 
 
-func _draw() -> void:
-	if _tex == null:
+func _on_resized() -> void:
+	if _canvas != null:
+		_canvas.size = size
+		_sync_canvas_transform()
+		_canvas.queue_redraw()
+
+
+func _redraw_canvas() -> void:
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+func _sync_canvas_transform() -> void:
+	if _canvas == null:
 		return
-	draw_set_transform_matrix(_motion_xform())
+	var b: float = _breath_value()
+	var hop_up: float = _hop_amount * size.y * 0.10
+	var squash: float = _hop_amount * 0.04
+	var sc: Vector2 = Vector2(
+		pose_scale.x * (1.0 + b * 0.45) * (1.0 - squash),
+		pose_scale.y * (1.0 + b) * (1.0 + squash)
+	)
+	var rot: float = pose_rotation
+	var shake_dx: float = 0.0
+	if _shake_amount > 0.0 and _shake_amount < 1.0:
+		var decay: float = 1.0 - _shake_amount
+		var wave: float = sin(_shake_amount * TAU * 3.0)
+		rot += wave * 0.07 * decay
+		shake_dx = wave * size.x * 0.025 * decay
+	_canvas.pivot_offset = Vector2(size.x * 0.5, size.y)
+	_canvas.scale = sc
+	_canvas.rotation = rot
+	_canvas.position = pose_offset + Vector2(shake_dx, -hop_up)
+
+
+func _on_canvas_draw() -> void:
+	if _canvas == null or _tex == null:
+		return
 	if _prev_tex != null and _fade < 1.0:
-		_draw_picture(_prev_tex, clampf(1.0 - _fade, 0.0, 1.0))
-		_draw_picture(_tex, clampf(_fade * 1.6, 0.0, 1.0))
+		_draw_picture(_canvas, _prev_tex, clampf(1.0 - _fade, 0.0, 1.0))
+		_draw_picture(_canvas, _tex, clampf(_fade * 1.6, 0.0, 1.0))
 	else:
-		_draw_picture(_tex, 1.0)
-	draw_set_transform_matrix(Transform2D.IDENTITY)
+		_draw_picture(_canvas, _tex, 1.0)
 
 
-func _draw_picture(tex: Texture2D, alpha: float) -> void:
+func _draw_picture(ci: CanvasItem, tex: Texture2D, alpha: float) -> void:
 	if alpha <= 0.001:
 		return
 	var r: Rect2 = _fit_rect(tex)
 	if flip_h:
 		# A negative width flips the texture in place (the rect keeps its position).
 		r = Rect2(r.position, Vector2(-r.size.x, r.size.y))
-	draw_texture_rect(tex, r, false, Color(1.0, 1.0, 1.0, alpha))
+	ci.draw_texture_rect(tex, r, false, Color(1.0, 1.0, 1.0, alpha))
 
 
 func _process(delta: float) -> void:
@@ -526,7 +637,7 @@ func _process(delta: float) -> void:
 		var off: bool = _motion_off()
 		if off != _motion_off_cached:
 			_motion_off_cached = off
-			queue_redraw()
+			_sync_canvas_transform()
 	if _prev_tex != null:
 		if _motion_off_cached:
 			_fade = 1.0
@@ -536,13 +647,13 @@ func _process(delta: float) -> void:
 			_fade = 1.0
 			_prev_tex = null
 			_prev_name = ""
-		queue_redraw()
+		_redraw_canvas()
 	if breathing and not _motion_off_cached:
 		_breath_time += delta
 		_redraw_accum += delta
 		if _redraw_accum >= REDRAW_INTERVAL_SEC:
 			_redraw_accum = 0.0
-			queue_redraw()
+			_sync_canvas_transform()
 	_sync_process()
 
 

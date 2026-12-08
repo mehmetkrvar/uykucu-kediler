@@ -44,6 +44,7 @@ static var cache_dir: String = CACHE_DIR
 static var last_stats: Dictionary = {}
 
 static var _prebuilding: Dictionary = {}
+static var _task_ids: Array[int] = []
 static var _state_mutex: Mutex = Mutex.new()
 
 const _GREEN := 0x1F7E9   # green square
@@ -289,6 +290,7 @@ static func load_level(date: String) -> LevelData:
 
 ## Builds and caches the date's level on a worker thread if it is not cached yet. Safe to call often.
 static func prebuild(date: String) -> void:
+	_reap_tasks()
 	if not is_valid_date(date) or FileAccess.file_exists(cache_path(date)):
 		return
 	_state_mutex.lock()
@@ -297,7 +299,26 @@ static func prebuild(date: String) -> void:
 	_state_mutex.unlock()
 	if busy:
 		return
-	WorkerThreadPool.add_task(_prebuild_task.bind(date), true, "prebuild daily %s" % date)
+	# Low priority so background generation never steals CPU frames from active mobile gameplay.
+	var tid: int = WorkerThreadPool.add_task(_prebuild_task.bind(date), false, "prebuild daily %s" % date)
+	_state_mutex.lock()
+	_task_ids.append(tid)
+	_state_mutex.unlock()
+
+
+static func _reap_tasks() -> void:
+	_state_mutex.lock()
+	var completed: Array[int] = []
+	var still_running: Array[int] = []
+	for tid: int in _task_ids:
+		if WorkerThreadPool.is_task_completed(tid):
+			completed.append(tid)
+		else:
+			still_running.append(tid)
+	_task_ids = still_running
+	_state_mutex.unlock()
+	for tid: int in completed:
+		WorkerThreadPool.wait_for_task_completion(tid)
 
 
 ## True while a prebuild task for the date is queued or running.

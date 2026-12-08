@@ -47,10 +47,12 @@ class _Particle:
 	var kind: int = 0
 
 
+const REDRAW_STEP_SEC: float = 1.0 / 30.0
 var _effect: StringName = RoomThemeScript.EFFECT_NONE
 var _board_rect: Rect2 = Rect2()
 var _cell_size: float = 0.0
 var _time: float = 0.0
+var _redraw_accum: float = 0.0
 var _particles: Array[_Particle] = []
 
 var _gull_period: float = 11.2
@@ -147,7 +149,10 @@ func _process(delta: float) -> void:
 		return
 	_time += dt
 	_advance(dt)
-	queue_redraw()
+	_redraw_accum += dt
+	if _redraw_accum >= REDRAW_STEP_SEC:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 
 # --- Lifecycle & Helpers ----------------------------------------------------------------------
