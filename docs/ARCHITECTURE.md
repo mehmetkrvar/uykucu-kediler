@@ -2492,3 +2492,57 @@ Add "boot_intro": "res://scenes/boot_intro.tscn" to SCENES. Fade tweens use TRAN
 New: tests/test_cat_painter.gd (painter: every catalog look and every pose draws without errors, puppet wake_up /
 fall_asleep emit their signals with motion on and off), tests/test_logo_view.gd (logo), tests/test_boot_intro.gd (intro:
 day and night, skip, natural finish emits finished once, motion off finishes fast, auto_route false never calls Router).
+
+# Art pack integration (painted art + live animation)
+
+The owner's painted art pack (C:/Users/mehme/Downloads/uykucu_kediler_gorsel_paketi, 57 sheets) is cut by
+`scripts/tools/extract_art_pack.py` into `assets/art/` (261 textures, alpha-matted) and read only through
+`ArtAssets` (`scripts/core/art_assets.gd`, static, cached; returns null when a file is missing). The first attempt
+(commits 0df5ac3..7d00763, reverted) swapped code for flat pictures and lost the animation and the cat variety. Rules now:
+
+1. **Pictures replace the static look, never the life.** Every existing animation stays: breathing, blinking, hops,
+   zzz, shakes, sleep waves, idle loops, tweens, press feel, theme cross-fades. Motion is applied to the pictures as
+   transforms (scale with a bottom pivot for breathing, position bobs, small rotations, alpha cross-fades between state
+   pictures, particle sprites from `assets/art/vfx`). Do not delete procedural drawing code that a fallback needs:
+   when `ArtAssets` returns null, draw what was drawn before.
+2. **Cats are never all the same colour.** Board and house cats use the tabby state pictures recoloured per cat by
+   `CatSpriteView` (below); album and guest cats use their catalog colours, so a cat looks the same on the board and
+   in the album.
+3. Day and night: use the night picture where one exists (rooms, logos), otherwise keep the existing Palette night
+   tint. Reduce motion: no animation, settled frames.
+4. Text stays real text (tr()), never baked into pictures, except the two logo images and the two loading screens.
+5. Performance: no texture loads inside `_draw()` (cache in a var or rely on ArtAssets' cache), no new StyleBox per draw,
+   idle animation through tweens or a throttled `_process` that stops when hidden or motion is off.
+
+## CatSpriteView (scripts/board/cat_sprite.gd, class_name CatSpriteView, extends Control, node) — owner: cats
+Draws one cat picture with a recolour shader (`res://shaders/cat_recolor.gdshader`, gl_compatibility safe) set as its
+own `material`, so nothing else drawn by the parent is recoloured.
+```
+const STATES: Array[StringName] = [&"waiting", &"looking", &"uneasy", &"uncertain", &"wrong_shape", &"sleeping"]
+const KIND_PICTURES: Dictionary  # kind -> {awake, sleep} picture names in cats/special: mystery, box, long (h / v)
+var state: StringName = &"waiting"   # setter cross-fades to the new picture (0.15 s; instant when motion off)
+var kind: StringName = &""           # "" = tabby pictures; &"mystery", &"box", &"long" use the special pictures
+var long_vertical: bool = false
+var coat: Dictionary                 # from coat_for_look / coat_for_index; setter updates the shader uniforms
+var breathing: bool = true           # gentle scale 1 +/- 0.025 from the bottom centre (3.2 s asleep, 2.4 s awake)
+func hop() -> void                   # small happy hop (placement / wake)
+func shake() -> void                 # restless shake (uneasy / wrong shape)
+static func coat_for_index(i: int) -> Dictionary   # 12 board coats, i wraps: ginger tabby, grey tabby, brown tabby,
+	# cream, black tuxedo (white belly), snow white, blue-grey, chocolate, lilac, silver tabby, caramel, smoke
+static func coat_for_look(look: Dictionary) -> Dictionary   # CatCatalog.look(id) colours -> coat (fur, pattern_color, eyes; golden)
+# coat keys: "fur": Color, "stripe": Color, "belly": Color, "eye": Color, "stripe_strength": float 0..1 (0 = solid coat)
+```
+The shader maps the tabby's warm fur pixels by brightness between stripe and fur colours, tints the cream belly
+pixels to belly, recolours the green iris to eye, and leaves pink (ears, nose, blush) and the dark outline alone
+(outline follows the stripe colour, darkened). The picture keeps its aspect ratio, bottom-centred in the rect.
+
+## UiIcons / UiIconView / UiTheme / widgets — owner: design
+`UiIcons.draw` and `UiIconView` draw the pack icon (ArtAssets.icon / kit / vfx) when one exists for the id and fall
+back to the vector icon. New ids for every pack icon (undo, restart, hint_lantern, fit_zoom, camera, gift, golden_shard,
+sec_*, slot_*, diff_*, quest_*). UiTheme follows the pack palette: PRIMARY is the pack's peach pill (kit
+btn_primary_* as StyleBoxTexture where the button is tall enough, else matching flat colours), SECONDARY the cream pill,
+toggles use kit toggle_on / toggle_off (CozySwitch keeps switch_on and its tween), sliders use slider_grabber_paw /
+_fish, FishIcon uses vfx fish_sm when available. LogoView shows ArtAssets.logo(locale, night) with its reveal animation.
+
+## Screens — owners listed in the task split (cats, board, menu, flow, screens)
+Use the pictures named in ArtAssets; keep every public member, node name, signal and size that tests check.

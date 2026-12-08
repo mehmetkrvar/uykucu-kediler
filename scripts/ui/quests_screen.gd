@@ -28,7 +28,7 @@ var bonus_button: Button
 
 var _background: ColorRect
 var _fish_pill: FishPill
-var _bonus_icon: UiIconView
+var _bonus_icon: _BonusChestArt
 var _bonus_ready: bool = false
 var _quest_refs: Array[Dictionary] = []
 var _pulse_tweens: Array[Tween] = []
@@ -174,13 +174,9 @@ func _build_ui() -> void:
 	bhead.add_theme_constant_override("separation", 14)
 	bbox.add_child(bhead)
 
-	_bonus_icon = UiIconView.new()
+	_bonus_icon = _BonusChestArt.new()
 	_bonus_icon.name = "BonusChestIcon"
-	_bonus_icon.icon_id = &"chest"
-	_bonus_icon.primary_key = "accent"
-	_bonus_icon.secondary_key = "lamp"
-	_bonus_icon.ink_key = "text"
-	_bonus_icon.custom_minimum_size = Vector2(48.0, 48.0)
+	_bonus_icon.custom_minimum_size = Vector2(64.0, 58.0)
 	_bonus_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bhead.add_child(_bonus_icon)
 
@@ -214,18 +210,14 @@ func _build_quest_slots() -> void:
 
 		var icon_wrap: PanelContainer = PanelContainer.new()
 		icon_wrap.name = "CategoryBadge"
-		icon_wrap.custom_minimum_size = Vector2(56.0, 56.0)
+		icon_wrap.custom_minimum_size = Vector2(60.0, 60.0)
 		icon_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(icon_wrap)
 
-		var icon_view: UiIconView = UiIconView.new()
+		var icon_view: _QuestArtIcon = _QuestArtIcon.new()
 		icon_view.name = "CategoryIcon"
-		icon_view.icon_id = &"quest"
-		icon_view.primary_key = "accent"
-		icon_view.secondary_key = "surface"
-		icon_view.ink_key = "text"
-		icon_view.custom_minimum_size = Vector2(36.0, 36.0)
+		icon_view.custom_minimum_size = Vector2(44.0, 44.0)
 		icon_view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		icon_view.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon_wrap.add_child(icon_view)
@@ -314,10 +306,8 @@ func _update_quest_cards(d: String) -> void:
 			btn.text = "+%d" % reward
 		claim_buttons[qid] = btn
 
-		var icon_view: UiIconView = slot["icon_view"] as UiIconView
-		icon_view.icon_id = _category_icon_id(cat)
-		icon_view.primary_key = _category_color_key(cat)
-		icon_view.queue_redraw()
+		var icon_view: _QuestArtIcon = slot["icon_view"] as _QuestArtIcon
+		icon_view.set_quest_icon(_quest_art_icon_name(qid, cat), _category_icon_id(cat), _category_color_key(cat))
 
 		var tier_lbl: Label = slot["tier_lbl"] as Label
 		tier_lbl.text = tr(DailyQuestsScript.tier_key(tier))
@@ -346,6 +336,8 @@ func _refresh_bonus_card(d: String) -> void:
 	var claimed: bool = bool(st.get("bonus_claimed", false))
 	var ready: bool = DailyQuestsScript.can_claim_all_bonus(d)
 	_bonus_ready = ready
+	if _bonus_icon != null:
+		_bonus_icon.set_state(claimed, ready)
 	bonus_title_label.text = _format_tr("QUESTS_ALL_BONUS", DailyQuestsScript.ALL_BONUS_FISH)
 	bonus_progress_label.text = "%d / %d" % [comp, DailyQuestsScript.QUEST_COUNT]
 	bonus_button.disabled = not ready
@@ -379,7 +371,8 @@ func _apply_palette() -> void:
 		UiTheme.apply_card(card, &"card")
 		var icon_wrap: PanelContainer = r["icon_wrap"] as PanelContainer
 		UiTheme.apply_card(icon_wrap, &"inset")
-		var icon_view: UiIconView = r["icon_view"] as UiIconView
+		var icon_view: _QuestArtIcon = r["icon_view"] as _QuestArtIcon
+		icon_view.is_night = is_night
 		icon_view.queue_redraw()
 
 		var tier: int = int(r["tier"])
@@ -413,6 +406,11 @@ func _apply_palette() -> void:
 		hero_bonus.stitch_color = Color(border_col.r, border_col.g, border_col.b, 0.72)
 		hero_bonus.queue_redraw()
 	if _bonus_icon != null:
+		_bonus_icon.is_night = is_night
+		_bonus_icon.glow_color = UiTokens.color("lamp") if is_night else UiTokens.color("accent")
+		_bonus_icon.primary_color = UiTokens.color("accent")
+		_bonus_icon.secondary_color = UiTokens.color("lamp")
+		_bonus_icon.ink_color = UiTokens.color("text")
 		_bonus_icon.queue_redraw()
 	UiTheme.apply_label(bonus_title_label, UiTokens.TYPE_H2, &"bold", "text")
 	UiTheme.apply_label(bonus_progress_label, UiTokens.TYPE_H2, &"bold", "text")
@@ -487,6 +485,49 @@ func _kill_animations() -> void:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_stagger_tweens.clear()
+	if _bonus_icon != null:
+		_bonus_icon.stop_animation()
+
+
+func _quest_art_icon_name(qid: String, cat: String) -> String:
+	match qid:
+		"pet_cat":
+			return "quest_pet_cat"
+		"buy_item":
+			return "quest_buy_item"
+		"big_bed_1":
+			return "quest_big_bed"
+		"drag_5":
+			return "quest_blanket"
+		"hintless_1", "hintless_streak_2":
+			return "quest_hintless"
+		"peak_hintless":
+			return "quest_peak"
+		"fast_level":
+			return "quest_speed"
+	match cat:
+		"blankets":
+			return "quest_blanket"
+		"big_bed":
+			return "quest_big_bed"
+		"perfect":
+			return "quest_hintless"
+		"peak":
+			return "quest_peak"
+		"speed":
+			return "quest_speed"
+		"daily":
+			return "calendar"
+		"routine":
+			return "moon"
+		"pajama":
+			return "pajama"
+		"house":
+			return "quest_buy_item"
+		"kind":
+			return "star"
+		_:
+			return "quests"
 
 
 func _category_icon_id(cat: String) -> StringName:
@@ -553,6 +594,8 @@ func _on_claim_bonus_pressed() -> void:
 	if DailyQuestsScript.claim_all_bonus(date_override) > 0:
 		_play_sfx(&"cat_unlock")
 		refresh()
+		if _bonus_icon != null:
+			_bonus_icon.play_open_animation()
 
 
 func _connect_signals() -> void:
@@ -673,3 +716,189 @@ class _QuestBar extends Control:
 		if r.size.x <= 2.0 or r.size.y <= 2.0:
 			return
 		UiDraw.draw_progress_bar(self, r, ratio, track_color, fill_color, border_color, sheen_color)
+
+
+## Painted quest row icon via ArtAssets.icon("quest_*") with vector fallback when missing.
+class _QuestArtIcon extends Control:
+	var is_night: bool = false
+	var _art_name: String = "quests"
+	var _fallback_id: StringName = &"quest"
+	var _color_key: String = "accent"
+	var _tex: Texture2D = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_quest_icon(art_name: String, fallback_id: StringName, color_key: String) -> void:
+		_fallback_id = fallback_id
+		_color_key = color_key
+		if _art_name != art_name or _tex == null:
+			_art_name = art_name
+			var raw: Texture2D = ArtAssets.icon(art_name)
+			_tex = ArtAssets.sized_texture(raw, 96) if raw != null else null
+		queue_redraw()
+
+	func _draw() -> void:
+		if size.x <= 2.0 or size.y <= 2.0:
+			return
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if _tex != null:
+			var tint: Color = Color(0.96, 0.95, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, _tex, rect, tint)
+			return
+		UiIcons.draw_vector(
+			self,
+			_fallback_id,
+			rect,
+			UiTokens.color(_color_key),
+			UiTokens.color("surface"),
+			UiTokens.color("text")
+		)
+
+
+## All-3 bonus chest picture (ArtAssets.kit chest_closed / chest_open) with ready wiggle and open pop.
+class _BonusChestArt extends Control:
+	var is_night: bool = false
+	var glow_color: Color = Color("#F2A65A")
+	var primary_color: Color = Color("#F2A65A")
+	var secondary_color: Color = Color("#FFD98E")
+	var ink_color: Color = Color("#4A3B32")
+
+	var _tex_closed: Texture2D = null
+	var _tex_open: Texture2D = null
+	var _tex_sparkle: Texture2D = null
+	var _ready_pulse: bool = false
+	var _show_open_tex: bool = false:
+		set(value):
+			_show_open_tex = value
+			queue_redraw()
+	var _wobble_rot: float = 0.0:
+		set(value):
+			_wobble_rot = value
+			queue_redraw()
+	var _chest_scale: Vector2 = Vector2.ONE:
+		set(value):
+			_chest_scale = value
+			queue_redraw()
+	var _sparkle_t: float = 0.0:
+		set(value):
+			_sparkle_t = value
+			queue_redraw()
+	var _anim_tween: Tween = null
+	var _idle_tween: Tween = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_prefetch()
+
+	func _exit_tree() -> void:
+		stop_animation()
+
+	func _prefetch() -> void:
+		var closed_raw: Texture2D = ArtAssets.kit("chest_closed")
+		if closed_raw == null:
+			closed_raw = ArtAssets.icon("chest")
+		_tex_closed = ArtAssets.sized_texture(closed_raw, 128) if closed_raw != null else null
+		var open_raw: Texture2D = ArtAssets.kit("chest_open")
+		_tex_open = ArtAssets.sized_texture(open_raw, 128) if open_raw != null else null
+		var star_raw: Texture2D = ArtAssets.vfx("gold_star")
+		_tex_sparkle = ArtAssets.sized_texture(star_raw, 48) if star_raw != null else null
+
+	func stop_animation() -> void:
+		if _anim_tween != null and _anim_tween.is_valid():
+			_anim_tween.kill()
+		_anim_tween = null
+		if _idle_tween != null and _idle_tween.is_valid():
+			_idle_tween.kill()
+		_idle_tween = null
+
+	func set_state(claimed: bool, ready: bool) -> void:
+		_ready_pulse = ready and not claimed
+		if _anim_tween != null and _anim_tween.is_valid():
+			return
+		_show_open_tex = claimed
+		_sparkle_t = 0.0
+		_start_idle_if_needed()
+		queue_redraw()
+
+	func _start_idle_if_needed() -> void:
+		if _idle_tween != null and _idle_tween.is_valid():
+			_idle_tween.kill()
+		_idle_tween = null
+		_wobble_rot = 0.0
+		_chest_scale = Vector2.ONE
+		if not _ready_pulse or not UiTokens.motion_enabled() or not is_inside_tree():
+			return
+		_idle_tween = create_tween().set_loops()
+		_idle_tween.tween_interval(1.2)
+		_idle_tween.tween_property(self, "_wobble_rot", -0.09, 0.09).set_trans(Tween.TRANS_SINE)
+		_idle_tween.tween_property(self, "_wobble_rot", 0.09, 0.10).set_trans(Tween.TRANS_SINE)
+		_idle_tween.tween_property(self, "_wobble_rot", -0.05, 0.08).set_trans(Tween.TRANS_SINE)
+		_idle_tween.tween_property(self, "_wobble_rot", 0.0, 0.08).set_trans(Tween.TRANS_SINE)
+
+	func play_open_animation() -> void:
+		stop_animation()
+		_ready_pulse = false
+		if not UiTokens.motion_enabled() or not is_inside_tree():
+			_show_open_tex = true
+			_wobble_rot = 0.0
+			_chest_scale = Vector2.ONE
+			_sparkle_t = 0.0
+			queue_redraw()
+			return
+		_show_open_tex = false
+		_wobble_rot = 0.0
+		_chest_scale = Vector2.ONE
+		_sparkle_t = 0.0
+		_anim_tween = create_tween()
+		_anim_tween.tween_property(self, "_wobble_rot", -0.14, 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", 0.14, 0.08).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", -0.09, 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", 0.0, 0.06).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_anim_tween.parallel().tween_property(self, "_chest_scale", Vector2(1.09, 0.89), 0.06).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_anim_tween.tween_callback(func() -> void:
+			_show_open_tex = true
+			_chest_scale = Vector2(1.20, 1.20)
+		)
+		_anim_tween.tween_property(self, "_chest_scale", Vector2.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_anim_tween.parallel().tween_property(self, "_sparkle_t", 1.0, 0.52).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_anim_tween.tween_callback(func() -> void:
+			_sparkle_t = 0.0
+		)
+
+	func _draw() -> void:
+		if size.x <= 4.0 or size.y <= 4.0:
+			return
+		var center: Vector2 = size * 0.5
+		if _show_open_tex or _ready_pulse or is_night:
+			var glow_r: float = minf(size.x, size.y) * 0.54
+			var a: float = 0.24 if (_show_open_tex or _ready_pulse) else 0.14
+			draw_circle(center, glow_r, Color(glow_color.r, glow_color.g, glow_color.b, a))
+
+		var pivot: Vector2 = Vector2(size.x * 0.5, size.y * 0.80)
+		draw_set_transform(pivot, _wobble_rot, _chest_scale)
+		var local_rect: Rect2 = Rect2(-pivot + Vector2(2.0, 1.0), Vector2(size.x - 4.0, size.y - 2.0))
+		var tex: Texture2D = _tex_open if (_show_open_tex and _tex_open != null) else _tex_closed
+		if tex != null:
+			var tint: Color = Color(0.96, 0.94, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, tex, local_rect, tint)
+		else:
+			UiIcons.draw_vector(self, &"chest", local_rect, primary_color, secondary_color, ink_color)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		if _sparkle_t > 0.001 and _sparkle_t < 0.999:
+			var burst_origin: Vector2 = Vector2(size.x * 0.5, size.y * 0.36)
+			var angles: Array[float] = [-2.50, -1.95, -1.57, -1.18, -0.62]
+			var max_dist: float = minf(size.x, size.y) * 0.55
+			var fade: float = sin(_sparkle_t * PI)
+			var star_sz: float = lerpf(8.0, 15.0, fade)
+			for i: int in angles.size():
+				var ang: float = angles[i]
+				var dist: float = max_dist * (0.35 + 0.65 * _sparkle_t) * (0.85 if i % 2 == 1 else 1.0)
+				var sp_c: Vector2 = burst_origin + Vector2(cos(ang), sin(ang)) * dist
+				var sp_rect: Rect2 = Rect2(sp_c - Vector2(star_sz * 0.5, star_sz * 0.5), Vector2(star_sz, star_sz))
+				if _tex_sparkle != null:
+					ArtAssets.draw_contain(self, _tex_sparkle, sp_rect, Color(1.0, 0.98, 0.90, fade))
+				else:
+					UiIcons.draw_vector(self, &"sparkle", sp_rect, Color(glow_color.r, glow_color.g, glow_color.b, fade),
+						secondary_color, Color(ink_color.r, ink_color.g, ink_color.b, fade * 0.6))

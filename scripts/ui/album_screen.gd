@@ -32,8 +32,11 @@ const CORNER_DETAIL: int = 12
 const MIN_BUTTON_HEIGHT: float = 96.0
 const TOP_BUTTON_MIN_WIDTH: float = 148.0
 const FILTER_BUTTON_HEIGHT: float = 64.0
-const TILE_MIN_SIZE: Vector2 = Vector2(180.0, 214.0)
-const TILE_CAT_SIZE: float = 136.0
+const TILE_MIN_SIZE: Vector2 = Vector2(180.0, 236.0)
+const TILE_CAT_SIZE: float = 150.0
+## Art pack: painted portrait culling / sleepy life.
+const CULL_CHECK_SEC: float = 0.2
+const TILE_NAP_SEC: float = 4.5
 const DETAIL_CAT_SIZE: float = 212.0
 const TITLE_FONT_SIZE: int = 40
 const SECONDARY_FONT_SIZE: int = 26
@@ -99,6 +102,10 @@ var _shard_star: Control
 var _tile_refs: Dictionary = {}   # cat_id -> Dictionary of inner node refs
 var _detail_open: bool = false
 var _detail_tween: Tween = null
+var _detail_portrait: _AlbumPortrait = null
+var _detail_portrait_cat: String = ""
+var _cull_wait: float = 0.0
+var _tap_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
@@ -106,9 +113,11 @@ func _ready() -> void:
 	if theme == null and ResourceLoader.exists(THEME_PATH):
 		theme = load(THEME_PATH) as Theme
 	CatAlbumScript.check_milestones()
+	_tap_rng.randomize()
 	_build_ui()
 	_connect_signals()
 	refresh()
+	set_process(true)
 
 
 func _exit_tree() -> void:
@@ -132,6 +141,48 @@ func _unhandled_input(event: InputEvent) -> void:
 		if vp != null:
 			vp.set_input_as_handled()
 		_handle_back()
+
+
+## Art pack: only portraits inside the visible scroll area animate (checked a few times a second).
+func _process(delta: float) -> void:
+	_cull_wait -= delta
+	if _cull_wait > 0.0:
+		return
+	_cull_wait = CULL_CHECK_SEC
+	_update_portrait_culling()
+
+
+func _update_portrait_culling() -> void:
+	var motion: bool = UiTokens.motion_enabled() and is_visible_in_tree()
+	# The detail card covers the grid: grid portraits rest while it is open (running naps still finish).
+	var grid_motion: bool = motion and not _detail_open
+	var view: Rect2 = scroll_container.get_global_rect() if scroll_container != null else Rect2()
+	view = view.grow(40.0)
+	for cid_v: Variant in _tile_refs.keys():
+		var refs: Dictionary = _tile_refs[cid_v] as Dictionary
+		var portrait: _AlbumPortrait = refs.get("portrait", null) as _AlbumPortrait
+		if portrait == null:
+			continue
+		var on_screen: bool = grid_motion and portrait.mode == _AlbumPortrait.Mode.OPEN \
+				and view.intersects(portrait.get_global_rect())
+		if portrait.animating != on_screen:
+			portrait.animating = on_screen
+	if _detail_portrait != null:
+		var want: bool = motion and _detail_open and _detail_portrait.visible
+		if _detail_portrait.animating != want:
+			_detail_portrait.animating = want
+
+
+## Deterministic "dozing" cats: about a third by day, two thirds at night.
+func _is_dozing(cat_id: String) -> bool:
+	var h: int = absi(hash(cat_id))
+	if _is_night_mode():
+		return h % 3 != 2
+	return h % 3 == 0
+
+
+func _portrait_phase(cat_id: String) -> float:
+	return float(absi(hash(cat_id + "#phase")) % 1000) / 1000.0
 
 
 func refresh() -> void:
@@ -194,6 +245,13 @@ func close_detail() -> void:
 	_kill_detail_tween()
 	detail_overlay.visible = false
 	detail_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The grid cat keeps the mood of the detail card: put to sleep there, it naps a little longer here.
+	if detail_cat_view != null and detail_cat_view.state == CatViewScript.State.SLEEPING:
+		var refs: Dictionary = _tile_refs.get(detail_cat_id, {}) as Dictionary
+		var portrait: _AlbumPortrait = refs.get("portrait", null) as _AlbumPortrait
+		if portrait != null and portrait.mode == _AlbumPortrait.Mode.OPEN:
+			portrait.nap(TILE_NAP_SEC)
+	_cull_wait = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +497,16 @@ func _build_detail_modal() -> void:
 	detail_cat_view.setup(dummy_cat)
 	detail_portrait_button.add_child(detail_cat_view)
 
+	_detail_portrait = _AlbumPortrait.new()
+	_detail_portrait.name = "DetailPortrait"
+	_detail_portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_detail_portrait.offset_left = 6.0
+	_detail_portrait.offset_top = 6.0
+	_detail_portrait.offset_right = -6.0
+	_detail_portrait.offset_bottom = -6.0
+	_detail_portrait.visible = false
+	detail_portrait_button.add_child(_detail_portrait)
+
 	var qmark: _SecretMark = _SecretMark.new()
 	qmark.name = "DetailSecretMark"
 	qmark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -620,6 +688,7 @@ func _rebuild_grid() -> void:
 		tiles[cid] = tile
 	if scroll_container is TouchScrollScript:
 		(scroll_container as TouchScrollScript).fix_child_filters()
+	_cull_wait = 0.0
 
 
 func _create_tile(entry: Dictionary, unlocked: bool, unseen: bool, golden: bool) -> Button:
@@ -689,11 +758,24 @@ func _create_tile(entry: Dictionary, unlocked: bool, unseen: bool, golden: bool)
 
 	var cv: CatViewScript = null
 	var qmark: _SecretMark = null
+	var portrait: _AlbumPortrait = null
+	var pic: Texture2D = ArtAssets.album_cat(cid) if unlocked else ArtAssets.album_cat("card_locked")
 	if is_secret_locked:
 		qmark = _SecretMark.new()
 		qmark.name = "SecretMark"
 		qmark.custom_minimum_size = Vector2(TILE_CAT_SIZE, TILE_CAT_SIZE)
 		port_center.add_child(qmark)
+	elif pic != null:
+		portrait = _AlbumPortrait.new()
+		portrait.name = "CatPortrait"
+		portrait.custom_minimum_size = Vector2(TILE_CAT_SIZE, TILE_CAT_SIZE)
+		portrait.picture = pic
+		portrait.mode = _AlbumPortrait.Mode.OPEN if unlocked else _AlbumPortrait.Mode.LOCKED
+		portrait.golden = golden
+		portrait.dozing = unlocked and _is_dozing(cid)
+		portrait.night = _is_night_mode()
+		portrait.phase = _portrait_phase(cid)
+		port_center.add_child(portrait)
 	else:
 		var dummy: CatDataScript = CatDataScript.new()
 		dummy.kind = CatDataScript.Kind.NORMAL
@@ -725,6 +807,7 @@ func _create_tile(entry: Dictionary, unlocked: bool, unseen: bool, golden: bool)
 		"gold_star": gold_mark,
 		"cat_view": cv,
 		"secret_mark": qmark,
+		"portrait": portrait,
 	}
 	return tile
 
@@ -752,13 +835,29 @@ func _refresh_detail_content() -> void:
 	detail_golden_tag.visible = golden
 	detail_golden_tag.text = tr("ALBUM_GOLDEN_ACTIVE")
 
+	var dpic: Texture2D = ArtAssets.album_cat(detail_cat_id) if unlocked else ArtAssets.album_cat("card_locked")
+	var use_pic: bool = dpic != null and not is_secret_locked
+	if _detail_portrait != null:
+		_detail_portrait.visible = use_pic
+		if use_pic:
+			if _detail_portrait_cat != detail_cat_id:
+				_detail_portrait_cat = detail_cat_id
+				_detail_portrait.reset_effects()
+			_detail_portrait.picture = dpic
+			_detail_portrait.mode = _AlbumPortrait.Mode.OPEN if unlocked else _AlbumPortrait.Mode.LOCKED
+			_detail_portrait.golden = golden
+			_detail_portrait.dozing = unlocked and _is_dozing(detail_cat_id)
+			_detail_portrait.night = _is_night_mode()
+			_detail_portrait.phase = _portrait_phase(detail_cat_id)
+			_detail_portrait.hold_nap = unlocked and detail_cat_view.state == CatViewScript.State.SLEEPING
+			_detail_portrait.queue_redraw()
 	if is_secret_locked:
 		detail_cat_view.visible = false
 		detail_secret_mark.visible = true
 		detail_tap_hint_label.visible = false
 		detail_name_label.text = tr("ALBUM_SECRET_NAME")
 	else:
-		detail_cat_view.visible = true
+		detail_cat_view.visible = not use_pic
 		detail_secret_mark.visible = false
 		detail_cat_view.custom_look = CatCatalogScript.look(detail_cat_id, golden)
 		detail_cat_view.silhouette = not unlocked
@@ -923,6 +1022,17 @@ func _apply_palette() -> void:
 			smark.fill = _rarity_color(CatCatalogScript.Rarity.SECRET).lerp(grid_col, 0.45)
 			smark.ink = text_col
 			smark.queue_redraw()
+		var portrait: _AlbumPortrait = refs.get("portrait", null) as _AlbumPortrait
+		if portrait != null:
+			portrait.night = is_night
+			portrait.dozing = unlocked and _is_dozing(str(cid))
+			portrait.queue_redraw()
+	if _detail_portrait != null:
+		_detail_portrait.night = is_night
+		if not detail_cat_id.is_empty():
+			_detail_portrait.dozing = CatAlbumScript.is_unlocked(detail_cat_id) and _is_dozing(detail_cat_id)
+		_detail_portrait.queue_redraw()
+	_cull_wait = 0.0
 
 	_apply_detail_palette(is_night, bg_col, text_col, soft_text, grid_col, border_col, positive_col, gold_border, shadow_col)
 
@@ -1112,7 +1222,21 @@ func _on_filter_pressed(rarity: int) -> void:
 
 func _on_tile_pressed(cat_id: String) -> void:
 	_play_sfx(&"ui_tap")
+	_tile_react(cat_id)
 	open_detail(cat_id)
+
+
+## Tapping a collected cat makes it curl up for a short nap or purr a little heart.
+func _tile_react(cat_id: String) -> void:
+	if not _tile_refs.has(cat_id):
+		return
+	var portrait: _AlbumPortrait = (_tile_refs[cat_id] as Dictionary).get("portrait", null) as _AlbumPortrait
+	if portrait == null or portrait.mode != _AlbumPortrait.Mode.OPEN:
+		return
+	if portrait.is_napping() or _tap_rng.randf() < 0.5:
+		portrait.purr()
+	else:
+		portrait.nap(TILE_NAP_SEC)
 
 
 func _on_detail_backdrop_input(event: InputEvent) -> void:
@@ -1130,10 +1254,16 @@ func _on_detail_portrait_pressed() -> void:
 		return
 	if detail_cat_view.state == CatViewScript.State.SLEEPING:
 		detail_cat_view.set_state(CatViewScript.State.WAITING)
-		_play_sfx(&"ui_tap")
+		_play_sfx(&"mrr")
+		if _detail_portrait != null:
+			_detail_portrait.wake()
+			_detail_portrait.purr()
 	else:
 		detail_cat_view.set_state(CatViewScript.State.SLEEPING)
 		_play_sfx(&"cat_sleep")
+		if _detail_portrait != null:
+			_detail_portrait.hold_nap = true
+			_detail_portrait.nap(0.6)
 
 
 func _on_detail_golden_pressed() -> void:
@@ -1311,6 +1441,10 @@ class _SecretMark extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
+		var card: Texture2D = ArtAssets.album_cat("card_secret")
+		if card != null:
+			ArtAssets.draw_contain(self, card, Rect2(Vector2.ZERO, size))
+			return
 		var c: Vector2 = size * 0.5
 		var r: float = minf(size.x, size.y) * 0.38
 		draw_circle(c, r, Color(fill.r, fill.g, fill.b, 0.55))
@@ -1336,9 +1470,18 @@ class _HeartsRow extends Control:
 	func _draw() -> void:
 		var step: float = size.x / float(maxi(total, 1))
 		var r: float = minf(step * 0.34, size.y * 0.38)
+		# Art pack: painted hearts (full / empty) when present, vector hearts otherwise.
+		var full_tex: Texture2D = ArtAssets.album_cat("heart_full")
+		var empty_tex: Texture2D = ArtAssets.album_cat("heart_empty")
+		var side: float = minf(step * 0.86, size.y)
 		for i: int in range(total):
 			var cx: float = step * (float(i) + 0.5)
 			var cy: float = size.y * 0.52
+			var tex: Texture2D = full_tex if i < filled else empty_tex
+			if tex != null:
+				var cell: Rect2 = Rect2(Vector2(cx, size.y * 0.5) - Vector2(side, side) * 0.5, Vector2(side, side))
+				ArtAssets.draw_contain(self, tex, cell, Color(1.0, 1.0, 1.0, 1.0 if i < filled else 0.85))
+				continue
 			var col: Color = fill_color if i < filled else empty_color
 			_draw_heart(Vector2(cx, cy), r, col)
 
@@ -1351,3 +1494,362 @@ class _HeartsRow extends Control:
 			c + Vector2(0.0, r * 0.92),
 		])
 		draw_colored_polygon(tri, col)
+
+
+## Art pack: a painted album portrait with sleepy life. The picture keeps its own painted frame still while
+## the inner picture breathes from the bottom (a tiny zoom, so nothing spills over the frame). Dozing cats get
+## a soft moon-glow and floating zzz sprites; nap() adds a warm dim veil and slower breathing; purr() pops
+## little hearts. Golden cats get a warm gold wash, a moving shimmer band, twinkling sparkles and the painted
+## gold frame. Locked cards (card_locked) stay a still silhouette. Animates only while `animating` is true
+## (the screen culls off-screen tiles) and motion is enabled; otherwise draws a settled frame.
+class _AlbumPortrait extends Control:
+	enum Mode { OPEN, LOCKED, SECRET }
+
+	const INSET: float = 0.09
+	const BREATH_AMP: float = 0.024
+	const BREATH_AWAKE_SEC: float = 3.0
+	const BREATH_DOZE_SEC: float = 4.2
+	const BREATH_NAP_SEC: float = 5.2
+	const FRAME_STEP_SEC: float = 1.0 / 30.0
+
+	static var _gold_frame_box: StyleBoxTexture = null
+
+	var picture: Texture2D = null
+	var mode: int = Mode.OPEN
+	var golden: bool = false
+	var dozing: bool = false
+	var night: bool = false
+	var phase: float = 0.0
+	## Detail card: nap until wake() instead of a timed nap.
+	var hold_nap: bool = false
+	var animating: bool = false:
+		set(value):
+			if value and not animating:
+				# Coming into view: a dozing cat puffs its first zzz soon, not after a long wait.
+				_zzz_wait = minf(_zzz_wait, 0.25 + _rng.randf() * 0.9)
+			animating = value
+			_update_processing()
+
+	var _t: float = 0.0
+	var _since_draw: float = 0.0
+	var _nap_left: float = 0.0
+	var _nap_amount: float = 0.0
+	var _zzz: Array[Dictionary] = []
+	var _zzz_wait: float = 1.0
+	var _hearts: Array[Dictionary] = []
+	var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_process(false)
+
+	func _ready() -> void:
+		_rng.seed = hash(name) ^ int(phase * 1000.0)
+		_zzz_wait = 0.6 + fmod(phase, 1.0) * 2.0
+		_t = phase * 7.0
+		visibility_changed.connect(_update_processing)
+		_update_processing()
+
+	func is_napping() -> bool:
+		return hold_nap or _nap_left > 0.0
+
+	## Curls up for `duration` seconds (or until wake() when hold_nap is set).
+	func nap(duration: float = 4.5) -> void:
+		if mode != Mode.OPEN:
+			return
+		_nap_left = maxf(_nap_left, duration)
+		if not UiTokens.motion_enabled():
+			# Reduced motion: a settled napping frame that simply ends after the nap.
+			_nap_amount = 1.0
+			if not hold_nap and is_inside_tree():
+				get_tree().create_timer(duration).timeout.connect(_end_still_nap)
+		_spawn_zzz()
+		_update_processing()
+		queue_redraw()
+
+	func _end_still_nap() -> void:
+		if UiTokens.motion_enabled() or hold_nap:
+			return
+		_nap_left = 0.0
+		_nap_amount = 0.0
+		queue_redraw()
+
+	## Clears running naps, hearts and zzz (the detail card reuses one portrait for every cat).
+	func reset_effects() -> void:
+		hold_nap = false
+		_nap_left = 0.0
+		_nap_amount = 0.0
+		_hearts.clear()
+		_zzz.clear()
+		_zzz_wait = 0.3 + _rng.randf() * 0.6
+		_update_processing()
+		queue_redraw()
+
+	func wake() -> void:
+		hold_nap = false
+		_nap_left = 0.0
+		if not UiTokens.motion_enabled():
+			_nap_amount = 0.0
+		_update_processing()
+		queue_redraw()
+
+	## Little purr: a pop of hearts over the head.
+	func purr() -> void:
+		if mode != Mode.OPEN:
+			return
+		var count: int = 3 if UiTokens.motion_enabled() else 1
+		for i: int in range(count):
+			_hearts.append({
+				"age": -float(i) * 0.12,
+				"life": 1.1,
+				"x": 0.5 + (float(i) - float(count - 1) * 0.5) * 0.2,
+				"s": 0.20 - float(i % 2) * 0.04,
+			})
+		if not UiTokens.motion_enabled() and is_inside_tree():
+			# Reduced motion: one still heart that goes away again.
+			get_tree().create_timer(0.9).timeout.connect(_clear_still_hearts)
+		_update_processing()
+		queue_redraw()
+
+	func _clear_still_hearts() -> void:
+		if UiTokens.motion_enabled():
+			return
+		_hearts.clear()
+		queue_redraw()
+
+	func _update_processing() -> void:
+		var busy: bool = not _hearts.is_empty() or not _zzz.is_empty() or _nap_left > 0.0 \
+				or absf(_nap_amount - (1.0 if hold_nap else 0.0)) > 0.001
+		var run: bool = is_visible_in_tree() and UiTokens.motion_enabled() and (animating or busy)
+		set_process(run)
+		if not UiTokens.motion_enabled():
+			_nap_amount = 1.0 if is_napping() else 0.0
+			queue_redraw()
+
+	func _process(delta: float) -> void:
+		_t += delta
+		if _nap_left > 0.0:
+			_nap_left = maxf(0.0, _nap_left - delta)
+		var nap_target: float = 1.0 if is_napping() else 0.0
+		_nap_amount = move_toward(_nap_amount, nap_target, delta * 1.6)
+		# Floating zzz while dozing or napping.
+		if mode == Mode.OPEN and (dozing or is_napping()) and animating:
+			_zzz_wait -= delta
+			if _zzz_wait <= 0.0:
+				_spawn_zzz()
+				_zzz_wait = (1.5 if is_napping() else 2.6) + _rng.randf() * 1.2
+		var w: int = 0
+		for i: int in range(_zzz.size()):
+			var z: Dictionary = _zzz[i]
+			z["age"] = float(z["age"]) + delta
+			if float(z["age"]) < float(z["life"]):
+				_zzz[w] = z
+				w += 1
+		_zzz.resize(w)
+		w = 0
+		for i: int in range(_hearts.size()):
+			var h: Dictionary = _hearts[i]
+			h["age"] = float(h["age"]) + delta
+			if float(h["age"]) < float(h["life"]):
+				_hearts[w] = h
+				w += 1
+		_hearts.resize(w)
+		_since_draw += delta
+		if _since_draw >= FRAME_STEP_SEC:
+			_since_draw = 0.0
+			queue_redraw()
+		if not animating and _hearts.is_empty() and _zzz.is_empty() and _nap_left <= 0.0 \
+				and absf(_nap_amount - nap_target) <= 0.001:
+			set_process(false)
+			queue_redraw()
+
+	func _spawn_zzz() -> void:
+		if not UiTokens.motion_enabled() or _zzz.size() >= 3:
+			return
+		_zzz.append({"age": 0.0, "life": 2.6, "big": _rng.randf() < 0.5, "dx": _rng.randf_range(-0.04, 0.05)})
+
+	func _picture_rect() -> Rect2:
+		if picture == null:
+			return Rect2(Vector2.ZERO, size)
+		var tsz: Vector2 = picture.get_size()
+		var sc: float = minf(size.x / tsz.x, size.y / tsz.y)
+		var dsz: Vector2 = tsz * sc
+		return Rect2((size - dsz) * 0.5, dsz)
+
+	func _breath() -> float:
+		if not UiTokens.motion_enabled() or mode != Mode.OPEN:
+			return 0.0
+		var period: float = BREATH_AWAKE_SEC
+		if dozing:
+			period = BREATH_DOZE_SEC
+		period = lerpf(period, BREATH_NAP_SEC, _nap_amount)
+		return 0.5 + 0.5 * sin(_t * TAU / period + phase * TAU)
+
+	func _draw() -> void:
+		if picture == null or size.x < 8.0 or size.y < 8.0:
+			return
+		var dst: Rect2 = _picture_rect()
+		var sleepy: float = maxf(_nap_amount, 0.55 if dozing else 0.0)
+		var pulse: float = 0.5 + 0.5 * sin(_t * 1.3 + phase * 4.0)
+		# Soft moon-glow halo behind a dozing / napping cat.
+		if mode == Mode.OPEN and sleepy > 0.0:
+			var halo: Texture2D = ArtAssets.vfx("lamp_halo")
+			var glow_col: Color = Color(0.74, 0.82, 1.0) if night else Color(1.0, 0.90, 0.68)
+			glow_col.a = ((0.42 if night else 0.30) + 0.16 * pulse) * sleepy
+			# Card-shaped glow hugging the frame (moonlight by night, lamplight by day).
+			var rim_col: Color = Color(0.70, 0.80, 1.0) if night else Color(1.0, 0.86, 0.58)
+			rim_col.a = ((0.55 if night else 0.32) + 0.2 * pulse) * sleepy
+			UiDraw.draw_soft_shadow(self, dst.grow(-1.0), dst.size.x * 0.1, rim_col, Vector2.ZERO)
+			var gsz: Vector2 = dst.size * 1.42
+			var grect: Rect2 = Rect2(dst.get_center() - gsz * 0.5 - Vector2(0.0, dst.size.y * 0.04), gsz)
+			if halo != null:
+				draw_texture_rect(halo, grect, false, glow_col)
+			else:
+				draw_circle(grect.get_center(), gsz.x * 0.36, Color(glow_col.r, glow_col.g, glow_col.b, glow_col.a * 0.5))
+		var tint: Color = Color.WHITE
+		if golden:
+			tint = Color(1.0, 0.93, 0.70)
+		if night:
+			tint = tint * Color(0.94, 0.93, 1.0)
+		# Still painted frame (whole picture), then the breathing inner picture over it.
+		draw_texture_rect(picture, dst, false, tint)
+		if mode == Mode.OPEN:
+			var b: float = _breath()
+			if b > 0.0:
+				var sy: float = 1.0 + BREATH_AMP * b
+				var sx: float = 1.0 + BREATH_AMP * 0.35 * b
+				var tsz: Vector2 = picture.get_size()
+				var src_in: Rect2 = Rect2(tsz * INSET, tsz * (1.0 - INSET * 2.0))
+				var dst_in: Rect2 = Rect2(dst.position + dst.size * INSET, dst.size * (1.0 - INSET * 2.0))
+				var sw: float = src_in.size.x / sx
+				var sh: float = src_in.size.y / sy
+				var src: Rect2 = Rect2(
+					Vector2(src_in.position.x + (src_in.size.x - sw) * 0.5, src_in.end.y - sh),
+					Vector2(sw, sh)
+				)
+				draw_texture_rect_region(picture, dst_in, src, tint)
+			_draw_veil(dst, sleepy)
+		if golden:
+			_draw_golden(dst)
+		_draw_zzz(dst)
+		_draw_hearts(dst)
+
+	func _draw_veil(dst: Rect2, sleepy: float) -> void:
+		var amount: float = maxf(_nap_amount, sleepy * 0.45)
+		if amount <= 0.01:
+			return
+		var inner: Rect2 = Rect2(dst.position + dst.size * 0.035, dst.size * 0.93)
+		var veil: Color = Color(0.20, 0.17, 0.36) if night else Color(0.42, 0.26, 0.16)
+		veil.a = 0.24 * amount
+		UiDraw.draw_rounded_rect(self, inner, dst.size.x * 0.09, veil)
+
+	func _draw_golden(dst: Rect2) -> void:
+		var inner: Rect2 = Rect2(dst.position + dst.size * INSET, dst.size * (1.0 - INSET * 2.0))
+		# Moving shimmer band (diagonal), clipped to the inner picture.
+		var cycle: float = 3.4
+		var tt: float = fmod(_t + phase * cycle, cycle) / cycle if UiTokens.motion_enabled() else 0.35
+		var span: float = inner.size.x + inner.size.y
+		var cx: float = inner.position.x - inner.size.y + span * tt * 1.3
+		var bw: float = inner.size.x * 0.16
+		var band: PackedVector2Array = PackedVector2Array([
+			Vector2(cx, inner.end.y), Vector2(cx + bw, inner.end.y),
+			Vector2(cx + bw + inner.size.y, inner.position.y), Vector2(cx + inner.size.y, inner.position.y),
+		])
+		var box: PackedVector2Array = PackedVector2Array([
+			inner.position, Vector2(inner.end.x, inner.position.y), inner.end, Vector2(inner.position.x, inner.end.y),
+		])
+		if UiTokens.motion_enabled():
+			var clipped: Array[PackedVector2Array] = Geometry2D.intersect_polygons(band, box)
+			for poly: PackedVector2Array in clipped:
+				if poly.size() >= 3:
+					draw_colored_polygon(poly, Color(1.0, 0.97, 0.82, 0.24))
+		# Painted gold frame over the portrait's own frame.
+		var box_style: StyleBoxTexture = _gold_frame()
+		if box_style != null:
+			var tex_w: float = box_style.texture.get_size().x
+			var k: float = dst.size.x / tex_w
+			draw_set_transform(dst.position, 0.0, Vector2(k, k))
+			draw_style_box(box_style, Rect2(Vector2.ZERO, dst.size / k))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			UiDraw.draw_inner_rim(self, dst.grow(-2.0), dst.size.x * 0.1, Color(0.95, 0.74, 0.26, 0.9), 3.0)
+		# Twinkling sparkles.
+		var spark: Texture2D = ArtAssets.vfx("sparkle")
+		var spots: Array[Vector2] = [Vector2(0.20, 0.20), Vector2(0.82, 0.30), Vector2(0.74, 0.78)]
+		for i: int in range(spots.size()):
+			var tw: float = 0.5 + 0.5 * sin(_t * 2.4 + float(i) * 2.1 + phase * 5.0)
+			if not UiTokens.motion_enabled():
+				tw = 0.7
+			var s: float = dst.size.x * (0.07 + 0.05 * tw)
+			var c: Vector2 = dst.position + dst.size * spots[i]
+			var col: Color = Color(1.0, 1.0, 1.0, 0.35 + 0.6 * tw)
+			if spark != null:
+				draw_texture_rect(spark, Rect2(c - Vector2(s, s) * 0.5, Vector2(s, s)), false, col)
+			else:
+				draw_circle(c, s * 0.25, Color(1.0, 0.95, 0.7, col.a))
+
+	static func _gold_frame() -> StyleBoxTexture:
+		if _gold_frame_box != null:
+			return _gold_frame_box
+		var tex: Texture2D = ArtAssets.album_cat("card_golden")
+		if tex == null:
+			return null
+		var sb: StyleBoxTexture = StyleBoxTexture.new()
+		sb.texture = tex
+		var m: float = roundf(tex.get_size().x * 0.085)
+		sb.texture_margin_left = m
+		sb.texture_margin_right = m
+		sb.texture_margin_top = m
+		sb.texture_margin_bottom = m
+		sb.draw_center = false
+		_gold_frame_box = sb
+		return sb
+
+	func _draw_zzz(dst: Rect2) -> void:
+		var items: Array[Dictionary] = _zzz
+		if not UiTokens.motion_enabled() and mode == Mode.OPEN and (dozing or _nap_amount > 0.5):
+			# Reduced motion: one settled zzz instead of floating ones.
+			items = [{"age": 0.75, "life": 2.6, "big": true, "dx": 0.0, "still": true}]
+		if items.is_empty():
+			return
+		var z1: Texture2D = ArtAssets.vfx("zzz_1")
+		var z2: Texture2D = ArtAssets.vfx("zzz_2")
+		var ink: Color = Color(0.46, 0.44, 0.78) if night else Color(0.45, 0.36, 0.62)
+		for z: Dictionary in items:
+			var t: float = clampf(float(z["age"]) / float(z["life"]), 0.0, 1.0)
+			var a: float = minf(t / 0.18, 1.0) * (1.0 - smoothstep(0.6, 1.0, t))
+			if z.has("still"):
+				a = 0.9
+			var tex: Texture2D = z1 if bool(z["big"]) else z2
+			var wz: float = dst.size.x * lerpf(0.22, 0.34, t)
+			var pos: Vector2 = dst.position + Vector2(
+				dst.size.x * (0.56 + float(z["dx"]) + 0.12 * t + 0.03 * sin(t * 6.0)),
+				dst.size.y * (0.44 - 0.28 * t))
+			var col: Color = Color(ink.r, ink.g, ink.b, 0.92 * a)
+			if tex != null:
+				var hz: float = wz * tex.get_size().y / tex.get_size().x
+				draw_texture_rect(tex, Rect2(pos - Vector2(0.0, hz), Vector2(wz, hz)), false, col)
+			else:
+				UiDraw.draw_z(self, pos, wz * 0.4, col, 2.0)
+
+	func _draw_hearts(dst: Rect2) -> void:
+		if _hearts.is_empty():
+			return
+		var heart: Texture2D = ArtAssets.album_cat("heart_full")
+		for h: Dictionary in _hearts:
+			var age: float = float(h["age"])
+			if age < 0.0:
+				continue
+			var t: float = clampf(age / float(h["life"]), 0.0, 1.0)
+			var pop: float = 1.0
+			if UiTokens.motion_enabled():
+				var k: float = minf(t / 0.2, 1.0)
+				pop = k + 0.28 * sin(k * PI)
+			var a: float = 1.0 - smoothstep(0.65, 1.0, t)
+			var s: float = dst.size.x * float(h["s"]) * pop
+			var c: Vector2 = dst.position + Vector2(dst.size.x * float(h["x"]), dst.size.y * (0.26 - 0.24 * t))
+			var col: Color = Color(1.0, 1.0, 1.0, a)
+			if heart != null:
+				draw_texture_rect(heart, Rect2(c - Vector2(s, s) * 0.5, Vector2(s, s)), false, col)
+			else:
+				draw_circle(c, s * 0.3, Color(0.95, 0.48, 0.62, a))

@@ -359,6 +359,7 @@ func _update_visuals() -> void:
 		_art.pamuk_alpha = _pamuk_alpha()
 		_art.circle_alpha = circle_alpha()
 		_art.circle_k = breath_amount()
+		_art.gn_alpha = gn_a
 		_art.time = _elapsed
 		_art.animate = not _reduce
 		var alphas: PackedFloat32Array = PackedFloat32Array()
@@ -384,6 +385,7 @@ func _ensure_ui() -> void:
 	_art.name = "Art"
 	_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_art.load_art()
 	add_child(_art)
 
 	breathe_label = Label.new()
@@ -393,6 +395,7 @@ func _ensure_ui() -> void:
 	breathe_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	breathe_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	breathe_label.add_theme_font_size_override("font_size", BREATHE_FONT_SIZE)
+	breathe_label.add_theme_constant_override("outline_size", 4)
 	breathe_label.visible = false
 	add_child(breathe_label)
 
@@ -403,6 +406,7 @@ func _ensure_ui() -> void:
 	good_night_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	good_night_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	good_night_label.add_theme_font_size_override("font_size", GOOD_NIGHT_FONT_SIZE)
+	good_night_label.add_theme_constant_override("outline_size", 5)
 	good_night_label.visible = false
 	add_child(good_night_label)
 
@@ -432,9 +436,11 @@ func _apply_palette() -> void:
 	var text_col: Color = PaletteScript.NIGHT["text"]
 	var grid_col: Color = PaletteScript.NIGHT["grid"]
 	var lamp_col: Color = PaletteScript.NIGHT["lamp"]
+	var outline_scrim: Color = Color(0.08, 0.06, 0.16, 0.72)
 	breathe_label.add_theme_color_override("font_color", text_col)
+	breathe_label.add_theme_color_override("font_outline_color", outline_scrim)
 	good_night_label.add_theme_color_override("font_color", text_col.lerp(lamp_col, 0.18))
-	good_night_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.0))
+	good_night_label.add_theme_color_override("font_outline_color", outline_scrim)
 
 	var soft: Color = Color(text_col.r, text_col.g, text_col.b, 0.82)
 	var normal_box: StyleBoxFlat = _make_box(Color(grid_col.r, grid_col.g, grid_col.b, 0.62),
@@ -475,7 +481,8 @@ func _layout() -> void:
 	if skip_button == null:
 		return
 	var avail: Vector2 = size if (size.x > 0.0 and size.y > 0.0) else Vector2(720.0, 1280.0)
-	var geo: Dictionary = _Art.geometry(avail)
+	var has_bg: bool = _art != null and _art.bg_tex != null
+	var geo: Dictionary = _Art.geometry(avail, has_bg)
 	var circle_c: Vector2 = geo["circle_c"] as Vector2
 	var text_w: float = maxf(avail.x - SIDE_MARGIN * 2.0, 120.0)
 	breathe_label.size = Vector2(text_w, 160.0)
@@ -590,17 +597,47 @@ class _Art:
 	var pamuk_alpha: float = 0.0
 	var circle_alpha: float = 0.0
 	var circle_k: float = 0.0
+	var gn_alpha: float = 0.0
 	var time: float = 0.0
 	var animate: bool = true
 	var cushion: Color = Color("#CDB4F6")
 	var stars: Array[Vector4] = []
 	var star_alphas: PackedFloat32Array = PackedFloat32Array()
 
+	var bg_tex: Texture2D = null
+	var star_tex_1: Texture2D = null
+	var star_tex_2: Texture2D = null
+	var sparkle_tex: Texture2D = null
+	var zzz_tex_1: Texture2D = null
+	var zzz_tex_2: Texture2D = null
+	var lamp_halo_tex: Texture2D = null
+
+	func load_art() -> void:
+		bg_tex = ArtAssets.good_night_bg()
+		star_tex_1 = ArtAssets.vfx("star_glow_1")
+		star_tex_2 = ArtAssets.vfx("star_glow_2")
+		sparkle_tex = ArtAssets.vfx("sparkle")
+		zzz_tex_1 = ArtAssets.vfx("zzz_1")
+		zzz_tex_2 = ArtAssets.vfx("zzz_2")
+		lamp_halo_tex = ArtAssets.vfx("lamp_halo")
+
 	## Shared layout so the labels line up with the drawing.
-	static func geometry(avail: Vector2) -> Dictionary:
+	static func geometry(avail: Vector2, has_bg: bool = false) -> Dictionary:
 		var w: float = avail.x
 		var h: float = avail.y
 		var s: float = clampf(minf(w * 0.32, h * 0.19), 110.0, 240.0)
+		if has_bg:
+			var r_bg_max: float = clampf(minf(w * 0.28, h * 0.16), 84.0, 200.0)
+			return {
+				"sky": Rect2(Vector2(w * 0.08, h * 0.09), Vector2(w * 0.84, h * 0.44)),
+				"lamp_x": w * 0.13,
+				"shade_y": h * 0.44,
+				"pamuk_ground": Vector2(w * 0.5, h * 0.80),
+				"pamuk_size": s,
+				"circle_c": Vector2(w * 0.5, h * 0.35),
+				"r_max": r_bg_max,
+				"r_min": r_bg_max * 0.48,
+			}
 		var r_max: float = clampf(minf(w * 0.24, h * 0.13), 70.0, 180.0)
 		return {
 			"sky": Rect2(Vector2(w * 0.06, h * 0.05), Vector2(w * 0.88, h * 0.30)),
@@ -616,17 +653,105 @@ class _Art:
 	func _draw() -> void:
 		if size.x < 10.0 or size.y < 10.0:
 			return
-		var geo: Dictionary = geometry(size)
+		var has_bg: bool = bg_tex != null
+		var geo: Dictionary = geometry(size, has_bg)
 		var night_bg: Color = PaletteScript.NIGHT["bg"]
 		var lamp_col: Color = PaletteScript.NIGHT["lamp"]
 		var deep: Color = night_bg.darkened(0.42).lerp(lamp_col, 0.035)
+		var view: float = clampf(dim / DIM_ALPHA, 0.0, 1.0)   # the night layer's own art fades in with the dim
 		if dim > 0.002:
 			draw_rect(Rect2(Vector2.ZERO, size), Color(deep.r, deep.g, deep.b, dim), true)
-		var view: float = clampf(dim / DIM_ALPHA, 0.0, 1.0)   # the night layer's own art fades in with the dim
-		_draw_sky(geo, view, lamp_col)
-		_draw_lamp(geo, view, lamp_col)
-		_draw_pamuk(geo, lamp_col)
-		_draw_breath(geo, lamp_col)
+			if has_bg:
+				var bg_lit: float = lerpf(0.76, 0.96, lamp)
+				ArtAssets.draw_cover(self, bg_tex, Rect2(Vector2.ZERO, size), Color(bg_lit, bg_lit, bg_lit, dim))
+				var hush_a: float = (1.0 - lamp) * 0.16 * view
+				if hush_a > 0.004:
+					draw_rect(Rect2(Vector2.ZERO, size), Color(deep.r, deep.g, deep.b, hush_a), true)
+		if has_bg:
+			_draw_painted_lamp(geo, lamp_col)
+			_draw_painted_stars(geo, view, lamp_col)
+			_draw_painted_zzz(geo, view, lamp_col)
+			_draw_breath(geo, lamp_col, deep, true)
+		else:
+			_draw_sky(geo, view, lamp_col)
+			_draw_lamp(geo, view, lamp_col)
+			_draw_pamuk(geo, lamp_col)
+			_draw_breath(geo, lamp_col, deep, false)
+
+	func _draw_painted_lamp(geo: Dictionary, lamp_col: Color) -> void:
+		if lamp <= 0.004:
+			return
+		var glow_c: Vector2 = Vector2(geo["lamp_x"] as float, geo["shade_y"] as float)
+		var base_r: float = clampf(size.x * 0.28, 120.0, 240.0) * lerpf(0.72, 1.0, lamp)
+		if lamp_halo_tex != null:
+			var r_rect: Rect2 = Rect2(glow_c - Vector2(base_r, base_r), Vector2(base_r * 2.0, base_r * 2.0))
+			ArtAssets.draw_contain(self, lamp_halo_tex, r_rect, Color(1.0, 0.95, 0.82, 0.42 * lamp))
+		else:
+			draw_circle(glow_c, base_r * 0.65, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.16 * lamp))
+
+	func _draw_painted_stars(geo: Dictionary, view: float, lamp_col: Color) -> void:
+		if view <= 0.01:
+			return
+		var sky: Rect2 = geo["sky"] as Rect2
+		var count: int = mini(stars.size(), 14)
+		for i: int in range(count):
+			var a: float = star_alphas[i] if i < star_alphas.size() else 0.0
+			if a <= 0.01:
+				continue
+			var st: Vector4 = stars[i]
+			var p: Vector2 = sky.position + Vector2(st.x * sky.size.x, st.y * sky.size.y)
+			var tw: float = (0.60 + 0.40 * sin(time * 1.05 + st.w)) if animate else 0.85
+			var alpha: float = a * tw * 0.88 * view
+			var st_tex: Texture2D = _pick_star_tex(i)
+			if st_tex != null:
+				var px: float = st.z * 3.8 * (0.90 + 0.14 * tw if animate else 1.0)
+				var dst: Rect2 = Rect2(p - Vector2(px, px) * 0.5, Vector2(px, px))
+				ArtAssets.draw_contain(self, st_tex, dst, Color(1.0, 0.97, 0.88, alpha))
+			else:
+				_draw_four_point(p, st.z, st.z * 0.3, Color(lamp_col.r, lamp_col.g, lamp_col.b, alpha))
+
+	func _pick_star_tex(idx: int) -> Texture2D:
+		var slot: int = idx % 3
+		if slot == 0 and star_tex_1 != null:
+			return star_tex_1
+		if slot == 1 and sparkle_tex != null:
+			return sparkle_tex
+		if slot == 2 and star_tex_2 != null:
+			return star_tex_2
+		if star_tex_1 != null:
+			return star_tex_1
+		if sparkle_tex != null:
+			return sparkle_tex
+		return star_tex_2
+
+	func _draw_painted_zzz(geo: Dictionary, view: float, lamp_col: Color) -> void:
+		var a: float = pamuk_alpha * view
+		if a <= 0.005:
+			return
+		var g: Vector2 = geo["pamuk_ground"] as Vector2
+		var s: float = geo["pamuk_size"] as float
+		if animate and curl > 0.35:
+			var pulse: float = 0.5 + 0.5 * sin(time * 1.2)
+			draw_circle(g + Vector2(0.0, -s * 0.06), s * (0.72 + 0.06 * pulse),
+				Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.045 * a * curl))
+		if curl <= 0.25:
+			return
+		var za: float = clampf((curl - 0.25) / 0.45, 0.0, 1.0) * a
+		var origin: Vector2 = g + Vector2(s * 0.06, -s * 0.46)
+		var ivory: Color = PaletteScript.NIGHT["text"]
+		for k: int in range(3):
+			var t: float = fmod(time * 0.20 + float(k) / 3.0, 1.0) if animate else float(k) / 3.0 + 0.18
+			var zp: Vector2 = origin + Vector2(s * 0.16 * t + sin(t * TAU) * s * 0.04, -s * 0.52 * t)
+			var fade: float = sin(t * PI)
+			var z_tex: Texture2D = zzz_tex_1 if (k % 2 == 0 and zzz_tex_1 != null) else (zzz_tex_2 if zzz_tex_2 != null else zzz_tex_1)
+			if z_tex != null:
+				var zw: float = s * lerpf(0.22, 0.38, t)
+				var zh: float = zw * 0.68
+				var z_rect: Rect2 = Rect2(zp - Vector2(zw, zh) * 0.5, Vector2(zw, zh))
+				ArtAssets.draw_contain(self, z_tex, z_rect, Color(1.0, 0.96, 0.86, 0.72 * za * fade))
+			else:
+				var zs: float = s * lerpf(0.05, 0.09, t)
+				_draw_z(zp, zs, Color(ivory.r, ivory.g, ivory.b, 0.55 * za * fade), 2.5)
 
 	func _draw_sky(geo: Dictionary, view: float, lamp_col: Color) -> void:
 		var sky: Rect2 = geo["sky"] as Rect2
@@ -693,20 +818,32 @@ class _Art:
 		var bulb_col: Color = grid.lightened(0.08).lerp(lamp_col, lamp)
 		draw_circle(Vector2(x, shade_y + unit * 0.62), unit * 0.22, Color(bulb_col.r, bulb_col.g, bulb_col.b, view))
 
-	func _draw_breath(geo: Dictionary, lamp_col: Color) -> void:
+	func _draw_breath(geo: Dictionary, lamp_col: Color, deep: Color, has_bg: bool) -> void:
+		var c: Vector2 = geo["circle_c"] as Vector2
+		var r_max: float = geo["r_max"] as float
+		if has_bg and gn_alpha > 0.005:
+			draw_circle(c, r_max * 0.96, Color(deep.r, deep.g, deep.b, 0.44 * gn_alpha))
 		if circle_alpha <= 0.005:
 			return
-		var c: Vector2 = geo["circle_c"] as Vector2
 		var r_min: float = geo["r_min"] as float
-		var r_max: float = geo["r_max"] as float
 		var r: float = lerpf(r_min, r_max, circle_k)
 		var a: float = circle_alpha
 		var ivory: Color = PaletteScript.NIGHT["text"]
-		draw_arc(c, r_max, 0.0, TAU, 72, Color(ivory.r, ivory.g, ivory.b, 0.10 * a), 2.0, true)
-		draw_circle(c, r * 1.12, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.05 * a))
-		draw_circle(c, r, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.13 * a))
-		draw_circle(c, r * 0.72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.07 * a))
-		draw_arc(c, r, 0.0, TAU, 72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.42 * a), 3.0, true)
+		if has_bg:
+			draw_circle(c, r * 0.92, Color(deep.r, deep.g, deep.b, 0.34 * a))
+			if lamp_halo_tex != null:
+				var hr: float = r * 1.38
+				ArtAssets.draw_contain(
+					self,
+					lamp_halo_tex,
+					Rect2(c - Vector2(hr, hr), Vector2(hr * 2.0, hr * 2.0)),
+					Color(1.0, 0.95, 0.84, 0.32 * a)
+				)
+		draw_arc(c, r_max, 0.0, TAU, 72, Color(ivory.r, ivory.g, ivory.b, 0.14 * a), 2.0, true)
+		draw_circle(c, r * 1.12, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.06 * a))
+		draw_circle(c, r, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.14 * a))
+		draw_circle(c, r * 0.72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.08 * a))
+		draw_arc(c, r, 0.0, TAU, 72, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.48 * a), 3.0, true)
 
 	# --- Pamuk ---------------------------------------------------------------------------------
 

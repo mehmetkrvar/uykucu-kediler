@@ -1,14 +1,15 @@
 class_name FishPill
 extends PanelContainer
 
-## Cozy pill-shaped fish counter widget displaying a vector FishIcon alongside a formatted
-## amount label. Automatically connects to GameState.fish_changed when GameState is present
-## and smoothly counts up/down over ~0.4 s when motion is enabled.
+## Cozy kit pill fish counter: the art pack fish picture (FishIcon, vector fallback) beside a formatted
+## amount label. Automatically connects to GameState.fish_changed when GameState is present,
+## smoothly counts up/down over ~0.4 s and gives the fish a little hop when motion is enabled.
 
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 
-const ICON_SIZE: Vector2 = Vector2(30.0, 22.0)
+const ICON_SIZE: Vector2 = Vector2(38.0, 32.0)
 const COUNT_TWEEN_DURATION: float = 0.4
+const FISH_HOP_SCALE: float = 1.18
 
 var fish_icon: FishIconScript = null
 var amount_label: Label = null
@@ -18,6 +19,7 @@ var _ui_built: bool = false
 var _displayed_amount: int = 0
 var _amount_initialized: bool = false
 var _count_tween: Tween = null
+var _hop_tween: Tween = null
 
 
 func _init() -> void:
@@ -69,6 +71,7 @@ func set_amount(value: int, animate: bool = true) -> void:
 		_count_tween.tween_method(_on_tween_amount, float(start_val), float(target), COUNT_TWEEN_DURATION) \
 			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		_count_tween.tween_callback(_on_tween_finished.bind(target))
+		_hop_fish()
 	else:
 		_displayed_amount = target
 		_render_amount(target)
@@ -83,6 +86,19 @@ func apply_theme() -> void:
 		UiTheme.apply_label(amount_label, UiTokens.TYPE_H2, &"bold", "text")
 	if fish_icon != null:
 		fish_icon.queue_redraw()
+
+
+## Small squash-and-hop of the fish picture when the amount changes (motion on only).
+func _hop_fish() -> void:
+	if fish_icon == null or not fish_icon.is_inside_tree():
+		return
+	if _hop_tween != null and _hop_tween.is_valid():
+		_hop_tween.kill()
+	fish_icon.pivot_offset = fish_icon.size * Vector2(0.5, 0.9)
+	fish_icon.scale = Vector2.ONE
+	_hop_tween = fish_icon.create_tween()
+	_hop_tween.tween_property(fish_icon, "scale", Vector2(FISH_HOP_SCALE, FISH_HOP_SCALE), 0.10) 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_hop_tween.tween_property(fish_icon, "scale", Vector2.ONE, 0.22) 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _ensure_ui() -> void:
@@ -147,6 +163,11 @@ func _kill_tween() -> void:
 	if _count_tween != null and _count_tween.is_valid():
 		_count_tween.kill()
 	_count_tween = null
+	if _hop_tween != null and _hop_tween.is_valid():
+		_hop_tween.kill()
+	_hop_tween = null
+	if fish_icon != null:
+		fish_icon.scale = Vector2.ONE
 
 
 func _connect_signals() -> void:

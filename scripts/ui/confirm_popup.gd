@@ -24,6 +24,8 @@ var message_label: Label = null
 var yes_button: Button = null
 var no_button: Button = null
 
+var _day_card_box: StyleBoxTexture = null
+var _close_icon_tex: Texture2D = null
 var _ui_built: bool = false
 var _is_open: bool = false
 var _raw_message: String = ""
@@ -121,6 +123,7 @@ func _ensure_ui() -> void:
 	if _ui_built:
 		return
 	_ui_built = true
+	_close_icon_tex = ArtAssets.icon("close_x")
 
 	backdrop = ColorRect.new()
 	backdrop.name = "Backdrop"
@@ -317,10 +320,17 @@ func _refresh_texts() -> void:
 
 func _apply_palette() -> void:
 	UiWidgets.style_modal(backdrop, card)
+	if card != null and not UiTokens.is_night() and not UiTokens.high_contrast():
+		if _day_card_box == null:
+			_day_card_box = ArtAssets.make_kit_stylebox("card_panel", 176, 0.18, 0.16, 0.22, 28.0, 26.0, Color.WHITE)
+		if _day_card_box != null:
+			card.add_theme_stylebox_override(&"panel", _day_card_box)
 	if message_label != null:
 		UiTheme.apply_label(message_label, UiTokens.TYPE_H1, &"bold", "text")
 	if no_button != null:
 		UiTheme.apply_button(no_button, UiTheme.Variant.SECONDARY, UiTokens.TYPE_H2)
+		if _close_icon_tex != null:
+			ArtAssets.apply_button_icon(no_button, _close_icon_tex, 24, 10)
 	if yes_button != null:
 		UiTheme.apply_button(yes_button, UiTheme.Variant.PRIMARY, UiTokens.TYPE_H2)
 

@@ -1,11 +1,14 @@
 class_name LogoView
 extends Control
 
-## Redesign Stage 2: Code-drawn storybook game title lockup for Uykucu Kediler / Sleepy Cats.
-## Renders tr("TITLE") in Nunito ExtraBold (UiTokens.font(&"display")), fitted to the control
-## width (up to 72 px), with a 3-layer soft shadow, cream inner highlight, golden crescent moon
-## resting on the last word (with lamp-gold glow at night), 3 twinkling 4-point sparkles, and a
-## stitched quilt ribbon underline with a centered paw medallion.
+## Storybook game title lockup for Uykucu Kediler / Sleepy Cats.
+## Shows the art pack's painted logo (ArtAssets.logo(locale, night): espresso letters by day, cream
+## letters by night) fitted to the control. The reveal plays on the picture: it is cut into one
+## vertical slice per title letter, and each slice rises 18 px and fades in with a 0.03 s stagger,
+## then the moon glow and 3 twinkling 4-point sparkles pop in; once settled the logo floats gently.
+## When the picture is missing it falls back to the code-drawn lockup: tr("TITLE") in Nunito
+## ExtraBold (UiTokens.font(&"display")) fitted to the control width, soft shadow, cream highlight,
+## golden crescent moon on the last word, sparkles and a stitched quilt ribbon with a paw medallion.
 
 ## Emitted once when play_reveal() completes (deferred immediately when reduce_motion is on).
 signal revealed
@@ -27,6 +30,11 @@ const MOON_START: float = 0.46
 const MOON_DUR: float = 0.42
 const SPARKLE_POP_DUR: float = 0.24
 const IDLE_REDRAW_INTERVAL: float = 1.0 / 30.0
+## Picture mode: gentle idle float (px) and its speed.
+const PICTURE_FLOAT_PX: float = 2.0
+const PICTURE_FLOAT_SPEED: float = 1.5
+## Moon position inside the pack logo pictures (fraction of the picture size).
+const PICTURE_MOON: Vector2 = Vector2(0.915, 0.14)
 const _BACK_OVERSHOOT: float = 1.70158
 
 var _revealed: bool = false
@@ -54,6 +62,9 @@ var _letter_count: int = 0
 var _last_word_start_x: float = 0.0
 var _last_word_end_x: float = 0.0
 
+var _logo_tex: Texture2D = null
+var _logo_key: String = ""
+
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -69,6 +80,7 @@ func _ready() -> void:
 		resized.connect(_on_resized)
 	_layout_dirty = true
 	_ensure_layout()
+	_refresh_picture()
 	if _pending_reveal:
 		var delay_sec: float = _pending_delay
 		_pending_reveal = false
@@ -91,6 +103,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED:
 		_layout_dirty = true
 		_ensure_layout()
+		_refresh_picture()
 		queue_redraw()
 	elif what == NOTIFICATION_VISIBILITY_CHANGED:
 		_sync_idle_processing()
@@ -177,6 +190,9 @@ func _draw() -> void:
 	var t: float = REVEAL_DURATION if _revealed else clampf(_reveal_time, 0.0, REVEAL_DURATION)
 	var night: bool = UiTokens.is_night()
 	var motion_on: bool = UiTokens.motion_enabled()
+	if _logo_tex != null:
+		_draw_picture(t, night, motion_on)
+		return
 
 	var moon_size: float = clampf(float(_font_size) * 0.56, 12.0, minf(42.0, maxf(12.0, size.y * 0.45)))
 	var ribbon_h: float = clampf(float(_font_size) * 0.28, 10.0, 20.0)
@@ -621,12 +637,14 @@ func _on_resized() -> void:
 
 
 func _on_theme_changed(_is_night: bool) -> void:
+	_refresh_picture()
 	queue_redraw()
 
 
 func _on_settings_changed(key: String) -> void:
 	if key == "dyslexia_font" or key == "language" or key == "*":
 		_layout_dirty = true
+		_refresh_picture()
 	if key == "reduce_motion" or key == "*":
 		_sync_idle_processing()
 	queue_redraw()
@@ -673,3 +691,131 @@ static func _ease_out_back(t: float) -> float:
 	var x: float = clampf(t, 0.0, 1.0)
 	var inv: float = x - 1.0
 	return 1.0 + inv * inv * ((_BACK_OVERSHOOT + 1.0) * inv + _BACK_OVERSHOOT)
+
+# --- Picture mode (art pack logo) ----------------------------------------------------------------
+
+## Picks the pack logo for the current locale and theme (cached by ArtAssets; never loaded in _draw()).
+func _refresh_picture() -> void:
+	var locale: String = TranslationServer.get_locale()
+	var night: bool = UiTokens.is_night()
+	var key: String = "%s|%d" % [locale.substr(0, 2).to_lower(), 1 if night else 0]
+	if key == _logo_key:
+		return
+	_logo_key = key
+	_logo_tex = ArtAssets.logo(locale, night)
+
+
+func _picture_rect() -> Rect2:
+	var tsz: Vector2 = _logo_tex.get_size()
+	if tsz.x <= 0.0 or tsz.y <= 0.0:
+		return Rect2()
+	var pad_x: float = maxf(8.0, size.x * 0.03)
+	var max_w: float = maxf(size.x - pad_x * 2.0, 8.0)
+	var max_h: float = maxf(size.y * 0.84, 8.0)
+	var sc: float = minf(max_w / tsz.x, max_h / tsz.y)
+	var dsz: Vector2 = tsz * sc
+	return Rect2((size - dsz) * 0.5, dsz)
+
+
+func _draw_picture(t: float, night: bool, motion_on: bool) -> void:
+	var rect: Rect2 = _picture_rect()
+	if rect.size.x <= 1.0 or rect.size.y <= 1.0:
+		return
+	if _revealed and motion_on:
+		rect.position.y += sin(_idle_time * PICTURE_FLOAT_SPEED) * PICTURE_FLOAT_PX
+	var tsz: Vector2 = _logo_tex.get_size()
+	var moon_center: Vector2 = rect.position + rect.size * PICTURE_MOON
+	var moon_size: float = rect.size.y * 0.30
+
+	# Warm lamp glow behind the painted moon (night), swelling in with the moon's reveal.
+	var moon_u: float = clampf((t - MOON_START) / MOON_DUR, 0.0, 1.0)
+	if night and moon_u > 0.0:
+		var lamp_col: Color = UiTokens.color("lamp")
+		var breathe: float = 1.0
+		if _revealed and motion_on:
+			breathe = 0.85 + 0.15 * sin(_idle_time * 1.3)
+		# Many faint discs stacked from large to small read as a soft radial glow.
+		var grow: float = _ease_out_cubic(moon_u)
+		for ring: int in 8:
+			var k: float = 1.0 - float(ring) / 8.0
+			var rr: float = moon_size * (0.75 + 1.05 * k) * grow
+			draw_circle(moon_center, rr, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.035 * breathe * moon_u))
+
+	var slices: int = clampi(_letter_count, 6, 16)
+	var settled: bool = _revealed or t >= REVEAL_DURATION
+	if settled:
+		draw_texture_rect(_logo_tex, rect, false)
+	else:
+		var src_w: float = tsz.x / float(slices)
+		var dst_w: float = rect.size.x / float(slices)
+		for i: int in slices:
+			var local_t: float = t - float(i) * LETTER_STAGGER
+			if local_t <= 0.0:
+				continue
+			var rise: float = _ease_out_back(local_t / LETTER_RISE_DUR)
+			var alpha: float = clampf(local_t / LETTER_FADE_DUR, 0.0, 1.0)
+			if alpha <= 0.0:
+				continue
+			var dy: float = (1.0 - rise) * LETTER_RISE_PX
+			# Overlap slices by a pixel so no seam shows while they move.
+			var src: Rect2 = Rect2(Vector2(src_w * float(i), 0.0), Vector2(src_w + 1.0, tsz.y))
+			var dst: Rect2 = Rect2(Vector2(rect.position.x + dst_w * float(i), rect.position.y + dy),
+				Vector2(dst_w + dst_w / src_w, rect.size.y))
+			if i == slices - 1:
+				src.size.x = src_w
+				dst.size.x = dst_w
+			draw_texture_rect_region(_logo_tex, dst, src, Color(1.0, 1.0, 1.0, alpha))
+
+	_draw_picture_sparkles(t, rect, moon_center, moon_size, night, motion_on)
+
+
+func _draw_picture_sparkles(t: float, rect: Rect2, moon_center: Vector2, moon_size: float,
+		night: bool, motion_on: bool) -> void:
+	var lamp_col: Color = UiTokens.color("lamp")
+	var accent_col: Color = UiTokens.color("accent")
+	var ink_col: Color = UiTokens.color("ink")
+	var fill_base: Color = lamp_col if night else lamp_col.lerp(accent_col, 0.22)
+	var core_base: Color = lamp_col.lerp(Color.WHITE, 0.82) if night else UiTokens.color("surface")
+	var out_base: Color = Color(accent_col.r, accent_col.g, accent_col.b, 0.55) if night \
+		else Color(ink_col.r, ink_col.g, ink_col.b, 0.55)
+
+	var base_r: float = clampf(rect.size.y * 0.075, 4.0, 12.0)
+	var radii: Array[float] = [base_r, base_r * 0.86, base_r * 0.74]
+	var raw_positions: Array[Vector2] = [
+		rect.position + Vector2(rect.size.x * 0.005, rect.size.y * 0.16),
+		moon_center + Vector2(-moon_size * 1.05, -moon_size * 0.05),
+		rect.position + Vector2(rect.size.x * 0.985, rect.size.y * 0.62),
+	]
+	var starts: Array[float] = [0.60, 0.68, 0.76]
+	var phases: Array[float] = [0.0, 2.1, 4.3]
+	var freqs: Array[float] = [2.2, 2.7, 1.9]
+
+	for idx: int in 3:
+		var local_t: float = t - starts[idx]
+		if local_t <= 0.0:
+			continue
+		var u: float = clampf(local_t / SPARKLE_POP_DUR, 0.0, 1.0)
+		var pop: float = maxf(0.0, _ease_out_back(u))
+		if pop <= 0.02:
+			continue
+		var twinkle_scale: float = 1.0
+		var twinkle_alpha: float = 0.96
+		if _revealed and motion_on:
+			var wave: float = 0.5 + 0.5 * sin(_idle_time * freqs[idx] + phases[idx])
+			twinkle_scale = lerpf(0.76, 1.18, wave)
+			twinkle_alpha = lerpf(0.58, 1.0, wave)
+		var draw_r: float = radii[idx] * pop * twinkle_scale
+		var margin: float = radii[idx] + 3.0
+		var mx: float = minf(margin, size.x * 0.5)
+		var my: float = minf(margin, size.y * 0.5)
+		var pos: Vector2 = Vector2(
+			clampf(raw_positions[idx].x, mx, size.x - mx),
+			clampf(raw_positions[idx].y, my, size.y - my)
+		)
+		var alpha: float = clampf(u * 1.4, 0.0, 1.0) * twinkle_alpha
+		if night:
+			draw_circle(pos, draw_r * 1.35, Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.22 * alpha))
+		var fill_col: Color = Color(fill_base.r, fill_base.g, fill_base.b, alpha)
+		var core_col: Color = Color(core_base.r, core_base.g, core_base.b, 0.90 * alpha)
+		var outline_col: Color = Color(out_base.r, out_base.g, out_base.b, out_base.a * alpha)
+		_draw_sparkle_4(pos, draw_r, fill_col, core_col, outline_col, maxf(1.0, draw_r * 0.14))

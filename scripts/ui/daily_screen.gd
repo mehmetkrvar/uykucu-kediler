@@ -19,6 +19,7 @@ const PAW_SIZE: float = 40.0
 const WEEK_CIRCLE_SIZE: float = 56.0
 const MOON_SIZE: float = 40.0
 const SNOWFLAKE_SIZE: float = 36.0
+const CHEST_SIZE: Vector2 = Vector2(66.0, 58.0)
 const DAY_CHECK_SEC: float = 30.0
 const FREEZE_BLANKET_INDEX: int = 3   # sky
 const PAW_BLANKET_INDEX: int = 0      # peach
@@ -43,6 +44,7 @@ var best_label: Label
 var moon: Control
 var week_circles: Array[Control] = []
 var week_labels: Array[Label] = []
+var weekly_chest: Control
 var freeze_card: PanelContainer
 var snowflake: Control
 var freeze_label: Label
@@ -85,6 +87,8 @@ var _buy_fish_icon: FishIconScript
 var _buy_row: HBoxContainer
 var _info_dot: Control
 var _card_line: Control
+var _chest_label: Label
+var _chest_anim_date: String = ""
 var _bottom_section: VBoxContainer
 var _toast_layer: Control
 var _toast_tween: Tween
@@ -325,6 +329,21 @@ func _build_middle(content: VBoxContainer) -> void:
 		cell.add_child(day_label)
 		week_labels.append(day_label)
 
+	var chest_cell: VBoxContainer = VBoxContainer.new()
+	chest_cell.name = "WeeklyChestCell"
+	chest_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chest_cell.add_theme_constant_override("separation", UiTokens.SP_XS)
+	chest_cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	week_row.add_child(chest_cell)
+	var chest_art: _WeeklyChest = _WeeklyChest.new()
+	chest_art.name = "WeeklyChest"
+	chest_art.custom_minimum_size = CHEST_SIZE
+	chest_art.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	chest_cell.add_child(chest_art)
+	weekly_chest = chest_art
+	_chest_label = _new_label("ChestLabel", HORIZONTAL_ALIGNMENT_CENTER)
+	chest_cell.add_child(_chest_label)
+
 	# Sky-tinted streak freeze card.
 	var f_card: _TintedCard = _TintedCard.new()
 	f_card.name = "FreezeCard"
@@ -498,6 +517,18 @@ func _refresh_data() -> void:
 		circle.is_today = (i + 1) == weekday
 		circle.queue_redraw()
 
+	var chest_art: _WeeklyChest = weekly_chest as _WeeklyChest
+	if chest_art != null:
+		var chest_open: bool = _is_weekly_chest_open()
+		chest_art.progress_ratio = clampf(float(_weekly_chest_days(chest_open)) / 7.0, 0.0, 1.0)
+		if chest_open and _chest_anim_date != date:
+			_chest_anim_date = date
+			chest_art.play_open_animation()
+		else:
+			if not chest_open and _chest_anim_date == date:
+				_chest_anim_date = ""
+			chest_art.set_open_state(chest_open)
+
 	play_button.visible = not solved_today
 	solved_box.visible = solved_today
 	freeze_owned_label.visible = freezes_owned > 0
@@ -523,6 +554,8 @@ func _refresh_texts() -> void:
 	best_label.text = _fmt1("DAILY_BEST", best)
 	for i: int in week_labels.size():
 		week_labels[i].text = tr("WEEKDAY_SHORT_%d" % (i + 1))
+	if _chest_label != null:
+		_chest_label.text = "%d/7" % _weekly_chest_days(_is_weekly_chest_open())
 	freeze_label.text = tr("DAILY_FREEZE_FREE") if free_freeze else tr("DAILY_FREEZE_USED")
 	freeze_owned_label.text = _fmt1("DAILY_FREEZE_OWNED", freezes_owned)
 	freeze_buy_label.text = tr("DAILY_FREEZE_BUY")
@@ -597,6 +630,14 @@ func _apply_palette() -> void:
 			&"bold" if is_cur else &"body",
 			"text" if is_cur else "text_muted"
 		)
+	if _chest_label != null:
+		var chest_open_lbl: bool = _is_weekly_chest_open()
+		UiTheme.apply_label(
+			_chest_label,
+			UiTokens.TYPE_CAPTION,
+			&"bold",
+			"text" if chest_open_lbl else "text_muted"
+		)
 
 	if _fish_pill != null:
 		UiTheme.apply_card(_fish_pill, &"pill")
@@ -653,6 +694,15 @@ func _apply_palette() -> void:
 
 	if snowflake != null:
 		snowflake.queue_redraw()
+
+	var chest_art: _WeeklyChest = weekly_chest as _WeeklyChest
+	if chest_art != null:
+		chest_art.is_night = is_night
+		chest_art.glow_color = lamp_col if is_night else UiTokens.color("accent")
+		chest_art.primary_color = UiTokens.color("accent")
+		chest_art.secondary_color = lamp_col
+		chest_art.ink_color = text_col
+		chest_art.queue_redraw()
 
 	var freeze_col: Color = _blanket_color(FREEZE_BLANKET_INDEX)
 	for c: Control in week_circles:
@@ -890,6 +940,30 @@ func _kill_animations() -> void:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_stagger_tweens.clear()
+	var chest_art: _WeeklyChest = weekly_chest as _WeeklyChest
+	if chest_art != null:
+		chest_art.stop_animation()
+
+
+func _is_weekly_chest_open() -> bool:
+	if solved_today and streak > 0 and streak % 7 == 0:
+		return true
+	if week_states.size() < 7:
+		return false
+	var solved_count: int = 0
+	for s_v: Variant in week_states:
+		var st: String = str(s_v)
+		if st == "solved":
+			solved_count += 1
+		elif st != "freeze":
+			return false
+	return solved_count > 0
+
+
+func _weekly_chest_days(chest_open: bool) -> int:
+	if chest_open:
+		return 7
+	return posmod(streak, 7)
 
 
 func _play_sfx(id: StringName) -> void:
@@ -1004,6 +1078,148 @@ class _Moon extends Control:
 	func _draw() -> void:
 		var star_col: Color = Color(star_color.r, star_color.g, star_color.b, clampf(twinkle, 0.35, 1.0))
 		UiIcons.draw(self, &"moon_star", Rect2(Vector2.ZERO, size), moon_color, star_col, ink_color)
+		if UiIcons.has_picture(&"moon_star"):
+			var gl_a: float = clampf((twinkle - 0.45) / 0.55, 0.0, 1.0) * 0.65
+			if gl_a > 0.02:
+				var gc: Vector2 = Vector2(size.x * 0.72, size.y * 0.26)
+				draw_circle(gc, minf(size.x, size.y) * 0.16, Color(star_color.r, star_color.g, star_color.b, gl_a * 0.55))
+
+
+## Weekly streak chest: ArtAssets.kit("chest_closed"/"chest_open") with wobble-then-open & sparkle pop.
+class _WeeklyChest extends Control:
+	var is_open: bool = false
+	var progress_ratio: float = 0.0:
+		set(value):
+			progress_ratio = clampf(value, 0.0, 1.0)
+			queue_redraw()
+	var is_night: bool = false
+	var glow_color: Color = Color("#F2A65A")
+	var primary_color: Color = Color("#F2A65A")
+	var secondary_color: Color = Color("#FFD98E")
+	var ink_color: Color = Color("#4A3B32")
+
+	var _tex_closed: Texture2D = null
+	var _tex_open: Texture2D = null
+	var _tex_sparkle: Texture2D = null
+	var _show_open_tex: bool = false:
+		set(value):
+			_show_open_tex = value
+			queue_redraw()
+	var _wobble_rot: float = 0.0:
+		set(value):
+			_wobble_rot = value
+			queue_redraw()
+	var _chest_scale: Vector2 = Vector2.ONE:
+		set(value):
+			_chest_scale = value
+			queue_redraw()
+	var _sparkle_t: float = 0.0:
+		set(value):
+			_sparkle_t = value
+			queue_redraw()
+	var _anim_tween: Tween = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_prefetch()
+
+	func _exit_tree() -> void:
+		stop_animation()
+
+	func _prefetch() -> void:
+		var closed_raw: Texture2D = ArtAssets.kit("chest_closed")
+		_tex_closed = ArtAssets.sized_texture(closed_raw, 128) if closed_raw != null else null
+		var open_raw: Texture2D = ArtAssets.kit("chest_open")
+		_tex_open = ArtAssets.sized_texture(open_raw, 128) if open_raw != null else null
+		var star_raw: Texture2D = ArtAssets.vfx("gold_star")
+		_tex_sparkle = ArtAssets.sized_texture(star_raw, 48) if star_raw != null else null
+
+	func stop_animation() -> void:
+		if _anim_tween != null and _anim_tween.is_valid():
+			_anim_tween.kill()
+		_anim_tween = null
+
+	func set_open_state(opened: bool) -> void:
+		stop_animation()
+		is_open = opened
+		_show_open_tex = opened
+		_wobble_rot = 0.0
+		_chest_scale = Vector2.ONE
+		_sparkle_t = 0.0
+		queue_redraw()
+
+	func play_open_animation() -> void:
+		stop_animation()
+		is_open = true
+		if not UiTokens.motion_enabled() or not is_inside_tree():
+			_show_open_tex = true
+			_wobble_rot = 0.0
+			_chest_scale = Vector2.ONE
+			_sparkle_t = 0.0
+			queue_redraw()
+			return
+		_show_open_tex = false
+		_wobble_rot = 0.0
+		_chest_scale = Vector2.ONE
+		_sparkle_t = 0.0
+		_anim_tween = create_tween()
+		# 1) Playful wobble + anticipation squash before popping open.
+		_anim_tween.tween_property(self, "_wobble_rot", -0.15, 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", 0.15, 0.08).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", -0.10, 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", 0.07, 0.06).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_anim_tween.tween_property(self, "_wobble_rot", 0.0, 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_anim_tween.parallel().tween_property(self, "_chest_scale", Vector2(1.10, 0.88), 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		# 2) Swap to chest_open with spring pop + sparkle burst.
+		_anim_tween.tween_callback(func() -> void:
+			_show_open_tex = true
+			_chest_scale = Vector2(1.22, 1.22)
+		)
+		_anim_tween.tween_property(self, "_chest_scale", Vector2.ONE, 0.30).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_anim_tween.parallel().tween_property(self, "_sparkle_t", 1.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_anim_tween.tween_callback(func() -> void:
+			_sparkle_t = 0.0
+		)
+
+	func _draw() -> void:
+		if size.x <= 4.0 or size.y <= 4.0:
+			return
+		var center: Vector2 = size * 0.5
+		var glow_r: float = minf(size.x, size.y) * 0.54
+		if _show_open_tex or progress_ratio >= 0.80 or is_night:
+			var base_a: float = 0.24 if _show_open_tex else (0.14 if is_night else 0.12)
+			draw_circle(center, glow_r, Color(glow_color.r, glow_color.g, glow_color.b, base_a))
+			if _show_open_tex:
+				draw_circle(center, glow_r * 0.68, Color(glow_color.r, glow_color.g, glow_color.b, base_a * 0.7))
+
+		var pivot: Vector2 = Vector2(size.x * 0.5, size.y * 0.80)
+		draw_set_transform(pivot, _wobble_rot, _chest_scale)
+		var local_rect: Rect2 = Rect2(-pivot + Vector2(2.0, 1.0), Vector2(size.x - 4.0, size.y - 2.0))
+		var tex: Texture2D = _tex_open if _show_open_tex else _tex_closed
+		if tex != null:
+			var tint: Color = Color(0.96, 0.94, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, tex, local_rect, tint)
+		else:
+			UiIcons.draw_vector(self, &"chest", local_rect, primary_color, secondary_color, ink_color)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Sparkle pop burst around the opened chest lid.
+		if _sparkle_t > 0.001 and _sparkle_t < 0.999:
+			var burst_origin: Vector2 = Vector2(size.x * 0.5, size.y * 0.36)
+			var angles: Array[float] = [-2.55, -2.05, -1.57, -1.08, -0.58]
+			var max_dist: float = minf(size.x, size.y) * 0.56
+			var fade: float = sin(_sparkle_t * PI)
+			var star_sz: float = lerpf(8.0, 15.0, fade)
+			for i: int in angles.size():
+				var ang: float = angles[i]
+				var dist: float = max_dist * (0.35 + 0.65 * _sparkle_t) * (0.85 if i % 2 == 1 else 1.0)
+				var sp_c: Vector2 = burst_origin + Vector2(cos(ang), sin(ang)) * dist
+				var sp_rect: Rect2 = Rect2(sp_c - Vector2(star_sz * 0.5, star_sz * 0.5), Vector2(star_sz, star_sz))
+				if _tex_sparkle != null:
+					ArtAssets.draw_contain(self, _tex_sparkle, sp_rect, Color(1.0, 0.98, 0.90, fade))
+				else:
+					UiIcons.draw_vector(self, &"sparkle", sp_rect, Color(glow_color.r, glow_color.g, glow_color.b, fade),
+						secondary_color, Color(ink_color.r, ink_color.g, ink_color.b, fade * 0.6))
 
 
 ## One day of the week strip: filled (solved), snowflake (freeze), faint (missed / future), breathing ring (today).

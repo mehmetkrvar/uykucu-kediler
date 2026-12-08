@@ -17,6 +17,10 @@ const EDGE_MARGIN: float = 8.0
 const POP_SCALE: float = 1.18
 const POP_UP_SEC: float = 0.09
 const POP_DOWN_SEC: float = 0.14
+## The badge picture's soft drop band below the disc (px).
+const PICTURE_DROP: float = 4.0
+
+const BoardDecorScript = preload("res://scripts/board/board_decor.gd")
 
 var _text: String = ""
 var _correct: bool = false
@@ -100,7 +104,7 @@ func _kill_pop_tween() -> void:
 
 
 func _measure_badge_size(label: String) -> Vector2:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = _label_font()
 	if font == null:
 		return Vector2(MIN_WIDTH, MIN_HEIGHT)
 	var text_size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE)
@@ -162,6 +166,10 @@ func _draw() -> void:
 		text_col = outline
 		text_outline_col = outline
 
+	# Art pack: the cream / green badge disc stretched into a pill, the area as real text on top.
+	if _draw_picture_badge(is_night, outline):
+		return
+
 	# Soft floating shadow beneath pill.
 	var shadow_rect: Rect2 = Rect2(Vector2(0.0, 3.0), size)
 	var shadow_pts: PackedVector2Array = _pill_points(shadow_rect, radius)
@@ -184,7 +192,7 @@ func _draw() -> void:
 	draw_polyline(_close_polyline(pill_pts), border_col, 2.5, true)
 
 	# Centered area label.
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = _label_font()
 	if font == null or _text.is_empty():
 		return
 	var text_size: Vector2 = font.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE)
@@ -197,6 +205,28 @@ func _draw() -> void:
 	var stroke_size: int = 2 if _correct else 1
 	draw_string_outline(font, text_pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE, stroke_size, text_outline_col)
 	draw_string(font, text_pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE, text_col)
+
+
+## Pill from board/badge_cream (counting) or badge_green (correct) with the label in dark ink (white on
+## green). Returns false when the picture is missing (the code pill is drawn instead).
+func _draw_picture_badge(is_night: bool, outline: Color) -> bool:
+	var kind: String = BoardDecorScript.BADGE_GREEN if _correct else BoardDecorScript.BADGE_CREAM
+	if ArtAssets.badge(kind) == null:
+		return false
+	var tint: Color = Color(0.92, 0.90, 1.0) if is_night else Color.WHITE
+	var disc: Rect2 = Rect2(Vector2.ZERO, Vector2(size.x, size.y - PICTURE_DROP))
+	BoardDecorScript.draw_badge_pill(self, kind, disc, tint)
+	var font: Font = _label_font()
+	if font == null or _text.is_empty():
+		return true
+	var ink: Color = Color("#FFFFFF") if _correct else outline
+	var halo: Color = Color("#3E7A43") if _correct else Color(0, 0, 0, 0)
+	BoardDecorScript.draw_badge_text(self, font, _text, disc.get_center(), FONT_SIZE, ink, halo)
+	return true
+
+
+func _label_font() -> Font:
+	return UiTokens.font(&"bold")
 
 
 func _should_reduce_motion() -> bool:

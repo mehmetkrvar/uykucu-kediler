@@ -2,6 +2,8 @@ extends SceneTree
 
 ## Headless Theme generator for res://ui/theme/main_theme.tres.
 ## Uses Palette.DAY directly so output is deterministic regardless of local clock time.
+## Art pack UI kit look (same as UiTheme): flat pack-colour pills and cards, 3 px ink outline and a
+## hard pale drop band underneath; the primary button is the kit's peach capsule.
 ## Run: godot --headless --path . --script res://scripts/tools/build_theme.gd
 
 const PALETTE_SCRIPT = preload("res://scripts/autoload/palette.gd")
@@ -10,6 +12,9 @@ const UI_TOKENS_SCRIPT = preload("res://scripts/ui/design/ui_tokens.gd")
 const OUTPUT_PATH: String = "res://ui/theme/main_theme.tres"
 const BUTTON_MIN_MARGIN_Y: float = 16.0
 const CORNER_DETAIL: int = 12
+const OUTLINE_W: int = 3
+const DROP_Y: float = 6.0
+const DROP_Y_PRESSED: float = 2.0
 
 
 func _initialize() -> void:
@@ -55,19 +60,21 @@ func _build_theme() -> Theme:
 		day,
 		btn_font,
 		UI_TOKENS_SCRIPT.TYPE_H2,
-		float(UI_TOKENS_SCRIPT.BTN_H)
+		float(UI_TOKENS_SCRIPT.BTN_H),
+		UI_TOKENS_SCRIPT.R_LG
 	)
 
 	theme.set_type_variation(&"PrimaryButton", &"Button")
 	_configure_button_type(
 		theme,
 		&"PrimaryButton",
-		day["positive"],
-		day["on_positive"],
+		day["primary"],
+		day["on_primary"],
 		day,
 		primary_font,
 		UI_TOKENS_SCRIPT.TYPE_H1,
-		float(UI_TOKENS_SCRIPT.BTN_PRIMARY_H)
+		float(UI_TOKENS_SCRIPT.BTN_PRIMARY_H),
+		UI_TOKENS_SCRIPT.R_PILL
 	)
 
 	theme.set_type_variation(&"AccentButton", &"Button")
@@ -79,7 +86,8 @@ func _build_theme() -> Theme:
 		day,
 		btn_font,
 		UI_TOKENS_SCRIPT.TYPE_H2,
-		float(UI_TOKENS_SCRIPT.BTN_H)
+		float(UI_TOKENS_SCRIPT.BTN_H),
+		UI_TOKENS_SCRIPT.R_PILL
 	)
 
 	_configure_label(theme, day, body_font)
@@ -115,64 +123,44 @@ func _configure_button_type(
 	day: Dictionary[String, Color],
 	btn_font: Font,
 	font_size: int,
-	min_height: float
+	min_height: float,
+	btn_radius: int
 ) -> void:
-	var lip: Color = fill.darkened(0.18)
-	var shadow: Color = day["shadow"]
+	var ink: Color = day["ink"]
+	var drop: Color = day["drop"]
 	var accent: Color = day["accent"]
 	var surface_alt: Color = day["surface_alt"]
 
 	var margin_x: float = float(UI_TOKENS_SCRIPT.SP_LG)
-	var btn_radius: int = UI_TOKENS_SCRIPT.R_LG
 	var margin_y: float = _compute_button_vertical_margin(btn_font, font_size, min_height)
-	var top_y: float = maxf(14.0, margin_y - 2.0)
-	var bottom_y: float = margin_y + 2.0
+	var top_y: float = maxf(14.0, margin_y - 1.0)
+	var bottom_y: float = margin_y + 1.0
 
 	var normal_style: StyleBoxFlat = _make_rounded_box(
-		fill,
-		btn_radius,
-		lip,
-		2,
-		6,
-		shadow,
-		10,
-		Vector2(0.0, 5.0)
+		fill, btn_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y)
 	)
 	_set_content_margins(normal_style, margin_x, top_y, margin_x, bottom_y)
 
 	var hover_style: StyleBoxFlat = _make_rounded_box(
-		fill.lightened(0.04),
-		btn_radius,
-		lip,
-		2,
-		6,
-		shadow,
-		12,
-		Vector2(0.0, 6.0)
+		fill.lightened(0.05), btn_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y + 1.0)
 	)
 	_set_content_margins(hover_style, margin_x, top_y, margin_x, bottom_y)
 
 	var pressed_style: StyleBoxFlat = _make_rounded_box(
-		fill.darkened(0.08),
-		btn_radius,
-		lip,
-		2,
-		2,
-		shadow,
-		2,
-		Vector2(0.0, 1.0)
+		fill.darkened(0.07), btn_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y_PRESSED)
 	)
 	_set_content_margins(pressed_style, margin_x, top_y + 3.0, margin_x, maxf(2.0, bottom_y - 3.0))
 
-	var dis_fill: Color = fill.lerp(surface_alt, 0.45)
+	var dis_fill: Color = fill.lerp(surface_alt, 0.55)
 	dis_fill.a = 0.62
+	var faded: Color = ink.lerp(day["border"], 0.6)
 	var disabled_style: StyleBoxFlat = _make_rounded_box(
 		dis_fill,
 		btn_radius,
-		Color(lip.r, lip.g, lip.b, 0.55),
-		2,
-		2,
-		Color(shadow.r, shadow.g, shadow.b, 0.0),
+		Color(faded.r, faded.g, faded.b, 0.70),
+		OUTLINE_W,
+		OUTLINE_W,
+		Color(drop.r, drop.g, drop.b, 0.0),
 		0,
 		Vector2.ZERO
 	)
@@ -206,12 +194,13 @@ func _configure_button_type(
 	theme.set_color(&"font_disabled_color", type_name, disabled_text)
 	theme.set_color(&"font_outline_color", type_name, fill)
 
-	theme.set_color(&"icon_normal_color", type_name, text_color)
-	theme.set_color(&"icon_hover_color", type_name, text_color)
-	theme.set_color(&"icon_pressed_color", type_name, pressed_text)
-	theme.set_color(&"icon_hover_pressed_color", type_name, pressed_text)
-	theme.set_color(&"icon_focus_color", type_name, text_color)
-	theme.set_color(&"icon_disabled_color", type_name, disabled_text)
+	# Button icons are full-colour pack pictures: never tint them.
+	theme.set_color(&"icon_normal_color", type_name, Color.WHITE)
+	theme.set_color(&"icon_hover_color", type_name, Color.WHITE)
+	theme.set_color(&"icon_pressed_color", type_name, Color(0.94, 0.94, 0.94, 1.0))
+	theme.set_color(&"icon_hover_pressed_color", type_name, Color(0.94, 0.94, 0.94, 1.0))
+	theme.set_color(&"icon_focus_color", type_name, Color.WHITE)
+	theme.set_color(&"icon_disabled_color", type_name, Color(1.0, 1.0, 1.0, 0.45))
 
 	theme.set_constant(&"h_separation", type_name, 12)
 	theme.set_constant(&"align_to_largest_stylebox", type_name, 1)
@@ -233,33 +222,19 @@ func _configure_label(theme: Theme, day: Dictionary[String, Color], body_font: F
 
 func _configure_panels(theme: Theme, day: Dictionary[String, Color]) -> void:
 	var surface: Color = day["surface"]
-	var border: Color = day["border"]
-	var shadow: Color = day["shadow"]
+	var ink: Color = day["ink"]
+	var drop: Color = day["drop"]
 	var panel_radius: int = UI_TOKENS_SCRIPT.R_LG
 	var hero_radius: int = UI_TOKENS_SCRIPT.R_XL
 	var pill_radius: int = UI_TOKENS_SCRIPT.R_PILL
 
 	var panel_container_style: StyleBoxFlat = _make_rounded_box(
-		surface,
-		panel_radius,
-		border,
-		2,
-		3,
-		shadow,
-		10,
-		Vector2(0.0, 4.0)
+		surface, panel_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y)
 	)
 	_set_content_margins(panel_container_style, 20.0, 18.0, 20.0, 18.0)
 
 	var panel_style: StyleBoxFlat = _make_rounded_box(
-		surface,
-		panel_radius,
-		border,
-		2,
-		3,
-		shadow,
-		10,
-		Vector2(0.0, 4.0)
+		surface, panel_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y)
 	)
 
 	theme.set_stylebox(&"panel", &"PanelContainer", panel_container_style)
@@ -267,63 +242,56 @@ func _configure_panels(theme: Theme, day: Dictionary[String, Color]) -> void:
 
 	theme.set_type_variation(&"HeroCard", &"PanelContainer")
 	var hero_style: StyleBoxFlat = _make_rounded_box(
-		surface,
-		hero_radius,
-		border,
-		2,
-		4,
-		shadow,
-		14,
-		Vector2(0.0, 6.0)
+		surface, hero_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y + 2.0)
 	)
 	_set_content_margins(hero_style, 24.0, 22.0, 24.0, 22.0)
 	theme.set_stylebox(&"panel", &"HeroCard", hero_style)
 
 	theme.set_type_variation(&"PillPanel", &"PanelContainer")
 	var pill_style: StyleBoxFlat = _make_rounded_box(
-		surface,
-		pill_radius,
-		border,
-		2,
-		3,
-		shadow,
-		6,
-		Vector2(0.0, 3.0)
+		surface, pill_radius, ink, OUTLINE_W, OUTLINE_W, drop, 1, Vector2(0.0, DROP_Y - 2.0)
 	)
 	_set_content_margins(pill_style, 18.0, 8.0, 18.0, 8.0)
 	theme.set_stylebox(&"panel", &"PillPanel", pill_style)
 
 
 func _configure_slider(theme: Theme, day: Dictionary[String, Color]) -> void:
-	var track: StyleBoxFlat = StyleBoxFlat.new()
-	track.bg_color = day["surface_alt"]
-	_set_corner_radius(track, 6)
-	track.corner_detail = 8
-	track.anti_aliasing = true
-	track.anti_aliasing_size = 1.0
-	_set_border_widths(track, 1, 1, 1, 1)
-	track.border_color = day["border"]
-	_set_content_margins(track, 6.0, 6.0, 6.0, 6.0)
-
-	var fill: StyleBoxFlat = StyleBoxFlat.new()
-	fill.bg_color = day["positive"]
-	_set_corner_radius(fill, 6)
-	fill.corner_detail = 8
-	fill.anti_aliasing = true
-	fill.anti_aliasing_size = 1.0
-	_set_content_margins(fill, 6.0, 6.0, 6.0, 6.0)
-
-	var fill_hi: StyleBoxFlat = StyleBoxFlat.new()
-	fill_hi.bg_color = day["positive"].lightened(0.08)
-	_set_corner_radius(fill_hi, 6)
-	fill_hi.corner_detail = 8
-	fill_hi.anti_aliasing = true
-	fill_hi.anti_aliasing_size = 1.0
-	_set_content_margins(fill_hi, 6.0, 6.0, 6.0, 6.0)
+	var track: StyleBoxFlat = _make_slider_box(day["surface"], day["ink"])
+	var fill: StyleBoxFlat = _make_slider_box(day["primary"], day["ink"])
+	var fill_hi: StyleBoxFlat = _make_slider_box(day["primary"].lightened(0.08), day["ink"])
 
 	theme.set_stylebox(&"slider", &"HSlider", track)
 	theme.set_stylebox(&"grabber_area", &"HSlider", fill)
 	theme.set_stylebox(&"grabber_area_highlight", &"HSlider", fill_hi)
+
+	# Kit paw grabber picture (saved inside the theme as an ImageTexture).
+	var paw_path: String = "res://assets/art/ui/kit/slider_grabber_paw.png"
+	if ResourceLoader.exists(paw_path):
+		var raw: Texture2D = load(paw_path) as Texture2D
+		var img: Image = raw.get_image() if raw != null else null
+		if img != null and not img.is_empty():
+			img = img.duplicate() as Image
+			if img.is_compressed():
+				img.decompress()
+			img.convert(Image.FORMAT_RGBA8)
+			img.resize(44, 44, Image.INTERPOLATE_LANCZOS)
+			var knob: ImageTexture = ImageTexture.create_from_image(img)
+			theme.set_icon(&"grabber", &"HSlider", knob)
+			theme.set_icon(&"grabber_highlight", &"HSlider", knob)
+			theme.set_icon(&"grabber_disabled", &"HSlider", knob)
+
+
+func _make_slider_box(fill: Color, ink: Color) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = fill
+	_set_corner_radius(box, UI_TOKENS_SCRIPT.R_PILL)
+	box.corner_detail = 8
+	box.anti_aliasing = true
+	box.anti_aliasing_size = 1.0
+	_set_border_widths(box, 2, 2, 2, 2)
+	box.border_color = ink
+	_set_content_margins(box, 9.0, 9.0, 9.0, 9.0)
+	return box
 
 
 func _configure_scrollbars(theme: Theme, day: Dictionary[String, Color]) -> void:

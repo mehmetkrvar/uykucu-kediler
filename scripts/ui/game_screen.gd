@@ -1,10 +1,10 @@
 class_name GameScreen
 extends Control
 
-## Placeholder game screen for Uykucu Kediler (Sleepy Cats).
-## Provides safe-area layout, top bar, centered BoardArea panel for the Day 2
-## Shikaku board, bottom action bar (undo/restart/hint), and a debug completion
-## button.
+## Game screen for Uykucu Kediler (Sleepy Cats).
+## Provides safe-area layout, softly dimmed day/night room backdrop, top HUD
+## (circular icon buttons, cream level pill, fish counter pill), SleepProgress bar,
+## centered BoardArea for the Shikaku board, and circular bottom action buttons.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const LevelEndSceneScript = preload("res://scripts/ui/level_end_scene.gd")
@@ -13,6 +13,7 @@ const RewardsScript = preload("res://scripts/core/rewards.gd")
 const SettingsScreenScript = preload("res://scripts/ui/settings_screen.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const LastCatAutoScript = preload("res://scripts/core/last_cat_auto.gd")
+const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
 const BUTTON_CORNER_RADIUS: int = 28
@@ -24,11 +25,22 @@ const TOP_BUTTON_FONT_SIZE: int = 28
 const LEVEL_FONT_SIZE: int = 38
 const ACTION_FONT_SIZE: int = 24
 const DEBUG_FONT_SIZE: int = 26
+const TOP_CIRCLE_SIZE: float = 80.0
+const TOP_ICON_SIZE: Vector2 = Vector2(40.0, 40.0)
+const ACTION_CIRCLE_SIZE: float = 96.0
+const ACTION_ICON_SIZE: Vector2 = Vector2(48.0, 48.0)
+const LEVEL_PILL_FONT_SIZE: int = 26
+const FISH_PILL_FONT_SIZE: int = 24
+const FISH_ICON_SIZE: Vector2 = Vector2(28.0, 24.0)
+const FISH_COUNT_TWEEN_SEC: float = 0.35
 
 var safe_area_container: SafeAreaContainerScript
 var back_button: Button
 var settings_button: Button
+var level_pill: PanelContainer
 var level_label: Label
+var fish_pill: PanelContainer
+var fish_label: Label
 var board_area: Panel
 var bottom_bar: HBoxContainer
 var undo_button: Button
@@ -107,7 +119,14 @@ const TUTORIAL_CAPTION_HEIGHT := 128.0   # top strip of the board area kept free
 const CAT_SLEEP_SFX_COOLDOWN_MS: int = 250
 
 var _background: ColorRect
+var _room_backdrop: _RoomBackdrop
+var _fish_badge: _HudFishIcon
+var _fish_displayed: int = 0
+var _fish_tween: Tween = null
+var _button_icons: Dictionary[Button, UiIconView] = {}
 var _last_cat_sleep_sfx_ms: int = -CAT_SLEEP_SFX_COOLDOWN_MS
+
+static var _circle_style_cache: Dictionary[String, StyleBox] = {}
 
 
 func _ready() -> void:
@@ -139,6 +158,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_exiting = true
+	_kill_fish_tween()
 	_cancel_last_cat_auto()
 	_hide_rule_tip()
 	if hint_controller != null:
@@ -204,6 +224,13 @@ func _build_ui() -> void:
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 
+	# Softly dimmed room illustration behind the board area (day/night room picture).
+	_room_backdrop = _RoomBackdrop.new()
+	_room_backdrop.name = "RoomBackdrop"
+	_room_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_room_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_room_backdrop)
+
 	# Day 19: calm star sky behind the board area in every mode (NightSky draws nothing in the day theme).
 	night_sky = NightSky.new()
 	night_sky.name = "NightSky"
@@ -219,23 +246,28 @@ func _build_ui() -> void:
 	content.name = "Content"
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 24)
+	content.add_theme_constant_override("separation", 14)
 	safe_area_container.add_child(content)
 
-	# Top bar: back button + centered level label.
+	# Top bar: circular back button, level pill, fish counter pill, circular settings button.
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	top_bar.name = "TopBar"
 	top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	top_bar.add_theme_constant_override("separation", 12)
+	top_bar.add_theme_constant_override("separation", 10)
 	content.add_child(top_bar)
 
-	back_button = Button.new()
-	back_button.name = "BackButton"
-	back_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
-	back_button.add_theme_font_size_override("font_size", TOP_BUTTON_FONT_SIZE)
+	back_button = _make_circle_icon_button("BackButton", &"back", TOP_CIRCLE_SIZE, TOP_ICON_SIZE)
 	back_button.pressed.connect(_on_back_pressed)
 	top_bar.add_child(back_button)
+
+	level_pill = PanelContainer.new()
+	level_pill.name = "LevelPill"
+	level_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	level_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	level_pill.custom_minimum_size = Vector2(0.0, 64.0)
+	level_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(level_pill)
 
 	level_label = Label.new()
 	level_label.name = "LevelLabel"
@@ -245,13 +277,42 @@ func _build_ui() -> void:
 	# Never let a long title widen the top bar off screen (narrow phones, long translations).
 	level_label.clip_text = true
 	level_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	level_label.add_theme_font_size_override("font_size", LEVEL_FONT_SIZE)
-	top_bar.add_child(level_label)
+	level_label.add_theme_font_override(&"font", UiTokens.font(&"bold"))
+	level_label.add_theme_font_size_override("font_size", LEVEL_PILL_FONT_SIZE)
+	level_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	level_pill.add_child(level_label)
 
-	settings_button = Button.new()
-	settings_button.name = "SettingsButton"
-	settings_button.custom_minimum_size = Vector2(TOP_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
-	settings_button.add_theme_font_size_override("font_size", 24)
+	fish_pill = PanelContainer.new()
+	fish_pill.name = "FishPill"
+	fish_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fish_pill.custom_minimum_size = Vector2(0.0, 64.0)
+	fish_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(fish_pill)
+
+	var fish_row: HBoxContainer = HBoxContainer.new()
+	fish_row.name = "FishRow"
+	fish_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	fish_row.add_theme_constant_override("separation", 6)
+	fish_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fish_pill.add_child(fish_row)
+
+	_fish_badge = _HudFishIcon.new()
+	_fish_badge.name = "FishIcon"
+	_fish_badge.custom_minimum_size = FISH_ICON_SIZE
+	_fish_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_fish_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fish_row.add_child(_fish_badge)
+
+	fish_label = Label.new()
+	fish_label.name = "FishLabel"
+	fish_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	fish_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fish_label.add_theme_font_override(&"font", UiTokens.font(&"bold"))
+	fish_label.add_theme_font_size_override("font_size", FISH_PILL_FONT_SIZE)
+	fish_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fish_row.add_child(fish_label)
+
+	settings_button = _make_circle_icon_button("SettingsButton", &"settings", TOP_CIRCLE_SIZE, TOP_ICON_SIZE)
 	settings_button.pressed.connect(_on_settings_pressed)
 	top_bar.add_child(settings_button)
 
@@ -267,7 +328,7 @@ func _build_ui() -> void:
 	board_area.clip_contents = true
 	board_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	board_area.size_flags_stretch_ratio = 2.6
+	board_area.size_flags_stretch_ratio = 3.0
 	board_area.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	content.add_child(board_area)
 
@@ -285,15 +346,17 @@ func _build_ui() -> void:
 	# Day 24: subtle "1x" fit pill shown only while pinch-zoomed in.
 	zoom_reset_button = Button.new()
 	zoom_reset_button.name = "ZoomResetButton"
-	zoom_reset_button.custom_minimum_size = Vector2(96.0, 54.0)
+	zoom_reset_button.custom_minimum_size = Vector2(132.0, 54.0)
+	zoom_reset_button.add_theme_font_override(&"font", UiTokens.font(&"bold"))
 	zoom_reset_button.add_theme_font_size_override("font_size", 21)
 	zoom_reset_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	zoom_reset_button.offset_left = -108.0
+	zoom_reset_button.offset_left = -146.0
 	zoom_reset_button.offset_right = -10.0
 	zoom_reset_button.offset_top = 10.0
 	zoom_reset_button.offset_bottom = 64.0
 	zoom_reset_button.visible = false
 	zoom_reset_button.pressed.connect(_on_zoom_reset_pressed)
+	UiTheme.attach_press_feel(zoom_reset_button)
 	board_area.add_child(zoom_reset_button)
 
 	_last_cat_timer = Timer.new()
@@ -317,38 +380,41 @@ func _build_ui() -> void:
 	reader_label.add_theme_font_size_override("font_size", 20)
 	reader_bar.add_child(reader_label)
 
-	# Bottom third: action row (undo, restart, hint) + debug complete button.
+	# Bottom third: circular action row (undo, restart, hint) + debug complete button.
 	var bottom_section: VBoxContainer = VBoxContainer.new()
 	bottom_section.name = "BottomSection"
 	bottom_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bottom_section.size_flags_stretch_ratio = 0.8
+	bottom_section.size_flags_stretch_ratio = 0.45
 	bottom_section.alignment = BoxContainer.ALIGNMENT_END
-	bottom_section.add_theme_constant_override("separation", 16)
+	bottom_section.add_theme_constant_override("separation", 14)
 	content.add_child(bottom_section)
 
 	bottom_bar = HBoxContainer.new()
 	bottom_bar.name = "BottomBar"
 	bottom_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom_bar.add_theme_constant_override("separation", 12)
+	bottom_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom_bar.add_theme_constant_override("separation", 38)
 	bottom_section.add_child(bottom_bar)
 
-	undo_button = _make_action_button("UndoButton")
+	undo_button = _make_circle_icon_button("UndoButton", &"undo", ACTION_CIRCLE_SIZE, ACTION_ICON_SIZE)
 	bottom_bar.add_child(undo_button)
 
-	restart_button = _make_action_button("RestartButton")
+	restart_button = _make_circle_icon_button("RestartButton", &"restart", ACTION_CIRCLE_SIZE, ACTION_ICON_SIZE)
 	bottom_bar.add_child(restart_button)
 
-	hint_button = _make_action_button("HintButton")
+	hint_button = _make_circle_icon_button("HintButton", &"hint_lantern", ACTION_CIRCLE_SIZE, ACTION_ICON_SIZE)
 	bottom_bar.add_child(hint_button)
 
 	debug_complete_button = Button.new()
 	debug_complete_button.name = "DebugCompleteButton"
 	debug_complete_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	debug_complete_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
+	debug_complete_button.add_theme_font_override(&"font", UiTokens.font(&"bold"))
 	debug_complete_button.add_theme_font_size_override("font_size", DEBUG_FONT_SIZE)
 	debug_complete_button.pressed.connect(_on_debug_complete_pressed)
 	debug_complete_button.visible = OS.is_debug_build() and not is_daily() and not is_routine() and not is_pajama() and not is_zen()
+	UiTheme.attach_press_feel(debug_complete_button)
 	bottom_section.add_child(debug_complete_button)
 
 	undo_button.pressed.connect(_on_undo_pressed)
@@ -427,18 +493,41 @@ func _build_ui() -> void:
 	add_child(settings_overlay)
 
 
-func _make_action_button(node_name: String) -> Button:
+func _make_circle_icon_button(node_name: String, icon_id: StringName, diameter: float, icon_size: Vector2) -> Button:
 	var btn: Button = Button.new()
 	btn.name = node_name
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn.custom_minimum_size = Vector2(diameter, diameter)
+	btn.clip_text = true
 	btn.add_theme_font_size_override("font_size", ACTION_FONT_SIZE)
+
+	var center: CenterContainer = CenterContainer.new()
+	center.name = "IconCenter"
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(center)
+
+	var icon_view: UiIconView = UiIconView.new()
+	icon_view.name = "Icon"
+	icon_view.icon_id = icon_id
+	icon_view.primary_key = "accent"
+	icon_view.secondary_key = "surface"
+	icon_view.ink_key = "text"
+	icon_view.custom_minimum_size = icon_size
+	icon_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(icon_view)
+	_button_icons[btn] = icon_view
+
+	UiTheme.attach_press_feel(btn)
 	return btn
 
 
 func _connect_signals() -> void:
 	if not GameState.level_changed.is_connected(_on_level_changed):
 		GameState.level_changed.connect(_on_level_changed)
+	if not GameState.fish_changed.is_connected(_on_fish_changed):
+		GameState.fish_changed.connect(_on_fish_changed)
 	if not Palette.theme_changed.is_connected(_on_theme_changed):
 		Palette.theme_changed.connect(_on_theme_changed)
 	if GameState.has_signal("settings_changed") and not GameState.is_connected("settings_changed", _on_settings_changed):
@@ -448,6 +537,8 @@ func _connect_signals() -> void:
 func _disconnect_signals() -> void:
 	if GameState.level_changed.is_connected(_on_level_changed):
 		GameState.level_changed.disconnect(_on_level_changed)
+	if GameState.fish_changed.is_connected(_on_fish_changed):
+		GameState.fish_changed.disconnect(_on_fish_changed)
 	if Palette.theme_changed.is_connected(_on_theme_changed):
 		Palette.theme_changed.disconnect(_on_theme_changed)
 	if GameState.has_signal("settings_changed") and GameState.is_connected("settings_changed", _on_settings_changed):
@@ -618,8 +709,10 @@ func _finish_level_setup() -> void:
 	undo_stack.changed.connect(_refresh_buttons)
 	board_state.changed.connect(_on_board_changed)
 	board_view.set_board(board_state)
-	var room_level: int = _played_level if _played_level > 0 else GameState.current_level
-	board_view.room_index = _pajama_stage if is_pajama() else Rooms.display_index(room_level)
+	var room_idx: int = _current_room_index()
+	board_view.room_index = room_idx
+	if _room_backdrop != null:
+		_room_backdrop.set_room(room_idx, Palette.is_night(), false)
 	_mark_signature_guest()
 	_apply_help_settings()
 	board_input.setup(board_view)
@@ -1143,6 +1236,9 @@ func _refresh_buttons() -> void:
 	undo_button.disabled = won or undo_stack == null or not undo_stack.can_undo()
 	restart_button.disabled = won or board_state == null or board_state.blankets.is_empty()
 	hint_button.disabled = won or board_state == null
+	_sync_circle_icon_alpha(undo_button)
+	_sync_circle_icon_alpha(restart_button)
+	_sync_circle_icon_alpha(hint_button)
 
 
 func _on_undo_pressed() -> void:
@@ -1603,6 +1699,7 @@ func _refresh_texts() -> void:
 		settings_button.text = tr("SETTINGS")
 		AppSettingsScript.set_accessible_label(settings_button, settings_button.text)
 	level_label.text = _top_title()
+	_sync_fish_counter(GameState.fish, false)
 	_refresh_status()
 	undo_button.text = tr("UNDO")
 	restart_button.text = tr("RESTART")
@@ -1617,7 +1714,7 @@ func _refresh_texts() -> void:
 	AppSettingsScript.set_accessible_label(hint_button, hint_button.text)
 
 
-func _apply_palette() -> void:
+func _apply_palette(animate_room: bool = false) -> void:
 	var is_night: bool = Palette.is_night()
 	var bg_col: Color = Palette.color("bg")
 	var text_col: Color = Palette.color("text")
@@ -1626,17 +1723,36 @@ func _apply_palette() -> void:
 	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
 	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
 
-	_background.color = bg_col
-	level_label.add_theme_color_override("font_color", text_col)
+	UiTheme.apply_screen_backdrop(_background)
+	if _room_backdrop != null:
+		_room_backdrop.set_room(_current_room_index(), is_night, animate_room)
 
-	if is_night or theme == null:
-		_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 24.0)
-		if settings_button != null:
-			_apply_button_palette(settings_button, grid_col, border_col, text_col, shadow_col, 16.0)
-	else:
-		_clear_button_overrides(back_button)
-		if settings_button != null:
-			_clear_button_overrides(settings_button)
+	var pill_text_col: Color = text_col if is_night else Color("#4A3B32")
+	if level_pill != null:
+		ArtAssets.style_card_panel(level_pill, is_night, Color(0.0, 0.0, 0.0, 0.0), 16.0, 10.0, 32)
+	level_label.add_theme_font_override(&"font", UiTokens.font(&"bold"))
+	level_label.add_theme_color_override("font_color", pill_text_col)
+
+	if fish_pill != null:
+		ArtAssets.style_card_panel(fish_pill, is_night, Color(0.0, 0.0, 0.0, 0.0), 12.0, 10.0, 32)
+	if fish_label != null:
+		fish_label.add_theme_font_override(&"font", UiTokens.font(&"bold"))
+		fish_label.add_theme_color_override("font_color", pill_text_col)
+	if _fish_badge != null:
+		_fish_badge.queue_redraw()
+
+	var cream_night: Color = Color(0.42, 0.36, 0.56, 1.0)
+	var restart_day: Color = Color(1.0, 0.90, 0.78, 1.0)
+	var restart_night: Color = Color(0.50, 0.40, 0.56, 1.0)
+	var hint_day: Color = Color(1.0, 0.80, 0.70, 1.0)
+	var hint_night: Color = Color(0.58, 0.42, 0.54, 1.0)
+
+	_apply_circle_button_style(back_button, TOP_CIRCLE_SIZE, Color.WHITE, cream_night, is_night)
+	if settings_button != null:
+		_apply_circle_button_style(settings_button, TOP_CIRCLE_SIZE, Color.WHITE, cream_night, is_night)
+	_apply_circle_button_style(undo_button, ACTION_CIRCLE_SIZE, Color.WHITE, cream_night, is_night)
+	_apply_circle_button_style(restart_button, ACTION_CIRCLE_SIZE, restart_day, restart_night, is_night)
+	_apply_circle_button_style(hint_button, ACTION_CIRCLE_SIZE, hint_day, hint_night, is_night)
 
 	if reader_bar != null and reader_label != null:
 		var r_box: StyleBoxFlat = _make_rounded_box(
@@ -1647,15 +1763,10 @@ func _apply_palette() -> void:
 		reader_label.add_theme_color_override("font_color", text_col)
 
 	if zoom_reset_button != null:
-		_apply_button_palette(zoom_reset_button, grid_col, border_col, text_col, shadow_col, 12.0)
-
-	# Compact horizontal margins on the 3-button bottom bar keep Turkish labels
-	# comfortably inside 720 px portrait width while matching Palette day/night.
-	var action_fill: Color = grid_col if is_night else bg_col
-	var action_border: Color = border_col if is_night else grid_col
-	var action_buttons: Array[Button] = [undo_button, restart_button, hint_button]
-	for btn: Button in action_buttons:
-		_apply_button_palette(btn, action_fill, action_border, text_col, shadow_col, 14.0)
+		ArtAssets.style_secondary_button(zoom_reset_button, is_night, Color(0.0, 0.0, 0.0, 0.0), 12.0, 8.0, 28)
+		var fit_tex: Texture2D = ArtAssets.icon("fit_zoom")
+		if fit_tex != null:
+			ArtAssets.apply_button_icon(zoom_reset_button, fit_tex, 20, 6)
 
 	var debug_text_col: Color = bg_col if is_night else text_col
 	_apply_button_palette(
@@ -1666,6 +1777,171 @@ func _apply_palette() -> void:
 		shadow_col,
 		24.0
 	)
+
+
+func _apply_circle_button_style(
+	button: Button,
+	diameter: float,
+	day_tint: Color,
+	night_tint: Color,
+	is_night: bool
+) -> void:
+	if button == null:
+		return
+	var tint: Color = night_tint if is_night else day_tint
+	var px: int = int(roundf(diameter))
+	var normal_sb: StyleBox = _get_circle_stylebox(px, &"normal", tint, is_night)
+	var hover_sb: StyleBox = _get_circle_stylebox(px, &"hover", tint, is_night)
+	var pressed_sb: StyleBox = _get_circle_stylebox(px, &"pressed", tint, is_night)
+	var disabled_sb: StyleBox = _get_circle_stylebox(px, &"disabled", tint, is_night)
+	var focus_sb: StyleBox = _get_circle_stylebox(px, &"focus", tint, is_night)
+
+	button.add_theme_stylebox_override("normal", normal_sb)
+	button.add_theme_stylebox_override("hover", hover_sb)
+	button.add_theme_stylebox_override("pressed", pressed_sb)
+	button.add_theme_stylebox_override("hover_pressed", pressed_sb)
+	button.add_theme_stylebox_override("disabled", disabled_sb)
+	button.add_theme_stylebox_override("focus", focus_sb)
+
+	# Hide Button's built-in text draw while preserving button.text for tests and screen readers.
+	var clear: Color = Color(0.0, 0.0, 0.0, 0.0)
+	button.add_theme_color_override("font_color", clear)
+	button.add_theme_color_override("font_hover_color", clear)
+	button.add_theme_color_override("font_pressed_color", clear)
+	button.add_theme_color_override("font_hover_pressed_color", clear)
+	button.add_theme_color_override("font_focus_color", clear)
+	button.add_theme_color_override("font_disabled_color", clear)
+	_sync_circle_icon_alpha(button)
+
+
+func _get_circle_stylebox(diameter_px: int, state: StringName, tint: Color, is_night: bool) -> StyleBox:
+	var key: String = "%d|%s|%s|%d" % [diameter_px, String(state), tint.to_html(true), 1 if is_night else 0]
+	if _circle_style_cache.has(key):
+		return _circle_style_cache[key]
+
+	if state == &"focus":
+		var focus_box: StyleBoxFlat = StyleBoxFlat.new()
+		focus_box.draw_center = false
+		focus_box.set_corner_radius_all(UiTokens.R_PILL)
+		focus_box.corner_detail = CORNER_DETAIL
+		focus_box.anti_aliasing = true
+		focus_box.anti_aliasing_size = 1.0
+		focus_box.set_border_width_all(3)
+		focus_box.border_color = UiTokens.color("lamp") if is_night else UiTokens.color("accent")
+		focus_box.expand_margin_left = 3.0
+		focus_box.expand_margin_top = 3.0
+		focus_box.expand_margin_right = 3.0
+		focus_box.expand_margin_bottom = 3.0
+		_circle_style_cache[key] = focus_box
+		return focus_box
+
+	var kit_name: String = "btn_circle_pressed" if state == &"pressed" else "btn_circle_normal"
+	var raw: Texture2D = ArtAssets.kit(kit_name)
+	if raw != null:
+		var hi_px: int = int(roundf(float(diameter_px) * 1.5))
+		var fitted: Texture2D = ArtAssets.sized_texture(raw, hi_px)
+		if fitted != null:
+			var sb: StyleBoxTexture = StyleBoxTexture.new()
+			sb.texture = fitted
+			sb.content_margin_left = 0.0
+			sb.content_margin_top = 0.0
+			sb.content_margin_right = 0.0
+			sb.content_margin_bottom = 0.0
+			if state == &"hover":
+				sb.modulate_color = tint.lightened(0.04)
+			elif state == &"pressed":
+				sb.modulate_color = tint.darkened(0.05)
+			elif state == &"disabled":
+				sb.modulate_color = Color(tint.r, tint.g, tint.b, tint.a * 0.50)
+			else:
+				sb.modulate_color = tint
+			_circle_style_cache[key] = sb
+			return sb
+
+	# Procedural storybook circle fallback when ArtAssets returns null.
+	var base_fill: Color = Color("#423964").lerp(tint, 0.35) if is_night else Color("#FFF9EE").lerp(tint, 0.45)
+	var border_col: Color = ArtAssets.outline_color(is_night, false)
+	var sh_col: Color = Color(0.06, 0.04, 0.14, 0.38) if is_night else Color(0.29, 0.23, 0.20, 0.22)
+	var fb: StyleBoxFlat
+	if state == &"hover":
+		fb = _make_rounded_box(base_fill.lightened(0.05), UiTokens.R_PILL, border_col, 3, sh_col, 6, Vector2(0.0, 4.0))
+	elif state == &"pressed":
+		fb = _make_rounded_box(base_fill.darkened(0.08), UiTokens.R_PILL, border_col, 3, sh_col, 2, Vector2(0.0, 1.0))
+	elif state == &"disabled":
+		fb = _make_rounded_box(
+			Color(base_fill.r, base_fill.g, base_fill.b, 0.55),
+			UiTokens.R_PILL,
+			Color(border_col.r, border_col.g, border_col.b, 0.45),
+			3,
+			Color(0.0, 0.0, 0.0, 0.0),
+			0,
+			Vector2.ZERO
+		)
+	else:
+		fb = _make_rounded_box(base_fill, UiTokens.R_PILL, border_col, 3, sh_col, 5, Vector2(0.0, 4.0))
+		fb.border_width_bottom = 5
+	_circle_style_cache[key] = fb
+	return fb
+
+
+func _sync_circle_icon_alpha(button: Button) -> void:
+	if button == null or not _button_icons.has(button):
+		return
+	var icon_view: UiIconView = _button_icons[button]
+	if icon_view != null and is_instance_valid(icon_view):
+		icon_view.modulate.a = 0.42 if button.disabled else 1.0
+
+
+func _current_room_index() -> int:
+	if is_pajama():
+		return _pajama_stage
+	var room_level: int = _played_level if _played_level > 0 else GameState.current_level
+	return Rooms.display_index(room_level)
+
+
+func _sync_fish_counter(target: int, animate: bool) -> void:
+	var clamped: int = maxi(0, target)
+	_kill_fish_tween()
+	if animate and is_inside_tree() and not AppSettingsScript.is_reduce_motion() and _fish_displayed != clamped:
+		var start_val: int = _fish_displayed
+		_fish_tween = create_tween()
+		_fish_tween.tween_method(_on_fish_tween_step, float(start_val), float(clamped), FISH_COUNT_TWEEN_SEC) \
+			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_fish_tween.tween_callback(_on_fish_tween_done.bind(clamped))
+	else:
+		_fish_displayed = clamped
+		_render_fish_label(clamped)
+
+
+func _on_fish_tween_step(val: float) -> void:
+	var rounded: int = int(roundf(val))
+	if rounded != _fish_displayed:
+		_fish_displayed = rounded
+		_render_fish_label(rounded)
+
+
+func _on_fish_tween_done(target: int) -> void:
+	_fish_displayed = target
+	_render_fish_label(target)
+	_fish_tween = null
+
+
+func _render_fish_label(val: int) -> void:
+	if fish_label != null:
+		var formatted: String = LocaleUtil.format_number(val)
+		fish_label.text = formatted
+		if fish_pill != null:
+			AppSettingsScript.set_accessible_label(fish_pill, formatted)
+
+
+func _kill_fish_tween() -> void:
+	if _fish_tween != null and _fish_tween.is_valid():
+		_fish_tween.kill()
+	_fish_tween = null
+
+
+func _on_fish_changed(amount: int) -> void:
+	_sync_fish_counter(amount, true)
 
 
 func _apply_button_palette(
@@ -1736,22 +2012,6 @@ func _apply_button_palette(
 	button.add_theme_color_override("font_disabled_color", disabled_text)
 
 
-func _clear_button_overrides(button: Button) -> void:
-	var style_names: Array[String] = ["normal", "hover", "pressed", "hover_pressed", "disabled"]
-	for style_name: String in style_names:
-		button.remove_theme_stylebox_override(style_name)
-	var color_names: Array[String] = [
-		"font_color",
-		"font_hover_color",
-		"font_pressed_color",
-		"font_hover_pressed_color",
-		"font_focus_color",
-		"font_disabled_color",
-	]
-	for color_name: String in color_names:
-		button.remove_theme_color_override(color_name)
-
-
 func _make_rounded_box(
 	fill: Color,
 	radius: int,
@@ -1800,7 +2060,7 @@ func _on_level_changed(_level: int) -> void:
 
 
 func _on_theme_changed(_is_night: bool) -> void:
-	_apply_palette()
+	_apply_palette(not AppSettingsScript.is_reduce_motion())
 
 
 func _on_settings_pressed() -> void:
@@ -1967,3 +2227,117 @@ func _start_music(room_index: int, is_night: bool) -> void:
 	var audio: Node = _get_audio()
 	if audio != null and audio.has_method("start_music"):
 		audio.call("start_music", room_index, is_night)
+
+
+## Softly dimmed cover-fit room illustration behind the board area (uses day/night room picture,
+## smoothly cross-fading on theme changes and falling back cleanly when ArtAssets returns null).
+class _RoomBackdrop extends Control:
+
+	const DAY_ALPHA: float = 0.42
+	const NIGHT_ALPHA: float = 0.46
+	const CROSSFADE_SEC: float = 0.45
+
+	var _tex: Texture2D = null
+	var _prev_tex: Texture2D = null
+	var _is_night: bool = false
+	var _bg_top: Color = Color("#FFF6EC")
+	var _bg_bot: Color = Color("#F5E5D1")
+	var _blend: float = 1.0:
+		set(value):
+			var clamped: float = clampf(value, 0.0, 1.0)
+			if not is_equal_approx(_blend, clamped):
+				_blend = clamped
+				queue_redraw()
+	var _fade_tween: Tween = null
+
+	func _exit_tree() -> void:
+		_kill_tween()
+
+	func set_room(room_idx: int, night: bool, animate: bool) -> void:
+		_is_night = night
+		_bg_top = UiTokens.color("bg")
+		_bg_bot = UiTokens.color("bg_bottom")
+		var next_tex: Texture2D = ArtAssets.room(room_idx, night)
+		if next_tex == _tex:
+			queue_redraw()
+			return
+		_kill_tween()
+		if animate and is_inside_tree() and _tex != null and next_tex != null:
+			_prev_tex = _tex
+			_tex = next_tex
+			_blend = 0.0
+			_fade_tween = create_tween()
+			_fade_tween.tween_property(self, "_blend", 1.0, CROSSFADE_SEC) \
+				.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+			_fade_tween.tween_callback(_on_fade_done)
+		else:
+			_prev_tex = null
+			_tex = next_tex
+			_blend = 1.0
+			queue_redraw()
+
+	func _on_fade_done() -> void:
+		_prev_tex = null
+		_fade_tween = null
+		queue_redraw()
+
+	func _kill_tween() -> void:
+		if _fade_tween != null and _fade_tween.is_valid():
+			_fade_tween.kill()
+		_fade_tween = null
+
+	func _draw() -> void:
+		if (_tex == null and _prev_tex == null) or size.x <= 1.0 or size.y <= 1.0:
+			return
+		var full_rect: Rect2 = Rect2(Vector2.ZERO, size)
+		var img_alpha: float = NIGHT_ALPHA if _is_night else DAY_ALPHA
+		if _prev_tex != null and _blend < 0.999:
+			ArtAssets.draw_cover(self, _prev_tex, full_rect, Color(1.0, 1.0, 1.0, img_alpha * (1.0 - _blend)))
+		if _tex != null:
+			ArtAssets.draw_cover(self, _tex, full_rect, Color(1.0, 1.0, 1.0, img_alpha * _blend))
+
+		# Soft vertical veils fade the room art behind the top HUD and bottom action bar.
+		var top_h: float = size.y * 0.22
+		var top_solid: Color = Color(_bg_top.r, _bg_top.g, _bg_top.b, 0.84)
+		var top_clear: Color = Color(_bg_top.r, _bg_top.g, _bg_top.b, 0.0)
+		draw_polygon(
+			PackedVector2Array([Vector2(0.0, 0.0), Vector2(size.x, 0.0), Vector2(size.x, top_h), Vector2(0.0, top_h)]),
+			PackedColorArray([top_solid, top_solid, top_clear, top_clear])
+		)
+
+		var bot_y: float = size.y * 0.78
+		var bot_clear: Color = Color(_bg_bot.r, _bg_bot.g, _bg_bot.b, 0.0)
+		var bot_solid: Color = Color(_bg_bot.r, _bg_bot.g, _bg_bot.b, 0.86)
+		draw_polygon(
+			PackedVector2Array([Vector2(0.0, bot_y), Vector2(size.x, bot_y), Vector2(size.x, size.y), Vector2(0.0, size.y)]),
+			PackedColorArray([bot_clear, bot_clear, bot_solid, bot_solid])
+		)
+
+
+## Compact fish counter badge drawing the art pack fish picture with vector FishIcon fallback.
+class _HudFishIcon extends Control:
+
+	var _tex: Texture2D = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var raw: Texture2D = ArtAssets.vfx("fish_sm")
+		if raw != null:
+			_tex = ArtAssets.sized_texture(raw, 48)
+
+	func _draw() -> void:
+		if size.x <= 1.0 or size.y <= 1.0:
+			return
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if _tex != null:
+			ArtAssets.draw_contain(self, _tex, rect)
+			return
+		var body: Color = Color("#FFE29A")
+		var loop: MainLoop = Engine.get_main_loop()
+		if loop is SceneTree:
+			var tree: SceneTree = loop as SceneTree
+			if tree.root != null:
+				var pal: Node = tree.root.get_node_or_null(^"Palette")
+				if pal != null and pal.has_method("blanket_color"):
+					body = pal.call("blanket_color", FishIconScript.BODY_BLANKET_INDEX) as Color
+		FishIconScript.draw_fish(self, rect, body, UiTokens.color("text"))

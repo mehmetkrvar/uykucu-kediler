@@ -91,6 +91,11 @@ var _cat_refs: Dictionary = {}
 var _slot_scroll: TouchScrollScript
 var _opt_scroll: TouchScrollScript
 var _cats_scroll: TouchScrollScript
+var _bedroom_preview: _StylePreviewBanner
+var _slot_header_panel: PanelContainer
+var _slot_header_icon: TextureRect
+var _slot_header_label: Label
+var _slot_header_preview: _StylePreviewBanner
 
 
 func _ready() -> void:
@@ -159,6 +164,7 @@ func set_slot(slot: String) -> void:
 	if not CatalogScript.SLOTS.has(slot):
 		return
 	active_slot = slot
+	_refresh_slot_header()
 	_rebuild_options()
 	_apply_palette()
 
@@ -202,12 +208,14 @@ func open_comfort_modal() -> void:
 	comfort_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	_refresh_comfort_modal()
 	_apply_palette()
+	UiWidgets.modal_open(comfort_overlay, comfort_card)
 
 
 func close_comfort_modal() -> void:
 	if not _comfort_open or comfort_overlay == null:
 		return
 	_comfort_open = false
+	UiWidgets.cancel_modal_tween(comfort_overlay, comfort_card)
 	comfort_overlay.visible = false
 	comfort_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -284,6 +292,8 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	back_button.custom_minimum_size = Vector2(124.0, MIN_BUTTON_HEIGHT)
 	back_button.add_theme_font_size_override("font_size", 24)
 	back_button.pressed.connect(_on_back_pressed)
+	ArtAssets.apply_button_icon(back_button, ArtAssets.icon("back"), 24, 6)
+	UiTheme.attach_press_feel(back_button)
 	top_bar.add_child(back_button)
 
 	comfort_button = Button.new()
@@ -291,6 +301,8 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	comfort_button.custom_minimum_size = Vector2(164.0, MIN_BUTTON_HEIGHT)
 	comfort_button.add_theme_font_size_override("font_size", 22)
 	comfort_button.pressed.connect(_on_comfort_pressed)
+	ArtAssets.apply_button_icon(comfort_button, ArtAssets.icon("heart"), 24, 6)
+	UiTheme.attach_press_feel(comfort_button)
 	top_bar.add_child(comfort_button)
 
 	var cdot: _Dot = _Dot.new()
@@ -331,6 +343,8 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	photo_button.custom_minimum_size = Vector2(124.0, MIN_BUTTON_HEIGHT)
 	photo_button.add_theme_font_size_override("font_size", 22)
 	photo_button.pressed.connect(_on_photo_pressed)
+	ArtAssets.apply_button_icon(photo_button, ArtAssets.icon("camera"), 24, 6)
+	UiTheme.attach_press_feel(photo_button)
 	top_bar.add_child(photo_button)
 
 
@@ -349,6 +363,7 @@ func _build_room_tabs(content: VBoxContainer) -> void:
 		btn.custom_minimum_size = Vector2(0.0, 62.0)
 		btn.add_theme_font_size_override("font_size", 24)
 		btn.pressed.connect(_on_room_tab_pressed.bind(rid))
+		UiTheme.attach_press_feel(btn)
 		room_tabs_row.add_child(btn)
 		room_tab_buttons[rid] = btn
 
@@ -386,10 +401,21 @@ func _build_room_stage(content: VBoxContainer) -> void:
 
 	var lock_box: VBoxContainer = VBoxContainer.new()
 	lock_box.custom_minimum_size = Vector2(520.0, 0.0)
-	lock_box.add_theme_constant_override("separation", 18)
+	lock_box.add_theme_constant_override("separation", 14)
 	lock_center.add_child(lock_box)
 
-	bedroom_lock_label = _make_label("BedroomLockLabel", 26, HORIZONTAL_ALIGNMENT_CENTER)
+	_bedroom_preview = _StylePreviewBanner.new()
+	_bedroom_preview.name = "BedroomPreview"
+	_bedroom_preview.custom_minimum_size = Vector2(0.0, 148.0)
+	_bedroom_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bedroom_preview.texture = ArtAssets.cat_house_room(CatalogScript.ROOM_BEDROOM, 2)
+	_bedroom_preview.center_icon = ArtAssets.icon("lock")
+	_bedroom_preview.primary = Color("#A2B7C8")
+	_bedroom_preview.secondary = Color("#EFE3CE")
+	_bedroom_preview.accent = Color("#6A7F94")
+	lock_box.add_child(_bedroom_preview)
+
+	bedroom_lock_label = _make_label("BedroomLockLabel", 25, HORIZONTAL_ALIGNMENT_CENTER)
 	bedroom_lock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lock_box.add_child(bedroom_lock_label)
 
@@ -398,6 +424,7 @@ func _build_room_stage(content: VBoxContainer) -> void:
 	buy_bedroom_button.custom_minimum_size = Vector2(0.0, 92.0)
 	buy_bedroom_button.add_theme_font_size_override("font_size", 26)
 	buy_bedroom_button.pressed.connect(_on_buy_bedroom_pressed)
+	UiTheme.attach_press_feel(buy_bedroom_button)
 	lock_box.add_child(buy_bedroom_button)
 
 
@@ -421,6 +448,8 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	mode_furniture_button.custom_minimum_size = Vector2(0.0, 60.0)
 	mode_furniture_button.add_theme_font_size_override("font_size", 23)
 	mode_furniture_button.pressed.connect(_on_mode_pressed.bind(PanelMode.FURNITURE))
+	ArtAssets.apply_button_icon(mode_furniture_button, ArtAssets.slot_icon("sofa"), 24, 8)
+	UiTheme.attach_press_feel(mode_furniture_button)
 	mode_row.add_child(mode_furniture_button)
 
 	mode_cats_button = Button.new()
@@ -429,19 +458,21 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	mode_cats_button.custom_minimum_size = Vector2(0.0, 60.0)
 	mode_cats_button.add_theme_font_size_override("font_size", 23)
 	mode_cats_button.pressed.connect(_on_mode_pressed.bind(PanelMode.CATS))
+	ArtAssets.apply_button_icon(mode_cats_button, ArtAssets.icon("album"), 24, 8)
+	UiTheme.attach_press_feel(mode_cats_button)
 	mode_row.add_child(mode_cats_button)
 
-	# Furniture sub-panel: 10 horizontal slot pills + 2x2 style cards.
+	# Furniture sub-panel: 10 horizontal slot pills + active style header + 2x2 style cards.
 	furniture_panel = VBoxContainer.new()
 	furniture_panel.name = "FurniturePanel"
 	furniture_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	furniture_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	furniture_panel.add_theme_constant_override("separation", 10)
+	furniture_panel.add_theme_constant_override("separation", 8)
 	bottom_panel.add_child(furniture_panel)
 
 	_slot_scroll = TouchScrollScript.new()
 	_slot_scroll.name = "SlotScroll"
-	_slot_scroll.custom_minimum_size = Vector2(0.0, 68.0)
+	_slot_scroll.custom_minimum_size = Vector2(0.0, 66.0)
 	_slot_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_slot_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	furniture_panel.add_child(_slot_scroll)
@@ -455,12 +486,46 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	for slot: String in CatalogScript.SLOTS:
 		var sbtn: Button = Button.new()
 		sbtn.name = "Slot_" + slot
-		sbtn.custom_minimum_size = Vector2(126.0, 56.0)
+		sbtn.custom_minimum_size = Vector2(144.0, 58.0)
 		sbtn.add_theme_font_size_override("font_size", 20)
 		sbtn.pressed.connect(_on_slot_pressed.bind(slot))
+		var stex: Texture2D = ArtAssets.slot_icon(slot)
+		if stex != null:
+			ArtAssets.apply_button_icon(sbtn, stex, 26, 7)
+		UiTheme.attach_press_feel(sbtn)
 		slot_row.add_child(sbtn)
 		slot_buttons[slot] = sbtn
 	_slot_scroll.fix_child_filters()
+
+	# Compact style header showing active slot icon, equipped style name, and room style preview.
+	_slot_header_panel = PanelContainer.new()
+	_slot_header_panel.name = "StyleHeader"
+	_slot_header_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slot_header_panel.custom_minimum_size = Vector2(0.0, 52.0)
+	_slot_header_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	furniture_panel.add_child(_slot_header_panel)
+
+	var sh_row: HBoxContainer = HBoxContainer.new()
+	sh_row.name = "StyleHeaderRow"
+	sh_row.add_theme_constant_override("separation", 10)
+	sh_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_slot_header_panel.add_child(sh_row)
+
+	_slot_header_icon = ArtAssets.make_icon_rect(ArtAssets.slot_icon(active_slot), Vector2(32.0, 32.0), "SlotHeaderIcon")
+	_slot_header_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sh_row.add_child(_slot_header_icon)
+
+	_slot_header_label = _make_label("SlotHeaderLabel", 20, HORIZONTAL_ALIGNMENT_LEFT)
+	_slot_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slot_header_label.clip_text = true
+	_slot_header_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	sh_row.add_child(_slot_header_label)
+
+	_slot_header_preview = _StylePreviewBanner.new()
+	_slot_header_preview.name = "StyleHeaderPreview"
+	_slot_header_preview.custom_minimum_size = Vector2(88.0, 40.0)
+	_slot_header_preview.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sh_row.add_child(_slot_header_preview)
 
 	_opt_scroll = TouchScrollScript.new()
 	_opt_scroll.name = "OptionScroll"
@@ -504,6 +569,8 @@ func _build_bottom_panel(content: VBoxContainer) -> void:
 	cats_open_album_button.custom_minimum_size = Vector2(0.0, 80.0)
 	cats_open_album_button.add_theme_font_size_override("font_size", 24)
 	cats_open_album_button.pressed.connect(_on_open_album_pressed)
+	ArtAssets.apply_button_icon(cats_open_album_button, ArtAssets.icon("album"), 26, 8)
+	UiTheme.attach_press_feel(cats_open_album_button)
 	empty_box.add_child(cats_open_album_button)
 
 	_cats_scroll = TouchScrollScript.new()
@@ -545,6 +612,7 @@ func _build_photo_bar(content: VBoxContainer) -> void:
 		btn.add_theme_font_size_override("font_size", 19)
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		btn.pressed.connect(_on_filter_pressed.bind(f))
+		UiTheme.attach_press_feel(btn)
 		f_row.add_child(btn)
 		filter_buttons[f] = btn
 
@@ -560,6 +628,7 @@ func _build_photo_bar(content: VBoxContainer) -> void:
 	exit_photo_button.custom_minimum_size = Vector2(0.0, 96.0)
 	exit_photo_button.add_theme_font_size_override("font_size", 28)
 	exit_photo_button.pressed.connect(_on_exit_photo_pressed)
+	UiTheme.attach_press_feel(exit_photo_button)
 	act_row.add_child(exit_photo_button)
 
 	snap_button = Button.new()
@@ -569,6 +638,8 @@ func _build_photo_bar(content: VBoxContainer) -> void:
 	snap_button.custom_minimum_size = Vector2(0.0, 96.0)
 	snap_button.add_theme_font_size_override("font_size", 30)
 	snap_button.pressed.connect(_on_snap_pressed)
+	ArtAssets.apply_button_icon(snap_button, ArtAssets.icon("camera"), 28, 10)
+	UiTheme.attach_press_feel(snap_button)
 	act_row.add_child(snap_button)
 
 
@@ -626,6 +697,7 @@ func _build_comfort_modal() -> void:
 	claim_bonus_button.custom_minimum_size = Vector2(0.0, 92.0)
 	claim_bonus_button.add_theme_font_size_override("font_size", 26)
 	claim_bonus_button.pressed.connect(_on_claim_bonus_pressed)
+	UiTheme.attach_press_feel(claim_bonus_button)
 	vbox.add_child(claim_bonus_button)
 
 	comfort_close_button = Button.new()
@@ -633,6 +705,7 @@ func _build_comfort_modal() -> void:
 	comfort_close_button.custom_minimum_size = Vector2(0.0, 84.0)
 	comfort_close_button.add_theme_font_size_override("font_size", 26)
 	comfort_close_button.pressed.connect(_on_comfort_close_pressed)
+	UiTheme.attach_press_feel(comfort_close_button)
 	vbox.add_child(comfort_close_button)
 
 
@@ -698,6 +771,17 @@ func _refresh_room_tabs() -> void:
 		var unlocked: bool = CatHouseScript.is_room_unlocked(rid)
 		var base_name: String = tr(CatalogScript.room_name_key(rid))
 		btn.text = base_name if unlocked else ("%s · %s" % [base_name, tr("HOUSE_LOCKED_SHORT")])
+		var tab_icon: Texture2D = null
+		if rid == CatalogScript.ROOM_LIVING:
+			tab_icon = ArtAssets.icon("house")
+		elif unlocked:
+			tab_icon = ArtAssets.icon("moon")
+		else:
+			tab_icon = ArtAssets.icon("lock")
+		if tab_icon != null:
+			ArtAssets.apply_button_icon(btn, tab_icon, 22, 8)
+		else:
+			btn.icon = null
 
 
 func _refresh_room_stage() -> void:
@@ -707,6 +791,10 @@ func _refresh_room_stage() -> void:
 	if unlocked:
 		room_view.refresh_room(active_room)
 	else:
+		if _bedroom_preview != null:
+			_bedroom_preview.texture = ArtAssets.cat_house_room(CatalogScript.ROOM_BEDROOM, 2)
+			_bedroom_preview.is_night = _is_night_mode()
+			_bedroom_preview.queue_redraw()
 		var pat: String = tr("HOUSE_BEDROOM_LOCK_TEXT")
 		bedroom_lock_label.text = pat % [CatalogScript.BEDROOM_UNLOCK_COMFORT, CatalogScript.BEDROOM_UNLOCK_LEVEL] \
 				if pat.count("%d") == 2 else pat
@@ -730,9 +818,68 @@ func _refresh_bottom_panel() -> void:
 		sbtn.text = tr(CatalogScript.slot_name_key(active_room, slot))
 
 	if active_mode == PanelMode.FURNITURE:
+		_refresh_slot_header()
 		_rebuild_options()
 	else:
 		_rebuild_cats_picker()
+
+
+func _style_preview_texture(style: int) -> Texture2D:
+	match style:
+		0:
+			return ArtAssets.cat_house_room(CatalogScript.ROOM_LIVING, 0)
+		1:
+			return ArtAssets.cat_house_room(CatalogScript.ROOM_LIVING, 1)
+		2:
+			return ArtAssets.cat_house_room(CatalogScript.ROOM_BEDROOM, 2)
+		_:
+			return ArtAssets.cat_house_room(CatalogScript.ROOM_BEDROOM, 3)
+
+
+func _dominant_style(room_id: String) -> int:
+	var eq: Dictionary = CatHouseScript.equipped_for_room(room_id)
+	var counts: PackedInt32Array = PackedInt32Array([0, 0, 0, 0])
+	for slot_v: Variant in eq.keys():
+		var item: Dictionary = CatalogScript.get_item(str(eq[slot_v]))
+		if not item.is_empty():
+			var s_idx: int = clampi(int(item["style"]), 0, 3)
+			counts[s_idx] += 1
+	var best_style: int = 0
+	var best_count: int = -1
+	for s_idx: int in range(4):
+		if counts[s_idx] > best_count:
+			best_count = counts[s_idx]
+			best_style = s_idx
+	return best_style
+
+
+func _refresh_slot_header() -> void:
+	if _slot_header_panel == null:
+		return
+	var stex: Texture2D = ArtAssets.slot_icon(active_slot)
+	if _slot_header_icon != null:
+		_slot_header_icon.texture = stex
+		_slot_header_icon.visible = (stex != null)
+	var slot_name: String = tr(CatalogScript.slot_name_key(active_room, active_slot))
+	var eq_id: String = CatHouseScript.equipped_item(active_room, active_slot)
+	var eq_item: Dictionary = CatalogScript.get_item(eq_id)
+	var dom_style: int = _dominant_style(active_room)
+	if not eq_item.is_empty():
+		var eq_style: int = int(eq_item["style"])
+		_slot_header_label.text = "%s  ·  %s" % [slot_name, tr(CatalogScript.style_name_key(eq_style))]
+		dom_style = eq_style
+	else:
+		_slot_header_label.text = "%s  ·  %s" % [slot_name, tr(CatalogScript.style_name_key(dom_style))]
+	if _slot_header_preview != null:
+		_slot_header_preview.texture = _style_preview_texture(dom_style)
+		var sample_items: Array[Dictionary] = CatalogScript.items_for_slot(active_room, active_slot)
+		if dom_style >= 0 and dom_style < sample_items.size():
+			var si: Dictionary = sample_items[dom_style]
+			_slot_header_preview.primary = si["primary"] as Color
+			_slot_header_preview.secondary = si["secondary"] as Color
+			_slot_header_preview.accent = si["accent"] as Color
+		_slot_header_preview.is_night = _is_night_mode()
+		_slot_header_preview.queue_redraw()
 
 
 func _rebuild_options() -> void:
@@ -744,8 +891,13 @@ func _rebuild_options() -> void:
 
 	var equipped_id: String = CatHouseScript.equipped_item(active_room, active_slot)
 	var fish_now: int = _current_fish()
+	var slot_tex: Texture2D = ArtAssets.slot_icon(active_slot)
+	var check_tex: Texture2D = ArtAssets.icon("check")
+	var night: bool = _is_night_mode()
+
 	for item: Dictionary in CatalogScript.items_for_slot(active_room, active_slot):
 		var iid: String = str(item["id"])
+		var style: int = int(item["style"])
 		var owned: bool = CatHouseScript.is_owned(iid)
 		var is_eq: bool = (iid == equipped_id)
 		var price: int = int(item["price"])
@@ -754,27 +906,41 @@ func _rebuild_options() -> void:
 		var btn: Button = Button.new()
 		btn.name = "Opt_" + iid
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0.0, 118.0)
+		btn.custom_minimum_size = Vector2(0.0, 206.0)
 		btn.disabled = not can_buy
 		btn.pressed.connect(_on_option_pressed.bind(iid))
+		UiTheme.attach_press_feel(btn)
 
 		var vbox: VBoxContainer = VBoxContainer.new()
 		vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		vbox.offset_left = 14.0
-		vbox.offset_right = -14.0
-		vbox.offset_top = 10.0
-		vbox.offset_bottom = -10.0
-		vbox.add_theme_constant_override("separation", 6)
+		vbox.offset_left = 10.0
+		vbox.offset_right = -10.0
+		vbox.offset_top = 8.0
+		vbox.offset_bottom = -8.0
+		vbox.add_theme_constant_override("separation", 5)
 		vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(vbox)
 
+		var banner: _StylePreviewBanner = _StylePreviewBanner.new()
+		banner.name = "StylePreview"
+		banner.custom_minimum_size = Vector2(0.0, 92.0)
+		banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		banner.texture = _style_preview_texture(style)
+		banner.badge_icon = slot_tex
+		banner.primary = item["primary"] as Color
+		banner.secondary = item["secondary"] as Color
+		banner.accent = item["accent"] as Color
+		banner.equipped = is_eq
+		banner.is_night = night
+		vbox.add_child(banner)
+
 		var top_r: HBoxContainer = HBoxContainer.new()
-		top_r.add_theme_constant_override("separation", 8)
+		top_r.add_theme_constant_override("separation", 6)
 		top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(top_r)
 
 		var swatch: _Swatch = _Swatch.new()
-		swatch.custom_minimum_size = Vector2(54.0, 22.0)
+		swatch.custom_minimum_size = Vector2(54.0, 20.0)
 		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		swatch.c1 = item["primary"] as Color
 		swatch.c2 = item["secondary"] as Color
@@ -786,12 +952,13 @@ func _rebuild_options() -> void:
 		sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		top_r.add_child(sp)
 
-		var comf_lbl: Label = _make_label("Comfort", 19, HORIZONTAL_ALIGNMENT_RIGHT)
+		var comf_lbl: Label = _make_label("Comfort", 18, HORIZONTAL_ALIGNMENT_RIGHT)
 		comf_lbl.text = _format_tr("HOUSE_ITEM_COMFORT", int(item["comfort"]))
 		top_r.add_child(comf_lbl)
 
-		var name_lbl: Label = _make_label("StyleName", 22, HORIZONTAL_ALIGNMENT_LEFT)
-		name_lbl.text = tr(CatalogScript.style_name_key(int(item["style"])))
+		var name_lbl: Label = _make_label("StyleName", 20, HORIZONTAL_ALIGNMENT_LEFT)
+		name_lbl.text = tr(CatalogScript.style_name_key(style))
+		name_lbl.clip_text = true
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		vbox.add_child(name_lbl)
 
@@ -800,20 +967,23 @@ func _rebuild_options() -> void:
 		status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(status_row)
 
-		var f_icon: FishIconScript = null
-		if not owned:
-			f_icon = FishIconScript.new()
+		if is_eq and check_tex != null:
+			var chk_icon: TextureRect = ArtAssets.make_icon_rect(check_tex, Vector2(18.0, 18.0), "EquippedCheck")
+			chk_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			status_row.add_child(chk_icon)
+		elif not owned:
+			var f_icon: FishIconScript = FishIconScript.new()
 			f_icon.custom_minimum_size = Vector2(22.0, 16.0)
 			f_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			status_row.add_child(f_icon)
 
-		var status_lbl: Label = _make_label("Status", 21, HORIZONTAL_ALIGNMENT_LEFT)
+		var status_lbl: Label = _make_label("Status", 20, HORIZONTAL_ALIGNMENT_LEFT)
 		if is_eq:
 			status_lbl.text = tr("HOUSE_EQUIPPED")
 		elif owned:
 			status_lbl.text = tr("HOUSE_EQUIP")
 		else:
-			status_lbl.text = str(price)
+			status_lbl.text = LocaleUtil.format_number(price)
 		status_row.add_child(status_lbl)
 
 		option_grid.add_child(btn)
@@ -825,6 +995,7 @@ func _rebuild_options() -> void:
 			"name": name_lbl,
 			"comf": comf_lbl,
 			"status": status_lbl,
+			"banner": banner,
 		}
 	if _opt_scroll != null:
 		_opt_scroll.fix_child_filters()
@@ -857,6 +1028,7 @@ func _rebuild_cats_picker() -> void:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(0.0, 178.0)
 		btn.pressed.connect(_on_cat_pick_pressed.bind(cid))
+		UiTheme.attach_press_feel(btn)
 
 		var vbox: VBoxContainer = VBoxContainer.new()
 		vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -873,16 +1045,25 @@ func _rebuild_cats_picker() -> void:
 		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		vbox.add_child(pc)
 
-		var dummy: CatDataScript = CatDataScript.new()
-		dummy.kind = CatDataScript.Kind.NORMAL
-		dummy.number = 1
-		var cv: CatViewScript = CatViewScript.new()
-		cv.custom_minimum_size = Vector2(96.0, 96.0)
-		cv.show_badge = false
-		cv.custom_look = CatCatalogScript.look(cid, golden)
-		cv.golden_aura = golden
-		cv.setup(dummy)
-		pc.add_child(cv)
+		var portrait_tex: Texture2D = ArtAssets.album_cat(cid)
+		if portrait_tex != null:
+			var portrait: _CatPortrait = _CatPortrait.new()
+			portrait.name = "CatPortrait"
+			portrait.custom_minimum_size = Vector2(96.0, 96.0)
+			portrait.texture = portrait_tex
+			portrait.golden = golden
+			pc.add_child(portrait)
+		else:
+			var dummy: CatDataScript = CatDataScript.new()
+			dummy.kind = CatDataScript.Kind.NORMAL
+			dummy.number = 1
+			var cv: CatViewScript = CatViewScript.new()
+			cv.custom_minimum_size = Vector2(96.0, 96.0)
+			cv.show_badge = false
+			cv.custom_look = CatCatalogScript.look(cid, golden)
+			cv.golden_aura = golden
+			cv.setup(dummy)
+			pc.add_child(cv)
 
 		var name_lbl: Label = _make_label("CatName", 19, HORIZONTAL_ALIGNMENT_CENTER)
 		name_lbl.text = tr(str(cat["name_key"]))
@@ -976,11 +1157,14 @@ func _apply_palette() -> void:
 	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.72)
 	var on_accent: Color = bg_col if is_night else text_col
 
-	_background.color = bg_col
+	UiTheme.apply_screen_backdrop(_background)
+	UiTheme.apply_scroll(_slot_scroll)
+	UiTheme.apply_scroll(_opt_scroll)
+	UiTheme.apply_scroll(_cats_scroll)
 	fish_label.add_theme_color_override("font_color", text_col)
-	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 14.0)
-	_apply_button_palette(comfort_button, _palette_blanket_color(0), border_col, on_accent, shadow_col, 14.0)
-	_apply_button_palette(photo_button, _palette_blanket_color(3), border_col, on_accent, shadow_col, 14.0)
+	_apply_button_palette(back_button, grid_col, border_col, text_col, shadow_col, 12.0)
+	_apply_button_palette(comfort_button, _palette_blanket_color(0), border_col, on_accent, shadow_col, 12.0)
+	_apply_button_palette(photo_button, _palette_blanket_color(3), border_col, on_accent, shadow_col, 12.0)
 
 	var dot: _Dot = comfort_dot as _Dot
 	if dot != null:
@@ -1006,8 +1190,12 @@ func _apply_palette() -> void:
 	room_frame.add_theme_stylebox_override("panel", frame_style)
 
 	var lock_style: StyleBoxFlat = _make_box(bg_col.lerp(grid_col, 0.55), 22, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
-	_set_margins(lock_style, 24.0, 24.0)
+	_set_margins(lock_style, 24.0, 20.0)
 	bedroom_lock_overlay.add_theme_stylebox_override("panel", lock_style)
+	if _bedroom_preview != null:
+		_bedroom_preview.is_night = is_night
+		_bedroom_preview.border_col = border_col
+		_bedroom_preview.queue_redraw()
 	bedroom_lock_label.add_theme_color_override("font_color", text_col)
 	_apply_button_palette(buy_bedroom_button, _palette_blanket_color(4), border_col, on_accent, shadow_col, 20.0)
 
@@ -1018,7 +1206,7 @@ func _apply_palette() -> void:
 	_apply_button_palette(mode_cats_button, _palette_blanket_color(5) if not furn_active else grid_col,
 		border_col, on_accent if not furn_active else soft_text, shadow_col if not furn_active else Color(0, 0, 0, 0), 12.0, 20, 8.0)
 
-	# Slot buttons.
+	# Slot buttons & active style header.
 	for slot: String in CatalogScript.SLOTS:
 		var sbtn: Button = slot_buttons[slot] as Button
 		var active: bool = (slot == active_slot)
@@ -1026,6 +1214,18 @@ func _apply_palette() -> void:
 			_apply_button_palette(sbtn, _palette_blanket_color(2), border_col, on_accent, shadow_col, 12.0, 18, 6.0)
 		else:
 			_apply_button_palette(sbtn, grid_col, border_col, soft_text, Color(0, 0, 0, 0), 12.0, 18, 6.0)
+
+	if _slot_header_panel != null:
+		var sh_fill: Color = grid_col.lightened(0.05) if is_night else bg_col.lightened(0.24)
+		var sh_style: StyleBoxFlat = _make_box(sh_fill, 18, border_col, 2, Color(0, 0, 0, 0), 0, Vector2.ZERO)
+		_set_margins(sh_style, 12.0, 6.0)
+		_slot_header_panel.add_theme_stylebox_override("panel", sh_style)
+	if _slot_header_label != null:
+		_slot_header_label.add_theme_color_override("font_color", text_col)
+	if _slot_header_preview != null:
+		_slot_header_preview.is_night = is_night
+		_slot_header_preview.border_col = border_col
+		_slot_header_preview.queue_redraw()
 
 	# Furniture option cards.
 	for iid_v: Variant in _option_refs.keys():
@@ -1038,6 +1238,11 @@ func _apply_palette() -> void:
 		(r["name"] as Label).add_theme_color_override("font_color", text_col)
 		(r["comf"] as Label).add_theme_color_override("font_color", soft_text)
 		(r["status"] as Label).add_theme_color_override("font_color", positive_col.darkened(0.25 if not is_night else 0.0) if is_eq else text_col)
+		var banner: _StylePreviewBanner = r.get("banner", null) as _StylePreviewBanner
+		if banner != null:
+			banner.is_night = is_night
+			banner.border_col = positive_col if is_eq else border_col
+			banner.queue_redraw()
 
 	# Cats picker cards.
 	var empty_style: StyleBoxFlat = _make_box(grid_col, 24, border_col, 2, shadow_col, 4, Vector2(0.0, 2.0))
@@ -1067,15 +1272,7 @@ func _apply_palette() -> void:
 	_apply_button_palette(snap_button, positive_col, positive_col.darkened(0.12), on_accent, shadow_col, 20.0)
 
 	# Comfort modal.
-	if is_night:
-		var nd: Color = bg_col.darkened(0.55)
-		comfort_backdrop.color = Color(nd.r, nd.g, nd.b, 0.72)
-	else:
-		comfort_backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.48)
-	var paper: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col.lightened(0.28)
-	var c_style: StyleBoxFlat = _make_box(paper, 28, border_col, 2, shadow_col, 14, Vector2(0.0, 6.0))
-	_set_margins(c_style, 26.0, 24.0)
-	comfort_card.add_theme_stylebox_override("panel", c_style)
+	UiWidgets.style_modal(comfort_backdrop, comfort_card)
 	for lbl: Label in [comfort_modal_title, comfort_score_label, comfort_milestones_label]:
 		lbl.add_theme_color_override("font_color", text_col)
 	comfort_breakdown_label.add_theme_color_override("font_color", soft_text)
@@ -1333,6 +1530,7 @@ func _kill_tweens() -> void:
 		_toast_tween.kill()
 	if _flash_tween != null and _flash_tween.is_valid():
 		_flash_tween.kill()
+	UiWidgets.cancel_modal_tween(comfort_overlay, comfort_card)
 
 
 # ---------------------------------------------------------------------------
@@ -1437,3 +1635,93 @@ class _Swatch extends Control:
 			var cx: float = r + 1.0 + float(i) * (r * 1.85)
 			draw_circle(Vector2(cx, y), r, cols[i])
 			draw_arc(Vector2(cx, y), r, 0.0, TAU, 16, Color(0.2, 0.16, 0.14, 0.35), 1.2, true)
+
+
+## Style preview card banner drawing one of the 4 painted Cat House room pictures (with color-gradient
+## fallback when textures are unavailable), optional bottom-left slot icon pill, and optional lock badge.
+class _StylePreviewBanner extends Control:
+	var texture: Texture2D = null
+	var badge_icon: Texture2D = null
+	var center_icon: Texture2D = null
+	var primary: Color = Color("#D99B72")
+	var secondary: Color = Color("#F5DFC6")
+	var accent: Color = Color("#8A5D44")
+	var border_col: Color = Color("#C4A484")
+	var equipped: bool = false
+	var is_night: bool = false
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		if size.x < 4.0 or size.y < 4.0:
+			return
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if texture != null:
+			var tint: Color = Color(0.84, 0.82, 0.94, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_cover(self, texture, rect, tint)
+			if center_icon != null:
+				draw_rect(rect, Color(0.14, 0.10, 0.20, 0.34))
+		else:
+			UiDraw.draw_gradient_rounded_rect(self, rect, 10.0, secondary, primary)
+			draw_rect(Rect2(0.0, size.y * 0.72, size.x, size.y * 0.28), Color(accent.r, accent.g, accent.b, 0.35))
+
+		# Framed border around the preview picture.
+		var bw: float = 2.5 if equipped else 1.8
+		draw_rect(rect.grow(-bw * 0.5), border_col, false, bw)
+
+		# Cozy bottom-left slot icon medallion on shop cards.
+		if badge_icon != null and size.y >= 56.0:
+			var br: float = 17.0
+			var bc: Vector2 = Vector2(br + 7.0, size.y - br - 7.0)
+			var pill_bg: Color = Color(0.24, 0.20, 0.36, 0.92) if is_night else Color(1.0, 0.98, 0.94, 0.94)
+			var pill_rim: Color = Color(0.75, 0.68, 0.88, 0.75) if is_night else Color(0.29, 0.23, 0.20, 0.55)
+			draw_circle(bc + Vector2(0.0, 1.5), br, Color(0.0, 0.0, 0.0, 0.22))
+			draw_circle(bc, br, pill_bg)
+			draw_arc(bc, br, 0.0, TAU, 24, pill_rim, 1.8, true)
+			ArtAssets.draw_contain(
+				self,
+				badge_icon,
+				Rect2(bc - Vector2(12.0, 12.0), Vector2(24.0, 24.0)),
+				Color.WHITE
+			)
+
+		# Centered icon medallion (used for locked Bedroom preview).
+		if center_icon != null:
+			var cr: float = minf(size.y * 0.26, 30.0)
+			var cc: Vector2 = size * 0.5
+			var cbg: Color = Color(0.22, 0.18, 0.34, 0.92) if is_night else Color(1.0, 0.97, 0.91, 0.94)
+			draw_circle(cc + Vector2(0.0, 2.0), cr, Color(0.0, 0.0, 0.0, 0.28))
+			draw_circle(cc, cr, cbg)
+			draw_arc(cc, cr, 0.0, TAU, 24, border_col, 2.0, true)
+			var isz: float = cr * 1.25
+			ArtAssets.draw_contain(
+				self,
+				center_icon,
+				Rect2(cc - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)),
+				Color.WHITE
+			)
+
+
+## Painted album cat portrait with optional Golden Fur halo for the Cat House cat picker.
+class _CatPortrait extends Control:
+	var texture: Texture2D = null
+	var golden: bool = false
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		if size.x < 4.0 or size.y < 4.0:
+			return
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if golden:
+			var ring: Texture2D = ArtAssets.vfx("golden_ring")
+			if ring != null:
+				ArtAssets.draw_contain(self, ring, rect.grow(4.0), Color(1.0, 0.95, 0.78, 0.85))
+			else:
+				draw_circle(size * 0.5, minf(size.x, size.y) * 0.48, Color(1.0, 0.86, 0.38, 0.28))
+		if texture != null:
+			var pad: float = 4.0 if golden else 2.0
+			var tint: Color = Color(1.0, 0.95, 0.80, 1.0) if golden else Color.WHITE
+			ArtAssets.draw_contain(self, texture, rect.grow(-pad), tint)

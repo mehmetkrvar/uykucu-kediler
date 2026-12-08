@@ -86,6 +86,10 @@ func _test_palette_keys() -> void:
 		"info",
 		"pajama",
 		"backdrop",
+		"primary",
+		"on_primary",
+		"ink",
+		"drop",
 	]
 
 	_check(day.size() == night.size(), "DAY and NIGHT have the same key count (%d vs %d)" % [day.size(), night.size()])
@@ -194,12 +198,15 @@ func _test_ui_theme_caching() -> void:
 	var p_norm_1: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.PRIMARY, &"normal")
 	var p_norm_2: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.PRIMARY, &"normal")
 	_check(p_norm_1 != null and p_norm_1 == p_norm_2, "UiTheme.button_box caches StyleBoxFlat by key")
-	_check(p_norm_1.border_width_left == 2 and p_norm_1.border_width_bottom == 6, "normal button has 2 px side border and 6 px bottom lip")
-	_check(p_norm_1.shadow_size == 10 and p_norm_1.shadow_offset == Vector2(0.0, 5.0), "normal button shadow matches spec")
-	_check(p_norm_1.corner_radius_top_left == UiTokens.R_LG and p_norm_1.corner_detail == 12 and p_norm_1.anti_aliasing, "button radius/detail/AA match")
+	_check(p_norm_1.border_width_left == UiTheme.OUTLINE_W and p_norm_1.border_width_bottom == UiTheme.OUTLINE_W, "normal button has the kit's even ink outline")
+	_check(p_norm_1.border_color == UiTokens.color("ink"), "normal button outline uses the ink token")
+	_check(p_norm_1.bg_color == UiTokens.color("primary"), "PRIMARY fill is the pack peach")
+	_check(p_norm_1.shadow_size == 1 and p_norm_1.shadow_offset == Vector2(0.0, UiTheme.DROP_Y) and p_norm_1.shadow_color == UiTokens.color("drop"), "normal button has the hard kit drop band")
+	_check(p_norm_1.corner_radius_top_left == UiTokens.R_PILL and p_norm_1.corner_detail == 12 and p_norm_1.anti_aliasing, "PRIMARY is a kit capsule (radius/detail/AA)")
+	_check(UiTheme.button_box(UiTheme.Variant.SECONDARY, &"normal").corner_radius_top_left == UiTokens.R_LG, "SECONDARY keeps the R_LG card-button radius")
 
 	var p_press: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.PRIMARY, &"pressed")
-	_check(p_press.border_width_bottom == 2 and p_press.shadow_size == 2 and p_press.shadow_offset == Vector2(0.0, 1.0), "pressed button collapses lip and shadow")
+	_check(p_press.shadow_offset.y < p_norm_1.shadow_offset.y and is_equal_approx(p_press.shadow_offset.y, UiTheme.DROP_Y_PRESSED), "pressed button sinks onto its drop band")
 	_check(is_equal_approx(p_press.content_margin_top, p_norm_1.content_margin_top + 3.0), "pressed shifts top margin +3")
 	_check(is_equal_approx(p_press.content_margin_bottom, p_norm_1.content_margin_bottom - 3.0), "pressed shifts bottom margin -3")
 
@@ -211,7 +218,11 @@ func _test_ui_theme_caching() -> void:
 	_check(p_focus_day.border_color == UiTokens.color("accent"), "focus box uses accent in day")
 
 	var chip_box: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.CHIP_IDLE, &"normal")
-	_check(chip_box.corner_radius_top_left == UiTokens.R_SM, "chip uses R_SM radius")
+	_check(chip_box.corner_radius_top_left == UiTokens.R_PILL, "chip is a kit pill")
+	var circle_box: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.CIRCLE, &"normal")
+	_check(circle_box.corner_radius_top_left == UiTokens.R_PILL and circle_box.bg_color == UiTokens.color("surface"), "CIRCLE is a cream round kit button")
+	var active_box: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.CHIP_ACTIVE, &"normal")
+	_check(_contrast(UiTokens.color("on_primary"), active_box.bg_color) >= 4.5, "CHIP_ACTIVE peach keeps on_primary text >= 4.5 AA")
 
 	# Night cache separation.
 	_pal.call("set_night_mode", 1)
@@ -226,7 +237,13 @@ func _test_ui_theme_caching() -> void:
 	# High contrast cache separation.
 	AppSettings.set_high_contrast_grid(true)
 	var p_hc: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.SECONDARY, &"normal")
-	_check(p_hc.border_width_left == 3 and p_hc.border_color == UiTokens.color("border_strong"), "high contrast uses 3 px border_strong")
+	_check(p_hc.border_width_left == UiTheme.OUTLINE_W_HC and p_hc.border_color == UiTokens.color("ink"), "high contrast thickens the ink outline (day)")
+	_pal.call("set_night_mode", 1)
+	var p_hc_night: StyleBoxFlat = UiTheme.button_box(UiTheme.Variant.SECONDARY, &"normal")
+	_check(p_hc_night.border_color == UiTokens.color("border_strong"), "high contrast night uses the light border_strong rim")
+	_check(_contrast(UiTokens.color("on_primary"), UiTokens.color("primary")) >= 4.5, "NIGHT on_primary on primary >= 4.5 AA")
+	_pal.call("set_night_mode", 2)
+	_check(_contrast(UiTokens.color("on_primary"), UiTokens.color("primary")) >= 4.5, "DAY on_primary on primary >= 4.5 AA")
 	AppSettings.set_high_contrast_grid(false)
 
 	# Card caching across all 6 kinds.
@@ -312,14 +329,14 @@ func _test_ui_theme_apply() -> void:
 	_check(lbl.get_theme_font_size(&"font_size") == UiTokens.TYPE_TITLE, "apply_label assigns font size")
 	_check(lbl.get_theme_color(&"font_color") == UiTokens.color("text"), "apply_label assigns palette colour")
 
-	# apply_slider caches 28x28 ImageTexture knob across sliders.
+	# apply_slider caches the paw grabber ImageTexture across sliders.
 	var s1: HSlider = HSlider.new()
 	var s2: HSlider = HSlider.new()
 	UiTheme.apply_slider(s1)
 	UiTheme.apply_slider(s2)
 	var knob1: Texture2D = s1.get_theme_icon(&"grabber")
 	var knob2: Texture2D = s2.get_theme_icon(&"grabber")
-	_check(knob1 is ImageTexture and knob1.get_size() == Vector2(28.0, 28.0), "apply_slider builds 28x28 ImageTexture knob")
+	_check(knob1 is ImageTexture and knob1.get_size() == Vector2(float(UiTheme.SLIDER_GRABBER_PX), float(UiTheme.SLIDER_GRABBER_PX)), "apply_slider uses the kit paw grabber ImageTexture")
 	_check(knob1 == knob2, "apply_slider caches knob texture per theme")
 	_check(s1.get_theme_stylebox(&"slider") is StyleBoxFlat and s1.get_theme_stylebox(&"grabber_area") is StyleBoxFlat, "apply_slider sets track and fill styleboxes")
 

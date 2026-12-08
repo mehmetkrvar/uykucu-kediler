@@ -93,7 +93,36 @@ func _test_backdrop_material(pal: Node) -> void:
 
 
 func _test_icons_registry() -> void:
-	_check(UiIcons.IDS.size() == 33, "UiIcons.IDS contains all 33 contract ids (got %d)" % UiIcons.IDS.size())
+	var contract_ids: Array[StringName] = [
+		&"back", &"close", &"settings", &"share", &"lock", &"check", &"plus", &"minus", &"bulb",
+		&"clock", &"globe", &"speaker", &"eye", &"loupe", &"sparkle", &"star", &"heart", &"paw",
+		&"moon_star", &"snowflake", &"chest", &"quest", &"calendar", &"zen", &"album", &"house",
+		&"pajama_0", &"pajama_1", &"pajama_2", &"pajama_3", &"pajama_4", &"pajama_5", &"pajama_6",
+	]
+	_check(UiIcons.IDS.slice(0, contract_ids.size()) == contract_ids, "UiIcons.IDS starts with the 33 contract ids in order")
+	_check(UiIcons.IDS.size() > contract_ids.size(), "UiIcons.IDS adds the art pack ids (got %d)" % UiIcons.IDS.size())
+	for pack_id: StringName in [&"undo", &"restart", &"hint_lantern", &"fit_zoom", &"camera", &"gift", &"golden_shard",
+			&"sec_audio", &"slot_sofa", &"diff_hard", &"quest_speed", &"fish", &"notif_dot"]:
+		_check(UiIcons.has(pack_id), "UiIcons.has(&'%s') for the art pack" % String(pack_id))
+	# Every id with a picture mapping resolves to a picture on disk; ids without one keep the vector glyph.
+	var missing: Array[String] = []
+	for pic_id: StringName in UiIcons.PICTURES.keys():
+		if not UiIcons.IDS.has(pic_id):
+			missing.append("not in IDS: " + String(pic_id))
+		elif not UiIcons.has_picture(pic_id):
+			missing.append("no picture: " + String(pic_id))
+	_check(missing.is_empty(), "every UiIcons.PICTURES id is registered and loads (%s)" % ", ".join(missing))
+	_check(not UiIcons.has_picture(&"plus") and not UiIcons.has_picture(&"paw"), "plus / paw stay vector-only glyphs")
+	var no_glyph: Array[String] = []
+	for vid: StringName in UiIcons.IDS:
+		var target: StringName = UiIcons.VECTOR_FALLBACK.get(vid, vid) as StringName
+		if not contract_ids.has(target):
+			no_glyph.append(String(vid))
+	_check(no_glyph.is_empty(), "every id has a vector fallback glyph (%s)" % ", ".join(no_glyph))
+	var small: Texture2D = UiIcons.picture_for_size(&"settings", 28.0)
+	var full: Texture2D = UiIcons.picture(&"settings")
+	_check(small != null and full != null and small.get_width() <= full.get_width(), "picture_for_size downsizes for small rects")
+	_check(UiIcons.picture_for_size(&"settings", 28.0) == small, "picture_for_size caches the downscaled copy")
 	var seen: Dictionary = {}
 	var all_has: bool = true
 	for id: StringName in UiIcons.IDS:
@@ -260,6 +289,9 @@ class _DrawShowcase extends Control:
 			var r96: Rect2 = Rect2(24.0 + float(col96) * 112.0, 320.0 + float(row96) * 104.0, 96.0, 96.0)
 			UiIcons.draw(self, id, r96, accent, surface, ink)
 			icons_drawn += 1
+			# Vector fallback and the one-colour tinted path for every id.
+			UiIcons.draw_vector(self, id, r28, accent, surface, ink)
+			UiIcons.draw(self, id, r28, ink, ink, ink)
 			col28 += 1
 			if col28 >= 18:
 				col28 = 0

@@ -30,6 +30,13 @@ const OUTLINE_ALPHA: float = 0.7
 const RING_MAX_RADIUS: float = 30.0
 ## Rough extent of the paw from the hot spot (local units), used to mirror it near the right edge.
 const PAW_REACH_X: float = 95.0
+## Painted glove pictures: picture px per paw unit (times hand_scale), and the toe bean (hot spot) on each.
+const PICTURE_SCALE: float = 0.72
+const PICTURE_HOT_SPOTS: Dictionary[String, Vector2] = {
+	"ghost_tap": Vector2(58.0, 61.0),
+	"ghost_press": Vector2(62.0, 63.0),
+	"ghost_drag": Vector2(31.5, 61.0),
+}
 
 enum _Mode { NONE, DRAG, TAP, POINT }
 
@@ -353,6 +360,12 @@ func _draw() -> void:
 		s * lift_scale * (1.0 + SQUASH_X * _squash) * mirror,
 		s * lift_scale * (1.0 - SQUASH_Y * _squash)
 	)
+
+	# Art pack: the painted glove (board/ghost_tap / ghost_press / ghost_drag), already tilted, with the
+	# same lift, squash and mirror; the code paw below stays as the fallback.
+	if _draw_picture_paw(origin, sc, is_night, a):
+		return
+
 	draw_set_transform(origin, angle, sc)
 
 	# Warm glow halo.
@@ -393,6 +406,36 @@ func _draw() -> void:
 	draw_polyline(_closed(_paw_outline), Color(ink.r, ink.g, ink.b, OUTLINE_ALPHA * a), OUTLINE_WIDTH, true)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Which painted glove to show: pressed -> ghost_press (glow under the fingertip); a drag on its way ->
+## ghost_drag (dotted motion arc); otherwise ghost_tap (tap rings).
+func _picture_name() -> String:
+	var pressed: bool = _squash > 0.5
+	if _mode == _Mode.DRAG:
+		if pressed and _pos.distance_squared_to(_from) < 1.0:
+			return "ghost_press"
+		return "ghost_drag"
+	return "ghost_press" if pressed else "ghost_tap"
+
+
+## Draws the painted glove with its toe bean on origin. sc carries hand_scale, lift growth, squash and the
+## mirror sign. Returns false when the picture is missing.
+func _draw_picture_paw(origin: Vector2, sc: Vector2, is_night: bool, a: float) -> bool:
+	var pic: String = _picture_name()
+	var tex: Texture2D = ArtAssets.board_tex(pic)
+	if tex == null:
+		return false
+	var hot: Vector2 = PICTURE_HOT_SPOTS.get(pic, Vector2(58.0, 61.0)) as Vector2
+	draw_set_transform(origin, 0.0, sc * PICTURE_SCALE)
+	var tint: Color = Color(0.94, 0.92, 1.0) if is_night else Color.WHITE
+	if is_night:
+		# A soft lamp halo behind the glove so it reads on the dark floor.
+		var glow: Color = _lamp_color()
+		draw_circle(Vector2(40.0, 40.0), 70.0, Color(glow.r, glow.g, glow.b, 0.12 * a))
+	draw_texture_rect(tex, Rect2(-hot, tex.get_size()), false, Color(tint.r, tint.g, tint.b, FILL_ALPHA * a))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return true
 
 
 func _ensure_geometry() -> void:

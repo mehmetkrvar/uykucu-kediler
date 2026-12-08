@@ -12,6 +12,10 @@ extends Control
 ##   1.8 s     : emits finished; z particles finish cleanly, dim and calm stars stay until
 ##               clear(), and _process stops (set_process(false)) for zero idle CPU usage.
 ##
+## Art pack: the lamp glow is the painted vfx lamp_halo, the stars are vfx star_glow_1 / star_glow_2 and the rising
+## letters are vfx zzz_1 / zzz_2; the motion (timeline, twinkle, rise, sway, growth, fades) is unchanged. Each
+## falls back to the code drawing above when its picture is missing.
+##
 ## reduce_motion timeline (0.4 s):
 ##   Soft dim + static stars only (no lamp animation, no rising z particles), emits finished
 ##   at 0.4 s, keeps dim and static stars until clear(), and stops _process.
@@ -97,6 +101,10 @@ var _z_queue: Array[_PendingZ] = []
 var _z_queue_index: int = 0
 var _z_particles: Array[_ZParticle] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _art_loaded: bool = false
+var _halo_tex: Texture2D = null
+var _star_texs: Array[Texture2D] = []
+var _zzz_texs: Array[Texture2D] = []
 
 
 func _init() -> void:
@@ -410,6 +418,7 @@ func _draw() -> void:
 	if not _active:
 		return
 
+	_ensure_art()
 	var is_night: bool = _is_night_mode()
 	_draw_dim(is_night)
 	if _lamp_alpha > 0.004:
@@ -417,6 +426,22 @@ func _draw() -> void:
 	_draw_stars(is_night)
 	if not _z_particles.is_empty():
 		_draw_z_particles(is_night)
+
+
+## Pictures are cached once here (ArtAssets caches too); never loaded per frame.
+func _ensure_art() -> void:
+	if _art_loaded:
+		return
+	_art_loaded = true
+	_halo_tex = ArtAssets.vfx("lamp_halo")
+	for star_name: String in ["star_glow_1", "star_glow_2"]:
+		var st: Texture2D = ArtAssets.vfx(star_name)
+		if st != null:
+			_star_texs.append(st)
+	for z_name: String in ["zzz_1", "zzz_2"]:
+		var zt: Texture2D = ArtAssets.vfx(z_name)
+		if zt != null:
+			_zzz_texs.append(zt)
 
 
 func _draw_dim(is_night: bool) -> void:
@@ -460,6 +485,15 @@ func _draw_lamp_glow(is_night: bool) -> void:
 	var cream_col: Color = PaletteScript.DAY["bg"]
 	var strength: float = _lamp_alpha * (1.12 if is_night else 0.95)
 
+	if _halo_tex != null:
+		# The painted halo's soft core and rays fill about 40% of the picture: scale it so the glow matches
+		# the old ring stack, and let it shrink and fade exactly like before.
+		var hs: float = max_r * 2.4
+		var halo_a: float = clampf(strength * (0.85 if is_night else 0.62), 0.0, 1.0)
+		var halo_tint: Color = Color(1.0, 0.97, 0.90, halo_a) if is_night else Color(1.0, 0.92, 0.78, halo_a)
+		draw_texture_rect(_halo_tex, Rect2(center - Vector2(hs, hs) * 0.5, Vector2(hs, hs)), false, halo_tint)
+		return
+
 	var ring_radii: Array[float] = [1.0, 0.76, 0.54, 0.35, 0.20, 0.09]
 	var ring_alphas: Array[float] = [0.09, 0.13, 0.18, 0.24, 0.34, 0.48]
 	var ring_colors: Array[Color] = [
@@ -502,6 +536,14 @@ func _draw_stars(is_night: bool) -> void:
 		if not is_night:
 			# Subtle dusk backing keeps bright stars crisp against warm cream day skies.
 			draw_circle(star.pos, r_outer * 1.05, Color(night_bg.r, night_bg.g, night_bg.b, star.alpha * 0.10))
+		if not _star_texs.is_empty():
+			# Painted glowing star (its star body is ~55% of the picture, so 3.6 r matches the old 2 r star).
+			var tex: Texture2D = _star_texs[(star.tint_index + (1 if star.radius >= 7.8 else 0)) % _star_texs.size()]
+			var ss: float = r_outer * 3.6
+			var tint: Color = base_col.lerp(Color.WHITE, 0.55)
+			draw_texture_rect(tex, Rect2(star.pos - Vector2(ss, ss) * 0.5, Vector2(ss, ss)), false,
+				Color(tint.r, tint.g, tint.b, star.alpha))
+			continue
 		draw_circle(star.pos, r_outer * 1.15, Color(lamp_col.r, lamp_col.g, lamp_col.b, halo_alpha))
 		var pts: PackedVector2Array = _four_point_star(star.pos, r_outer, r_inner)
 		draw_colored_polygon(pts, Color(base_col.r, base_col.g, base_col.b, star.alpha))
@@ -532,6 +574,21 @@ func _draw_z_particles(is_night: bool) -> void:
 		var draw_pos: Vector2 = Vector2(px, py)
 		var fill_col: Color = Color(fill_base.r, fill_base.g, fill_base.b, alpha)
 		var outline_col: Color = Color(outline_base.r, outline_base.g, outline_base.b, alpha * 0.85)
+
+		if not _zzz_texs.is_empty():
+			# Painted "zzz" (one picture stands for one letter, so it is drawn a little larger than the glyph):
+			# zzz_1 for "z", zzz_2 for "Z"; same rise, sway, growth and fade.
+			var ztex: Texture2D = _zzz_texs[(1 if zp.glyph == "Z" else 0) % _zzz_texs.size()]
+			var zsz: Vector2 = ztex.get_size()
+			var zh: float = lerpf(zp.size_start, zp.size_end, p) * 1.7
+			var zw: float = zh * zsz.x / maxf(zsz.y, 1.0)
+			var zrect: Rect2 = Rect2(draw_pos - Vector2(zw * 0.2, zh), Vector2(zw, zh))
+			# A soft dark copy behind keeps the pale letters readable on the dimmed day room.
+			var back_a: float = alpha * (0.55 if is_night else 0.45)
+			draw_texture_rect(ztex, Rect2(zrect.position + Vector2(1.5, 2.0), zrect.size), false,
+				Color(outline_base.r, outline_base.g, outline_base.b, back_a))
+			draw_texture_rect(ztex, zrect, false, Color(1.0, 1.0, 1.0, alpha))
+			continue
 
 		if font != null:
 			var font_size: int = maxi(10, roundi(lerpf(zp.size_start, zp.size_end, p)))

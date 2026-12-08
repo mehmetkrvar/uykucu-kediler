@@ -24,6 +24,11 @@ const STAR_HEIGHT_BIAS: float = 1.35
 const MOON_GLOW_RADIUS_FRAC: float = 0.30
 const MOON_GLOW_MAX_ALPHA: float = 0.07
 const MOON_DISC_ALPHA: float = 0.22
+## Art pack: stars at least this big use the painted star_glow pictures, drawn this many radii across.
+const SPRITE_STAR_MIN_RADIUS: float = 2.1
+const SPRITE_STAR_SIZE: float = 7.0
+## Alpha of the painted lamp_halo used as the moon glow (it carries its own bright core).
+const MOON_HALO_ALPHA: float = 0.18
 
 const FNV_OFFSET_BASIS: int = 2166136261
 const FNV_PRIME: int = 16777619
@@ -227,6 +232,13 @@ func _draw() -> void:
 			continue
 		var pos: Vector2 = Vector2(st.norm.x * size.x, st.norm.y * size.y)
 		var col: Color = cream.lerp(lamp, 0.25 + 0.45 * st.warmth)
+		# Art pack: the brightest stars are the painted glowing stars (vfx/star_glow_1 / _2).
+		if st.radius >= SPRITE_STAR_MIN_RADIUS:
+			var star_tex: Texture2D = ArtAssets.vfx("star_glow_1" if st.warmth < 0.5 else "star_glow_2")
+			if star_tex != null:
+				var sz: float = st.radius * SPRITE_STAR_SIZE
+				draw_texture_rect(star_tex, Rect2(pos - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), false, Color(1.0, 1.0, 1.0, a))
+				continue
 		draw_circle(pos, st.radius * 2.6, Color(col.r, col.g, col.b, a * 0.16))
 		draw_circle(pos, st.radius, Color(col.r, col.g, col.b, a))
 
@@ -237,6 +249,13 @@ func _draw_moon_glow(lamp: Color, cream: Color) -> void:
 	var inset: float = short_side * 0.14
 	var center: Vector2 = Vector2(size.x - inset if _moon_on_right else inset, inset)
 	var glow_col: Color = lamp.lerp(cream, 0.35)
+	# Art pack: the painted lamp halo as the moon glow (same placement and fade).
+	var halo: Texture2D = ArtAssets.vfx("lamp_halo")
+	if halo != null:
+		var hs: float = glow_r * 1.4
+		draw_texture_rect(halo, Rect2(center - Vector2(hs, hs) * 0.5, Vector2(hs, hs)), false,
+			Color(1.0, 1.0, 1.0, MOON_HALO_ALPHA * _fade))
+		return
 	# Soft radial glow from stacked faint discs (outer to inner).
 	var rings: int = 6
 	for i: int in range(rings):

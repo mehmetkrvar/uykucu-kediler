@@ -168,8 +168,47 @@ func _test_scene_instantiation() -> void:
 			"Right cat (cats[2]) is a grey tuxedo"
 		)
 
+	# Art pack: the painted loading screen is the whole background, code-drawn pieces stay as hidden fallback.
+	var has_art: bool = ArtAssets.loading_bg(TranslationServer.get_locale()) != null
+	var picture: Control = intro.get_node_or_null(^"LoadingPicture") as Control
+	if has_art:
+		_check(picture != null, "Picture mode: LoadingPicture layer exists")
+		if picture != null:
+			_check(picture.size.is_equal_approx(intro.size), "Picture mode: LoadingPicture fills the screen")
+			_check(
+				picture.get_node_or_null(^"Art") != null and picture.get_node_or_null(^"LiveFx") != null,
+				"Picture mode: art and live fx canvases exist"
+			)
+			var bed: CanvasItem = picture.get_node_or_null(^"BedMoonlit") as CanvasItem
+			var art: CanvasItem = picture.get_node_or_null(^"Art") as CanvasItem
+			_check(bed != null and not bed.visible and art != null and art.material == null,
+					"Picture mode (day): no night grade")
+		_check(not intro.logo.visible, "Picture mode: code-drawn logo stays hidden (the title is painted)")
+	else:
+		_check(picture == null and intro.logo.visible, "Fallback mode: code-drawn opening without the picture")
+
 	_free_node(intro)
 	await process_frame
+
+	if has_art:
+		_set_night_mode(NIGHT_MODE_ON)
+		var night_intro: BootIntro = packed.instantiate() as BootIntro
+		night_intro.auto_route = false
+		root.add_child(night_intro)
+		await process_frame
+		var night_pic: Control = night_intro.get_node_or_null(^"LoadingPicture") as Control
+		var night_art: CanvasItem = null
+		var night_bed: CanvasItem = null
+		if night_pic != null:
+			night_art = night_pic.get_node_or_null(^"Art") as CanvasItem
+			night_bed = night_pic.get_node_or_null(^"BedMoonlit") as CanvasItem
+		_check(
+			night_art != null and night_art.material is ShaderMaterial and night_bed != null and night_bed.visible,
+			"Picture mode (night): night grade + moonlit bed"
+		)
+		_free_node(night_intro)
+		_set_night_mode(NIGHT_MODE_OFF)
+		await process_frame
 
 
 func _test_reduce_motion_day_and_night() -> void:

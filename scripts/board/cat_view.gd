@@ -11,6 +11,7 @@ const CatDataScript = preload("res://scripts/core/cat_data.gd")
 const SignatureCatsScript = preload("res://scripts/core/signature_cats.gd")
 const CatCatalogScript = preload("res://scripts/core/cat_catalog.gd")
 const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
+const CatSpriteScript = preload("res://scripts/board/cat_sprite.gd")
 
 enum State { WAITING, RESTLESS, SLEEPING }
 enum _Reaction { NONE, LOOK_UP, YAWN }
@@ -69,6 +70,31 @@ const PAIR_PALETTE: Array[Color] = [
 ]
 
 
+## Painted body picture: rect inside the cell, as fractions of the cell's short side (s).
+const SPRITE_TOP_FRAC: float = 0.32
+const SPRITE_BOTTOM_FRAC: float = 0.97
+const SPRITE_WIDTH_FRAC: float = 0.92
+const SPRITE_LONG_WIDTH_FRAC: float = 1.18
+const SPRITE_KITTEN_SCALE: float = 0.82
+## Night: warm, slightly dimmed picture (matches _apply_night_fur_tint on the procedural cat).
+const SPRITE_NIGHT_MODULATE: Color = Color(0.95, 0.91, 0.84, 1.0)
+
+
+## Golden aura halo drawn behind the painted body (the body sprite is also drawn behind the parent).
+class _SpriteBackLayer:
+	extends Control
+
+	var owner_view: Control = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		show_behind_parent = true
+
+	func _draw() -> void:
+		if owner_view != null and is_instance_valid(owner_view):
+			owner_view.call("_draw_sprite_back_layer", self)
+
+
 class _ZzzItem:
 	var age: float = 0.0
 	var lifetime: float = 1.6
@@ -90,6 +116,7 @@ var badge_text: String = "":
 	set(value):
 		if badge_text != value:
 			badge_text = value
+			_sync_sprite_state()
 			queue_redraw()
 
 ## Orange badge: the cat's own kind rule (shape, pair, neighbours, window) is not met yet.
@@ -97,6 +124,7 @@ var badge_warn: bool = false:
 	set(value):
 		if badge_warn != value:
 			badge_warn = value
+			_sync_sprite_state()
 			queue_redraw()
 
 ## Mystery cat: > 0 shows this number instead of "?" while sleeping.
@@ -119,6 +147,7 @@ var mirror_side: int = 0:
 		var clamped: int = clampi(value, -1, 1)
 		if mirror_side != clamped:
 			mirror_side = clamped
+			_sync_sprite_look()
 			queue_redraw()
 
 ## Room index (0..23) for a signature cat look; -1 = regular board cat.
@@ -126,12 +155,14 @@ var signature_room: int = -1:
 	set(value):
 		if signature_room != value:
 			signature_room = value
+			_sync_sprite_look()
 			queue_redraw()
 
 ## Day 20: arbitrary catalog look Dictionary (takes precedence over signature_room when non-empty).
 var custom_look: Dictionary = {}:
 	set(value):
 		custom_look = value
+		_sync_sprite_look()
 		queue_redraw()
 
 ## Day 20: renders the cat as a soft muted silhouette (used for locked album portraits).
@@ -139,6 +170,7 @@ var silhouette: bool = false:
 	set(value):
 		if silhouette != value:
 			silhouette = value
+			_sync_sprite_look()
 			_update_processing()
 			queue_redraw()
 
@@ -147,6 +179,7 @@ var golden_aura: bool = false:
 	set(value):
 		if golden_aura != value:
 			golden_aura = value
+			_sync_sprite_look()
 			_update_processing()
 			queue_redraw()
 
@@ -160,6 +193,10 @@ var show_badge: bool = true:
 var _draw_sig_look: Dictionary = {}
 var _golden_time: float = 0.0
 
+## Painted body (CatSpriteView child, drawn behind this node's own marks); procedural body is the fallback.
+var _sprite: CatSpriteScript = null
+var _sprite_back: _SpriteBackLayer = null
+
 var _blink_timer: Timer = null
 var _is_blinking: bool = false
 var _reaction: _Reaction = _Reaction.NONE
@@ -167,6 +204,7 @@ var _reaction_amount: float = 0.0:
 	set(value):
 		if not is_equal_approx(_reaction_amount, value):
 			_reaction_amount = value
+			_sync_sprite_state()
 			queue_redraw()
 var _reaction_timer: Timer = null
 var _reaction_tween: Tween = null
@@ -176,6 +214,7 @@ var _ear_flick_angle: float = 0.0:
 	set(value):
 		if not is_equal_approx(_ear_flick_angle, value):
 			_ear_flick_angle = value
+			_sync_sprite_pose()
 			queue_redraw()
 var _ear_flick_side: int = 1
 var _breath_tween: Tween = null
@@ -190,6 +229,7 @@ var _settle_scale: Vector2 = Vector2.ONE:
 	set(value):
 		if not _settle_scale.is_equal_approx(value):
 			_settle_scale = value
+			_sync_sprite_pose()
 			queue_redraw()
 
 var _curl_active: bool = false
@@ -224,6 +264,17 @@ func _init() -> void:
 	_rng.randomize()
 	_seed_yawn_rng()
 	set_process(false)
+	_sprite_back = _SpriteBackLayer.new()
+	_sprite_back.name = "SpriteBack"
+	_sprite_back.owner_view = self
+	_sprite_back.visible = false
+	add_child(_sprite_back)
+	_sprite = CatSpriteScript.new()
+	_sprite.name = "CatSprite"
+	_sprite.show_behind_parent = true
+	_sprite.visible = false
+	add_child(_sprite)
+	resized.connect(_layout_sprite)
 
 
 func _ready() -> void:
@@ -271,6 +322,7 @@ func _ready() -> void:
 	_schedule_next_blink(true)
 	_sync_night_yawn()
 	_update_processing()
+	_sync_sprite_look()
 	queue_redraw()
 
 
@@ -347,6 +399,9 @@ func _process(delta: float) -> void:
 		dirty = true
 
 	if dirty:
+		_sync_sprite_pose()
+		if _needs_golden_shimmer() and _sprite_back != null and _sprite_back.visible:
+			_sprite_back.queue_redraw()
 		queue_redraw()
 	_update_processing()
 
@@ -363,6 +418,7 @@ func setup(c: CatDataScript) -> void:
 	_seed_yawn_rng()
 	_sync_night_yawn()
 	_update_processing()
+	_sync_sprite_look()
 	queue_redraw()
 
 
@@ -423,6 +479,8 @@ func set_state(s: State) -> void:
 
 	_sync_state_animations()
 	_sync_night_yawn()
+	_sync_sprite_state()
+	_sync_sprite_pose()
 	queue_redraw()
 
 
@@ -655,6 +713,8 @@ func _sync_state_animations() -> void:
 		_stop_breathing()
 		_stop_zzz()
 		_stop_ear_flick()
+	if _sprite != null:
+		_sprite.refresh_motion()
 	_update_processing()
 
 
@@ -735,6 +795,7 @@ func _start_reaction(kind: _Reaction, duration: float) -> void:
 		_reaction_timer.stop()
 	_is_blinking = false
 	_reaction = kind
+	_sync_sprite_state()
 
 	if not is_inside_tree():
 		_reaction_amount = 1.0
@@ -768,6 +829,7 @@ func _clear_reaction() -> void:
 		_reaction_timer.stop()
 	_reaction = _Reaction.NONE
 	_reaction_amount = 0.0
+	_sync_sprite_state()
 
 
 func _kill_reaction_tween() -> void:
@@ -780,11 +842,13 @@ func _on_reaction_timeout() -> void:
 	_reaction = _Reaction.NONE
 	_reaction_amount = 0.0
 	_reaction_tween = null
+	_sync_sprite_state()
 	queue_redraw()
 
 
 func _on_theme_changed(_is_night: bool) -> void:
 	_sync_night_yawn()
+	_sync_sprite_look()
 	queue_redraw()
 
 
@@ -1049,82 +1113,88 @@ func _draw() -> void:
 	var body_scale: float = 0.90 if cat.kind == CatDataScript.Kind.KITTEN else 1.0
 	var ground_y: float = top_y + s * 0.89
 
-	if silhouette:
-		_draw_cat_silhouette(cx, top_y, ground_y, s, body_scale, lw)
-		_draw_sig_look = {}
-		return
-
-	if golden_aura:
-		_draw_golden_aura_back(cx, top_y, s)
-
-	var curl_t: float = _effective_curl()
-	var stretch_amt: float = pow(maxf(sin(_stretch_progress * PI), 0.0), 0.85) if _stretch_active else 0.0
-	var eye_close: float = _eye_close_amount(curl_t)
-
-	var stretch_scale: Vector2 = Vector2(
-		1.0 - 0.09 * stretch_amt,
-		1.0 + 0.13 * stretch_amt
-	)
-	var total_scale: Vector2 = Vector2(
-		_settle_scale.x * stretch_scale.x,
-		_settle_scale.y * stretch_scale.y
-	)
-	var base_xform: Transform2D = Transform2D.IDENTITY
-	var has_base_xform: bool = not total_scale.is_equal_approx(Vector2.ONE)
-	if has_base_xform:
-		base_xform = _scale_around_xform(Vector2(cx, ground_y), total_scale)
-		draw_set_transform_matrix(base_xform)
-
 	var is_mystery_back: bool = _is_mystery_back()
-	if is_mystery_back:
-		var m_shadow_rx: float = s * (0.29 - 0.03 * stretch_amt) * body_scale
-		var m_shadow_ry: float = s * 0.060 * body_scale
-		_draw_shadow(Vector2(cx, ground_y), m_shadow_rx, m_shadow_ry, outline)
-		_draw_mystery_back_body(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
-		_draw_mystery_back_head(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt, base_xform)
-		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
-			_draw_signature_scarf(cx, top_y, s, body_scale, outline, lw, 0.0)
-		_draw_mystery_back_tail(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
-	elif cat.kind == CatDataScript.Kind.BOX:
-		_draw_shadow(Vector2(cx, ground_y), s * 0.345, s * 0.058, outline)
-		_draw_box_back(cx, top_y, ground_y, s, outline, lw)
-		if curl_t < 0.85:
-			_draw_box_tail(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
-		_draw_box_cat_body(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
-		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
-		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
-			_draw_signature_scarf(cx, top_y - s * 0.04, s, 0.90, outline, lw, curl_t)
-		_draw_box_front(cx, top_y, ground_y, s, fur, outline, lw, curl_t)
-	elif cat.kind == CatDataScript.Kind.LONG:
-		var long_body_x: float = cx + s * 0.02
-		var long_rx: float = _long_body_rx(s, curl_t, stretch_amt)
-		_draw_shadow(Vector2(long_body_x, ground_y), long_rx * 1.02, s * 0.056, outline)
-		_draw_long_tail(long_body_x, long_rx, cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
-		_draw_long_body(long_body_x, long_rx, top_y, ground_y, s, fur, outline, lw, curl_t, stretch_amt)
-		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
-		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
-			var long_head_x: float = maxf(long_body_x - long_rx * lerpf(0.62, 0.56, curl_t), cx - s * 0.27)
-			_draw_signature_scarf(long_head_x, top_y, s, 0.78, outline, lw, curl_t)
+	if _sprite_active():
+		if silhouette:
+			_draw_sig_look = {}
+			return
+		_draw_sprite_marks(s, outline, lw)
 	else:
-		var shadow_rx: float = s * (lerpf(0.29, 0.325, curl_t) - 0.03 * stretch_amt) * body_scale
-		var shadow_ry: float = s * lerpf(0.060, 0.066, curl_t) * body_scale
-		_draw_shadow(Vector2(cx, ground_y), shadow_rx, shadow_ry, outline)
-		_draw_tail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
-		_draw_body(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
-		_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
-		if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
-			_draw_signature_scarf(cx, top_y, s, body_scale, outline, lw, curl_t)
-		elif _sig_accessory() == CatCatalogScript.ACCESSORY_BOW:
-			_draw_signature_bow(cx, top_y, s, body_scale, outline, lw, curl_t)
-		if cat.kind == CatDataScript.Kind.TWIN and pair_color.a > 0.01:
-			_draw_twin_ribbon(cx, top_y, s, body_scale, outline, lw, curl_t)
+		if silhouette:
+			_draw_cat_silhouette(cx, top_y, ground_y, s, body_scale, lw)
+			_draw_sig_look = {}
+			return
 
-	draw_set_transform_matrix(Transform2D.IDENTITY)
+		if golden_aura:
+			_draw_golden_aura_back(cx, top_y, s)
+
+		var curl_t: float = _effective_curl()
+		var stretch_amt: float = pow(maxf(sin(_stretch_progress * PI), 0.0), 0.85) if _stretch_active else 0.0
+		var eye_close: float = _eye_close_amount(curl_t)
+
+		var stretch_scale: Vector2 = Vector2(
+			1.0 - 0.09 * stretch_amt,
+			1.0 + 0.13 * stretch_amt
+		)
+		var total_scale: Vector2 = Vector2(
+			_settle_scale.x * stretch_scale.x,
+			_settle_scale.y * stretch_scale.y
+		)
+		var base_xform: Transform2D = Transform2D.IDENTITY
+		var has_base_xform: bool = not total_scale.is_equal_approx(Vector2.ONE)
+		if has_base_xform:
+			base_xform = _scale_around_xform(Vector2(cx, ground_y), total_scale)
+			draw_set_transform_matrix(base_xform)
+
+		if is_mystery_back:
+			var m_shadow_rx: float = s * (0.29 - 0.03 * stretch_amt) * body_scale
+			var m_shadow_ry: float = s * 0.060 * body_scale
+			_draw_shadow(Vector2(cx, ground_y), m_shadow_rx, m_shadow_ry, outline)
+			_draw_mystery_back_body(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
+			_draw_mystery_back_head(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt, base_xform)
+			if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+				_draw_signature_scarf(cx, top_y, s, body_scale, outline, lw, 0.0)
+			_draw_mystery_back_tail(cx, top_y, s, body_scale, fur, outline, lw, stretch_amt)
+		elif cat.kind == CatDataScript.Kind.BOX:
+			_draw_shadow(Vector2(cx, ground_y), s * 0.345, s * 0.058, outline)
+			_draw_box_back(cx, top_y, ground_y, s, outline, lw)
+			if curl_t < 0.85:
+				_draw_box_tail(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
+			_draw_box_cat_body(cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
+			_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+			if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+				_draw_signature_scarf(cx, top_y - s * 0.04, s, 0.90, outline, lw, curl_t)
+			_draw_box_front(cx, top_y, ground_y, s, fur, outline, lw, curl_t)
+		elif cat.kind == CatDataScript.Kind.LONG:
+			var long_body_x: float = cx + s * 0.02
+			var long_rx: float = _long_body_rx(s, curl_t, stretch_amt)
+			_draw_shadow(Vector2(long_body_x, ground_y), long_rx * 1.02, s * 0.056, outline)
+			_draw_long_tail(long_body_x, long_rx, cx, top_y, s, fur, outline, lw, curl_t, stretch_amt)
+			_draw_long_body(long_body_x, long_rx, top_y, ground_y, s, fur, outline, lw, curl_t, stretch_amt)
+			_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+			if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+				var long_head_x: float = maxf(long_body_x - long_rx * lerpf(0.62, 0.56, curl_t), cx - s * 0.27)
+				_draw_signature_scarf(long_head_x, top_y, s, 0.78, outline, lw, curl_t)
+		else:
+			var shadow_rx: float = s * (lerpf(0.29, 0.325, curl_t) - 0.03 * stretch_amt) * body_scale
+			var shadow_ry: float = s * lerpf(0.060, 0.066, curl_t) * body_scale
+			_draw_shadow(Vector2(cx, ground_y), shadow_rx, shadow_ry, outline)
+			_draw_tail(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+			_draw_body(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt)
+			_draw_head_and_face(cx, top_y, s, body_scale, fur, outline, lw, curl_t, stretch_amt, eye_close, base_xform)
+			if _sig_accessory() == SignatureCatsScript.ACCESSORY_SCARF:
+				_draw_signature_scarf(cx, top_y, s, body_scale, outline, lw, curl_t)
+			elif _sig_accessory() == CatCatalogScript.ACCESSORY_BOW:
+				_draw_signature_bow(cx, top_y, s, body_scale, outline, lw, curl_t)
+			if cat.kind == CatDataScript.Kind.TWIN and pair_color.a > 0.01:
+				_draw_twin_ribbon(cx, top_y, s, body_scale, outline, lw, curl_t)
+
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 
 	if golden_aura:
 		_draw_golden_sparkles(cx, top_y, s)
 
-	if is_mystery_back:
+	if is_mystery_back and not _sprite_active():
 		_draw_mystery_thought_bubble(cx, top_y, s, outline, lw)
 	elif cat.kind == CatDataScript.Kind.MIRROR and pair_color.a > 0.01:
 		_draw_mirror_sparkle(cx, top_y, s, outline, lw)
@@ -1139,6 +1209,208 @@ func _draw() -> void:
 			_draw_rising_zzz(cx, top_y, s, outline)
 
 	_draw_sig_look = {}
+
+
+# ---------------------------------------------------------------------------
+# Painted body (CatSpriteView child). The procedural body above stays as the fallback.
+# ---------------------------------------------------------------------------
+
+## True when the painted picture for this cat loaded and is drawn instead of the procedural body.
+func uses_sprite() -> bool:
+	return _sprite_active()
+
+
+## The painted body child (null only before _init finished).
+func sprite_view() -> CatSpriteScript:
+	return _sprite
+
+
+func _sprite_active() -> bool:
+	return _sprite != null and cat != null and _sprite.has_picture()
+
+
+func _sprite_kind() -> StringName:
+	if cat == null:
+		return &""
+	match cat.kind:
+		CatDataScript.Kind.MYSTERY:
+			return &"mystery"
+		CatDataScript.Kind.BOX:
+			return &"box"
+		CatDataScript.Kind.LONG:
+			return &"long"
+	return &""
+
+
+## Board mood -> picture: sleeping, looking (finger near / yawn), uneasy (shares a blanket),
+## wrong_shape (kind rule broken), uncertain (wrong area), waiting.
+func _sprite_state_name() -> StringName:
+	if state == State.SLEEPING:
+		return &"sleeping"
+	if _reaction != _Reaction.NONE:
+		return &"looking"
+	if state == State.RESTLESS:
+		return &"uneasy"
+	if badge_warn:
+		return &"wrong_shape"
+	if not badge_text.is_empty():
+		return &"uncertain"
+	return &"waiting"
+
+
+## Stable per-cat coat index: 5x + 2y mod 12 differs for every orthogonal and diagonal neighbour.
+## Twins / kitten & mother / mirror pairs share their group's coat.
+func _sprite_coat_index() -> int:
+	if cat == null:
+		return 0
+	var grouped: bool = (
+		cat.group > 0
+		and (
+			cat.kind == CatDataScript.Kind.TWIN
+			or cat.kind == CatDataScript.Kind.KITTEN
+			or cat.kind == CatDataScript.Kind.MOTHER
+			or cat.kind == CatDataScript.Kind.MIRROR
+		)
+	)
+	if grouped:
+		return posmod(cat.group * 7 + 3, CatSpriteScript.coat_count())
+	return posmod(cat.pos.x * 5 + cat.pos.y * 2, CatSpriteScript.coat_count())
+
+
+func _sprite_coat() -> Dictionary:
+	if not custom_look.is_empty():
+		return CatSpriteScript.coat_for_look(custom_look)
+	if signature_room >= 0:
+		return CatSpriteScript.coat_for_look(SignatureCatsScript.look(signature_room))
+	return CatSpriteScript.coat_for_index(_sprite_coat_index())
+
+
+func _sync_sprite_look() -> void:
+	if _sprite == null:
+		return
+	if cat == null:
+		_sprite.visible = false
+		if _sprite_back != null:
+			_sprite_back.visible = false
+		return
+	_sprite.kind = _sprite_kind()
+	_sprite.coat = _sprite_coat()
+	_sprite.silhouette = silhouette
+	_sprite.flip_h = cat.kind == CatDataScript.Kind.MIRROR and mirror_side < 0
+	_sprite.self_modulate = SPRITE_NIGHT_MODULATE if (_is_night_mode() and not silhouette) else Color.WHITE
+	_sync_sprite_state()
+	_layout_sprite()
+	_sprite.visible = _sprite.has_picture()
+	if _sprite_back != null:
+		_sprite_back.visible = _sprite.visible and golden_aura and not silhouette
+		_sprite_back.queue_redraw()
+
+
+func _sync_sprite_state() -> void:
+	if _sprite == null or cat == null:
+		return
+	_sprite.state = _sprite_state_name()
+
+
+func _layout_sprite() -> void:
+	if _sprite == null:
+		return
+	if _sprite_back != null:
+		_sprite_back.position = Vector2.ZERO
+		_sprite_back.size = size
+	var s: float = minf(size.x, size.y)
+	if s < 8.0:
+		return
+	var cx: float = size.x * 0.5
+	var top_y: float = (size.y - s) * 0.5
+	var bottom: float = top_y + s * SPRITE_BOTTOM_FRAC
+	var h: float = s * (SPRITE_BOTTOM_FRAC - SPRITE_TOP_FRAC)
+	var is_long: bool = cat != null and cat.kind == CatDataScript.Kind.LONG
+	var w: float = s * (SPRITE_LONG_WIDTH_FRAC if is_long else SPRITE_WIDTH_FRAC)
+	if cat != null and cat.kind == CatDataScript.Kind.KITTEN:
+		w *= SPRITE_KITTEN_SCALE
+		h *= SPRITE_KITTEN_SCALE
+	_sprite.position = Vector2(cx - w * 0.5, bottom - h)
+	_sprite.size = Vector2(w, h)
+	_sync_sprite_pose()
+
+
+## Applies the existing motion (settle bounce, wake stretch, curl dip, head shake, restless ear
+## flick, mystery sway, look-up lift) to the painted body.
+func _sync_sprite_pose() -> void:
+	if _sprite == null:
+		return
+	var stretch_amt: float = pow(maxf(sin(_stretch_progress * PI), 0.0), 0.85) if _stretch_active else 0.0
+	var sc: Vector2 = Vector2(
+		_settle_scale.x * (1.0 - 0.09 * stretch_amt),
+		_settle_scale.y * (1.0 + 0.13 * stretch_amt)
+	)
+	if _curl_active:
+		var dip: float = sin(clampf(_curl_progress, 0.0, 1.0) * PI)
+		sc *= Vector2(1.0 + 0.05 * dip, 1.0 - 0.07 * dip)
+	_sprite.pose_scale = sc
+	var rot: float = _shake_angle * 0.35 + _ear_flick_angle * 0.12 * float(_ear_flick_side)
+	if _needs_mystery_bob():
+		rot += sin(_mystery_bob_time * MYSTERY_BOB_SPEED) * 0.035
+	_sprite.pose_rotation = rot
+	var lift: float = 0.0
+	if _reaction == _Reaction.LOOK_UP:
+		lift = _reaction_amount * _sprite.size.y * 0.03
+	_sprite.pose_offset = Vector2(0.0, -lift)
+
+
+## Golden aura halo behind the painted body (called by the back layer's _draw).
+func _draw_sprite_back_layer(layer: Control) -> void:
+	if not golden_aura or silhouette or _sprite == null or not _sprite_active():
+		return
+	var s: float = minf(size.x, size.y)
+	if s < 8.0:
+		return
+	var pulse: float = 0.5 + 0.5 * sin(_golden_time * 2.6) if not _should_reduce_motion() else 0.5
+	var pr: Rect2 = _sprite.picture_rect()
+	var center: Vector2 = _sprite.position + pr.position + pr.size * Vector2(0.5, 0.58)
+	var outer_r: float = s * (0.43 + 0.03 * pulse)
+	var inner_r: float = s * (0.31 + 0.02 * pulse)
+	layer.draw_circle(center, outer_r, Color(1.0, 0.85, 0.36, 0.14 + 0.06 * pulse))
+	layer.draw_circle(center, inner_r, Color(1.0, 0.90, 0.48, 0.22 + 0.08 * pulse))
+
+
+## Accessories and the twin ribbon placed on the painted head / neck, moving with the picture.
+func _draw_sprite_marks(s: float, outline: Color, lw: float) -> void:
+	var acc: StringName = _sig_accessory()
+	var twin: bool = cat.kind == CatDataScript.Kind.TWIN and pair_color.a > 0.01
+	if acc == SignatureCatsScript.ACCESSORY_NONE and not twin:
+		return
+	var pic: String = _sprite.picture_name()
+	if pic == "long_h" or pic == "long_v":
+		# The long cat's head is tiny in the picture: only the twin ribbon would fit, and long is never a twin.
+		if acc != SignatureCatsScript.ACCESSORY_CROWN and acc != CatCatalogScript.ACCESSORY_STAR:
+			return
+	var xf: Transform2D = Transform2D(0.0, _sprite.position) * _sprite.picture_transform()
+	draw_set_transform_matrix(xf)
+	var a: Vector4 = _sprite.head_anchor()
+	var hc: Vector2 = Vector2(a.x, a.y)
+	var rx: float = maxf(a.z, 2.0)
+	var ry: float = maxf(a.w, 2.0)
+	var m_lw: float = clampf(lw * 0.9, 1.0, 2.6)
+	var facing: bool = pic in ["waiting", "looking", "uncertain", "wrong_shape", "uneasy", "box_awake"]
+	var neck: Vector2 = Vector2(hc.x, hc.y + ry * 0.98)
+	var neck_s: float = rx * 3.7
+	if acc == SignatureCatsScript.ACCESSORY_GLASSES:
+		if facing and pic != "looking":
+			_draw_signature_glasses(hc, rx, rx * 0.40, hc.y + ry * 0.12, rx * 0.16, outline, m_lw)
+	elif acc == SignatureCatsScript.ACCESSORY_SCARF:
+		if pic != "box_sleep" and pic != "mystery_sleep" and pic != "sleeping":
+			_draw_signature_scarf(neck.x, neck.y - neck_s * 0.79, neck_s, 1.0, outline, m_lw, 0.0)
+	elif acc == CatCatalogScript.ACCESSORY_BOW:
+		if facing:
+			_draw_signature_bow(neck.x, neck.y - neck_s * 0.765, neck_s, 1.0, outline, m_lw, 0.0)
+	elif acc != SignatureCatsScript.ACCESSORY_NONE:
+		_draw_signature_head_accessory(acc, hc, rx, ry, outline, m_lw, -2.62, -0.52)
+	if twin and facing:
+		var ribbon_s: float = neck_s * 0.85
+		_draw_twin_ribbon(neck.x, neck.y - ribbon_s * 0.79, ribbon_s, 1.0, outline, m_lw, 0.0)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 func _eye_close_amount(curl_t: float) -> float:
@@ -3006,9 +3278,13 @@ func _draw_badge(
 	if cat.kind == CatDataScript.Kind.MYSTERY and label == "?":
 		# Subtle lavender tint on the badge for mystery cats while it still shows "?".
 		fill = fill.lerp(Color("#DDD0F7"), 0.35)
+	var badge_kind: String = "cream"
+	if cat.kind == CatDataScript.Kind.MYSTERY and label == "?":
+		badge_kind = "mystery"
 	if badge_warn:
 		# Design 3.5: right area but wrong shape / kind rule broken -> orange badge (text stays dark).
 		fill = Color("#FFC07A")
+		badge_kind = "orange"
 
 	var font_size: int = maxi(int(round(badge_r * 1.40)), 12)
 	var text_size: Vector2 = Vector2.ZERO
@@ -3033,24 +3309,28 @@ func _draw_badge(
 			Vector2(badge_c.x - pill_w * 0.5, badge_c.y - pill_h * 0.5),
 			Vector2(pill_w, pill_h)
 		)
-		var shadow_offset: Vector2 = Vector2(0.0, maxf(s * 0.014, 1.0))
-		var shadow_rect: Rect2 = Rect2(pill_rect.position + shadow_offset, pill_rect.size)
-		var shadow_pts: PackedVector2Array = _pill_points(shadow_rect, badge_r)
-		draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, 0.18))
-		var pill_pts: PackedVector2Array = _pill_points(pill_rect, badge_r)
-		draw_colored_polygon(pill_pts, fill)
-		draw_polyline(_close_polyline(pill_pts), outline, lw, true)
+		# Painted pack badge first; the code-drawn pill is the fallback.
+		if not BoardDecor.draw_badge_pill(self, badge_kind, pill_rect):
+			var shadow_offset: Vector2 = Vector2(0.0, maxf(s * 0.014, 1.0))
+			var shadow_rect: Rect2 = Rect2(pill_rect.position + shadow_offset, pill_rect.size)
+			var shadow_pts: PackedVector2Array = _pill_points(shadow_rect, badge_r)
+			draw_colored_polygon(shadow_pts, Color(outline.r, outline.g, outline.b, 0.18))
+			var pill_pts: PackedVector2Array = _pill_points(pill_rect, badge_r)
+			draw_colored_polygon(pill_pts, fill)
+			draw_polyline(_close_polyline(pill_pts), outline, lw, true)
 	else:
 		if font != null:
 			text_size = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
-		# Soft drop shadow under badge for separation over any blanket.
-		draw_circle(
-			badge_c + Vector2(0.0, maxf(s * 0.014, 1.0)),
-			badge_r,
-			Color(outline.r, outline.g, outline.b, 0.18)
-		)
-		draw_circle(badge_c, badge_r, fill)
-		draw_arc(badge_c, badge_r, 0.0, TAU, 32, outline, lw, true)
+		# Painted pack badge first; the code-drawn disc is the fallback.
+		if not BoardDecor.draw_badge_disc(self, badge_kind, badge_c, badge_r):
+			# Soft drop shadow under badge for separation over any blanket.
+			draw_circle(
+				badge_c + Vector2(0.0, maxf(s * 0.014, 1.0)),
+				badge_r,
+				Color(outline.r, outline.g, outline.b, 0.18)
+			)
+			draw_circle(badge_c, badge_r, fill)
+			draw_arc(badge_c, badge_r, 0.0, TAU, 32, outline, lw, true)
 
 	if font != null and not label.is_empty():
 		var ascent: float = font.get_ascent(font_size)

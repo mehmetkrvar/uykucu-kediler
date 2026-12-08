@@ -1,11 +1,15 @@
 class_name BootIntro
 extends Control
 
-## Animated code-drawn boot opening scene for Uykucu Kediler (Sleepy Cats).
-## Blooms seamlessly from the boot splash color into the Stage 1 storybook backdrop,
-## pops in a 4-patch quilt cushion with three sleeping cats (ginger tabby, Pamuk,
-## grey tuxedo), wakes them for day (or only Pamuk for night), reveals LogoView,
-## and routes once to the main menu.
+## Animated boot opening scene for Uykucu Kediler (Sleepy Cats).
+## Art pack: the painted loading screen (ArtAssets.loading_bg(locale), Turkish or English) fills the screen
+## and is brought to life in code: the string lights twinkle one by one, the zzz above the two sleeping cats
+## float up and fade in a loop, the moon and stars glow, a soft warm glow rises from the quilt, and a pack
+## style progress bar fills over the intro while the loading kitten hops along it. Night: the same picture
+## with a night tint and extra twinkling stars.
+## Fallback (picture missing): the code-drawn opening (quilt cushion with three CatPuppets, LogoView).
+## The logo / cats members always exist (hidden in picture mode) and follow the same timeline, so the
+## public state (logo revealed, which cats are awake) is the same in both modes.
 
 const _PaletteScript = preload("res://scripts/autoload/palette.gd")
 
@@ -57,6 +61,9 @@ var _cushion_started: bool = false
 var _cats_shown: int = 0
 var _wake_stage: int = 0
 var _logo_started: bool = false
+## Art pack mode: the painted loading screen with live overlays (null layer = code-drawn fallback).
+var _picture_layer: _PictureLayer = null
+var _redraw_accum: float = 0.0
 
 
 func _ready() -> void:
@@ -92,6 +99,11 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
 		if _elapsed >= SKIP_GUARD_SEC:
 			skip()
+	elif what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready() and _picture_layer != null:
+		var picture: Texture2D = ArtAssets.loading_bg(TranslationServer.get_locale())
+		if picture != null:
+			_picture_layer.picture = picture
+			_picture_layer.queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -198,6 +210,30 @@ func _build_ui() -> void:
 	logo.name = "LogoView"
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(logo)
+
+	_build_picture_layer()
+
+
+## Art pack: the painted loading screen replaces the code-drawn quilt, cats and logo (kept hidden: they
+## still carry the public state and are the fallback when the picture is missing).
+func _build_picture_layer() -> void:
+	var picture: Texture2D = ArtAssets.loading_bg(TranslationServer.get_locale())
+	if picture == null:
+		return
+	_picture_layer = _PictureLayer.new()
+	_picture_layer.name = "LoadingPicture"
+	_picture_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_picture_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_picture_layer.picture = picture
+	_picture_layer.night = _is_night
+	_picture_layer.motion = _motion_on
+	add_child(_picture_layer)
+	# Under the splash veil so the first frame still matches the boot splash colour.
+	move_child(_picture_layer, _plain_bg.get_index())
+	_sky_layer.visible = false
+	_cushion.visible = false
+	_cats_layer.visible = false
+	logo.visible = false
 
 
 func _create_cat_puppet(node_name: String, cat_look: Dictionary) -> CatPuppet:
@@ -312,11 +348,17 @@ func _apply_settled_frame() -> void:
 		var awake: bool = true if not _is_night else (i == 1)
 		puppet.set_awake_now(awake)
 
-	logo.visible = true
+	logo.visible = _picture_layer == null
 	logo.show_settled()
+	if _picture_layer != null:
+		_picture_layer.set_time(DURATION, 1.0)
 
 
 func _step_animated_timeline() -> void:
+	if _picture_layer != null:
+		_step_picture_timeline()
+		return
+
 	# 0.30 s: round patchwork quilt cushion pops in.
 	if not _cushion_started and _elapsed >= _CUSHION_START_SEC:
 		_cushion_started = true
@@ -351,11 +393,40 @@ func _step_animated_timeline() -> void:
 			cats[1].wake_up(0.0)
 			_play_mrr()
 
-	# 1.30 - 2.40 s: storybook title reveal.
+	# 1.30 - 2.40 s: storybook title reveal (the painted title is already on the picture).
 	if not _logo_started and _elapsed >= _LOGO_REVEAL_SEC:
 		_logo_started = true
-		logo.visible = true
-		logo.play_reveal(0.0)
+		if _picture_layer != null:
+			logo.show_settled()
+		else:
+			logo.visible = true
+			logo.play_reveal(0.0)
+
+
+## Picture mode: the hidden puppets and logo follow the same timeline as the code-drawn opening (day: the
+## cats wake one by one, Pamuk last; night: only Pamuk), the painted picture animates every frame.
+func _step_picture_timeline() -> void:
+	var ratio: float = clampf(_elapsed / (DURATION - 0.15), 0.0, 1.0)
+	_redraw_accum += get_process_delta_time()
+	if _redraw_accum >= 1.0 / 30.0:
+		_redraw_accum = fposmod(_redraw_accum, 1.0 / 30.0)
+		_picture_layer.set_time(_elapsed, ratio)
+	if _is_night:
+		if _wake_stage == 0 and _elapsed >= _WAKE_START_SEC:
+			_wake_stage = 1
+			cats[1].set_awake_now(true)
+			_play_mrr()
+	else:
+		var wake_order: Array[int] = [0, 2, 1]
+		while _wake_stage < 3 and _elapsed >= _WAKE_START_SEC + _WAKE_STAGGER_SEC * float(_wake_stage):
+			var idx: int = wake_order[_wake_stage]
+			cats[idx].set_awake_now(true)
+			if idx == 1:
+				_play_mrr()
+			_wake_stage += 1
+	if not _logo_started and _elapsed >= _LOGO_REVEAL_SEC:
+		_logo_started = true
+		logo.show_settled()
 
 
 func _pop_control(ctrl: Control, from_scale: Vector2, duration: float) -> void:
@@ -380,6 +451,8 @@ func _complete() -> void:
 	_kill_tweens()
 	if _sky_layer != null:
 		_sky_layer.set_animating(false)
+	if _picture_layer != null:
+		_picture_layer.set_time(_elapsed, 1.0)
 	finished.emit()
 	if auto_route and not _routed:
 		_routed = true
@@ -422,6 +495,9 @@ func _on_theme_changed(night: bool) -> void:
 		_sky_layer.queue_redraw()
 	if _cushion != null:
 		_cushion.queue_redraw()
+	if _picture_layer != null:
+		_picture_layer.night = _is_night
+		_picture_layer.queue_redraw()
 	if not _motion_on and cats.size() == 3:
 		cats[0].set_awake_now(not _is_night)
 		cats[1].set_awake_now(true)
@@ -736,3 +812,448 @@ class _QuiltCushion extends Control:
 		if blankets.is_empty():
 			return Color.WHITE
 		return blankets[posmod(index, blankets.size())]
+
+
+## Art pack loading screen: the painted picture (768 x 1376, cover-fitted so the title, the cats and the
+## quilt stay fully visible) with live overlays drawn in picture coordinates: string lights twinkling one
+## by one, the moon and stars glowing, the pack zzz (vfx zzz_1 / zzz_2) floating up from the two sleeping
+## cats, a soft glow rising over the quilt and a code progress bar with the loading kitten hopping along it.
+## Night: the same picture graded to a night palette (indigo paper, cream title, moonlit bed) plus extra
+## twinkling stars. Driven by BootIntro (set_time), so it never runs its own _process.
+## Three child canvases: art (picture, graded at night), bed (the bed area redrawn moonlit at night) and fx.
+class _PictureLayer extends Control:
+	const SRC_SIZE: Vector2 = Vector2(768.0, 1376.0)
+	## Source x range that must stay on screen (title, pillows, quilt).
+	const KEEP_X0: float = 70.0
+	const KEEP_X1: float = 698.0
+	const PAPER: Color = Color(0.980, 0.953, 0.882)
+	const NIGHT_PAPER: Color = Color(0.170, 0.156, 0.308)
+	const INK: Color = Color(0.290, 0.231, 0.196)
+	const MOONLIT: Color = Color(0.76, 0.77, 0.94)
+	const WARM: Color = Color(1.0, 0.84, 0.46)
+	const BULBS: PackedVector2Array = [
+		Vector2(27, 121), Vector2(99, 103), Vector2(160, 72), Vector2(211, 35), Vector2(300, 55),
+		Vector2(385, 66), Vector2(480, 56), Vector2(557, 35), Vector2(607, 72), Vector2(668, 103),
+		Vector2(740, 121),
+	]
+	## Painted stars and sparkles: x, y, radius (source px).
+	const STARS: PackedVector3Array = [
+		Vector3(436, 504, 14), Vector3(537, 539, 15), Vector3(206, 581, 15), Vector3(172, 542, 10),
+		Vector3(500, 564, 10), Vector3(75, 205, 20), Vector3(45, 257, 13), Vector3(692, 195, 20),
+		Vector3(722, 253, 13), Vector3(663, 225, 7), Vector3(105, 235, 7), Vector3(40, 1265, 12),
+		Vector3(68, 1312, 18), Vector3(728, 1265, 12), Vector3(703, 1312, 18),
+	]
+	## Extra twinkling stars at night, on empty paper only.
+	const NIGHT_STARS: PackedVector3Array = [
+		Vector3(130, 160, 6), Vector3(640, 150, 6), Vector3(26, 340, 5), Vector3(744, 350, 5),
+		Vector3(150, 455, 6), Vector3(628, 448, 7), Vector3(46, 620, 5), Vector3(730, 590, 6),
+		Vector3(24, 820, 5), Vector3(746, 830, 5), Vector3(40, 1020, 6), Vector3(734, 990, 6),
+		Vector3(110, 1130, 5), Vector3(662, 1120, 6), Vector3(236, 1335, 5), Vector3(540, 1338, 5),
+		Vector3(300, 470, 4), Vector3(588, 470, 4), Vector3(60, 470, 4), Vector3(700, 400, 4),
+	]
+	const MOON: Vector3 = Vector3(398, 528, 64)
+	## The painted zzz glyphs (source px): erased from the picture and replaced by floating pack zzz.
+	const ZZZ_BOXES: Array[Rect2] = [
+		Rect2(240, 532, 31, 29), Rect2(278, 561, 24, 20), Rect2(309, 589, 18, 15),
+		Rect2(573, 564, 21, 21), Rect2(551, 583, 16, 16), Rect2(530, 598, 14, 14),
+	]
+	## Floating zzz streams: from (above the cat's head), to, picture name.
+	const ZZZ_LEFT_FROM: Vector2 = Vector2(300, 592)
+	const ZZZ_LEFT_TO: Vector2 = Vector2(244, 500)
+	const ZZZ_RIGHT_FROM: Vector2 = Vector2(552, 600)
+	const ZZZ_RIGHT_TO: Vector2 = Vector2(612, 512)
+	const ZZZ_PERIOD: float = 2.6
+	const ZZZ_WIDTH: float = 100.0
+	const QUILT_GLOW: Vector2 = Vector2(392, 800)
+	const BAR_SRC: Rect2 = Rect2(164, 1186, 440, 30)
+	## Outline of the bed (pillows, cats and quilt) traced from the picture: redrawn moonlit at night.
+	const BED_POLY: PackedVector2Array = [
+		Vector2(254, 605), Vector2(264, 608), Vector2(276, 619), Vector2(303, 615), Vector2(357, 619),
+		Vector2(373, 611), Vector2(388, 610), Vector2(398, 617), Vector2(401, 624), Vector2(408, 616),
+		Vector2(413, 614), Vector2(423, 616), Vector2(438, 624), Vector2(470, 623), Vector2(481, 610),
+		Vector2(489, 608), Vector2(503, 620), Vector2(509, 629), Vector2(525, 627), Vector2(573, 629),
+		Vector2(609, 637), Vector2(647, 653), Vector2(672, 650), Vector2(685, 653), Vector2(690, 657),
+		Vector2(693, 663), Vector2(693, 675), Vector2(682, 702), Vector2(683, 735), Vector2(679, 769),
+		Vector2(669, 805), Vector2(656, 829), Vector2(658, 834), Vector2(672, 844), Vector2(677, 854),
+		Vector2(677, 873), Vector2(668, 899), Vector2(650, 925), Vector2(612, 963), Vector2(583, 999),
+		Vector2(556, 1018), Vector2(521, 1029), Vector2(463, 1037), Vector2(442, 1045), Vector2(374, 1079),
+		Vector2(352, 1085), Vector2(329, 1084), Vector2(304, 1073), Vector2(289, 1063), Vector2(244, 1025),
+		Vector2(203, 1006), Vector2(185, 994), Vector2(170, 978), Vector2(150, 948), Vector2(116, 916),
+		Vector2(107, 904), Vector2(101, 891), Vector2(98, 874), Vector2(104, 863), Vector2(120, 850),
+		Vector2(120, 845), Vector2(98, 808), Vector2(89, 782), Vector2(84, 750), Vector2(85, 709),
+		Vector2(74, 681), Vector2(74, 667), Vector2(77, 661), Vector2(84, 656), Vector2(91, 654),
+		Vector2(118, 656), Vector2(153, 636), Vector2(177, 628), Vector2(206, 622), Vector2(239, 622),
+	]
+	## Night grade: paper -> indigo, the painted title ink -> cream (like the night logo), the rest moonlit,
+	## warm golds (moon, stars, bulbs) stay bright. gl_compatibility safe.
+	const NIGHT_SHADER: String = """
+shader_type canvas_item;
+uniform vec4 title_rect = vec4(0.19, 0.095, 0.85, 0.33);
+uniform vec3 indigo = vec3(0.170, 0.156, 0.308);
+uniform vec3 cream = vec3(0.965, 0.925, 0.845);
+uniform vec3 moonlit = vec3(0.76, 0.77, 0.94);
+void fragment() {
+	vec4 c = COLOR;
+	float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+	float sat = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+	float paper = smoothstep(0.70, 0.86, l) * (1.0 - smoothstep(0.16, 0.26, sat));
+	vec3 col = mix(c.rgb * moonlit, indigo * (0.82 + 0.22 * l), paper);
+	vec2 tq = min(UV - title_rect.xy, title_rect.zw - UV);
+	float title = smoothstep(0.0, 0.03, min(tq.x, tq.y));
+	float ink = 1.0 - smoothstep(0.30, 0.60, l);
+	col = mix(col, cream, title * ink);
+	float warm = smoothstep(0.17, 0.27, c.r - c.b) * smoothstep(0.62, 0.85, l);
+	col = mix(col, c.rgb, warm);
+	COLOR = vec4(col, c.a);
+}
+"""
+
+	static var _night_material: ShaderMaterial = null
+	static var _clean_cache: Dictionary = {}
+
+	var picture: Texture2D = null:
+		set(value):
+			picture = value
+			_clean = _clean_picture(value)
+			_queue_all()
+	var night: bool = false:
+		set(value):
+			night = value
+			_apply_night()
+	var motion: bool = true
+
+	var _clean: Texture2D = null
+	var _time: float = 0.0
+	var _ratio: float = 0.0
+	var _glow_tex: GradientTexture2D = null
+	var _kitten: Texture2D = null
+	var _zzz: Array[Texture2D] = []
+	var _art: Control = null
+	var _bed: Control = null
+	var _fx: Control = null
+	# Fit of the picture in this rect: screen = _offset + source * _scale.
+	var _scale: float = 1.0
+	var _offset: Vector2 = Vector2.ZERO
+
+	func _init() -> void:
+		var grad: Gradient = Gradient.new()
+		grad.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+		grad.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0)])
+		_glow_tex = GradientTexture2D.new()
+		_glow_tex.gradient = grad
+		_glow_tex.fill = GradientTexture2D.FILL_RADIAL
+		_glow_tex.fill_from = Vector2(0.5, 0.5)
+		_glow_tex.fill_to = Vector2(1.0, 0.5)
+		_glow_tex.width = 96
+		_glow_tex.height = 96
+		_kitten = _fill_holes(ArtAssets.loading_kitten())
+		for zname: String in ["zzz_1", "zzz_2"]:
+			var ztex: Texture2D = ArtAssets.vfx(zname)
+			if ztex != null:
+				_zzz.append(ArtAssets.sized_texture(ztex, 128))
+		_art = _make_canvas("Art", _draw_art)
+		_bed = _make_canvas("BedMoonlit", _draw_bed)
+		_fx = _make_canvas("LiveFx", _draw_fx)
+		_apply_night()
+		resized.connect(_queue_all)
+
+	func _make_canvas(node_name: String, painter: Callable) -> Control:
+		var canvas: Control = Control.new()
+		canvas.name = node_name
+		canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		canvas.draw.connect(painter)
+		add_child(canvas)
+		return canvas
+
+	## time = seconds since the intro started; ratio = progress bar fill 0..1. Only the fx canvas redraws.
+	func set_time(t: float, ratio: float) -> void:
+		_time = t
+		_ratio = clampf(ratio, 0.0, 1.0)
+		if _fx != null:
+			_fx.queue_redraw()
+
+	func _queue_all() -> void:
+		queue_redraw()
+		for canvas: Control in [_art, _bed, _fx]:
+			if canvas != null:
+				canvas.queue_redraw()
+
+	func _apply_night() -> void:
+		if _art == null:
+			return
+		_art.material = _night_shader_material() if night else null
+		_bed.visible = night
+		_queue_all()
+
+	static func _night_shader_material() -> ShaderMaterial:
+		if _night_material == null:
+			var shader: Shader = Shader.new()
+			shader.code = NIGHT_SHADER
+			_night_material = ShaderMaterial.new()
+			_night_material.shader = shader
+		return _night_material
+
+	## The picture with the painted zzz erased (they float as live sprites instead). Built once per picture.
+	static func _clean_picture(tex: Texture2D) -> Texture2D:
+		if tex == null:
+			return null
+		var key: int = tex.get_instance_id()
+		if _clean_cache.has(key):
+			return _clean_cache[key] as Texture2D
+		var img: Image = tex.get_image()
+		if img == null or img.is_empty() or img.is_compressed() \
+				or img.get_width() != int(SRC_SIZE.x) or img.get_height() != int(SRC_SIZE.y):
+			_clean_cache[key] = tex
+			return tex
+		for box: Rect2 in ZZZ_BOXES:
+			var r: Rect2i = Rect2i(box.grow(3.0))
+			var x0: int = maxi(0, r.position.x - 1)
+			var x1: int = mini(img.get_width() - 1, r.end.x)
+			for y: int in range(maxi(0, r.position.y), mini(img.get_height(), r.end.y)):
+				var left: Color = img.get_pixel(x0, y)
+				var right: Color = img.get_pixel(x1, y)
+				for x: int in range(x0 + 1, x1):
+					img.set_pixel(x, y, left.lerp(right, float(x - x0) / float(x1 - x0)))
+		var out: ImageTexture = ImageTexture.create_from_image(img)
+		_clean_cache[key] = out
+		return out
+
+	## The cut-out kitten has see-through gaps where its white muzzle was (invisible on the day paper, dark
+	## blotches at night): transparent pixels not reachable from the border are filled with cream.
+	static func _fill_holes(tex: Texture2D) -> Texture2D:
+		if tex == null:
+			return null
+		var img: Image = tex.get_image()
+		if img == null or img.is_empty() or img.is_compressed():
+			return tex
+		img.convert(Image.FORMAT_RGBA8)
+		var w: int = img.get_width()
+		var h: int = img.get_height()
+		var outside: PackedByteArray = PackedByteArray()
+		outside.resize(w * h)
+		var stack: PackedInt32Array = PackedInt32Array()
+		for x: int in range(w):
+			stack.append(x)
+			stack.append((h - 1) * w + x)
+		for y: int in range(h):
+			stack.append(y * w)
+			stack.append(y * w + w - 1)
+		while not stack.is_empty():
+			var idx: int = stack[stack.size() - 1]
+			stack.resize(stack.size() - 1)
+			if outside[idx] == 1:
+				continue
+			var px: int = idx % w
+			var py: int = int(float(idx) / float(w))
+			if img.get_pixel(px, py).a > 0.5:
+				continue
+			outside[idx] = 1
+			if px > 0:
+				stack.append(idx - 1)
+			if px < w - 1:
+				stack.append(idx + 1)
+			if py > 0:
+				stack.append(idx - w)
+			if py < h - 1:
+				stack.append(idx + w)
+		var cream: Color = Color(0.99, 0.96, 0.91, 1.0)
+		for py: int in range(h):
+			for px: int in range(w):
+				var c: Color = img.get_pixel(px, py)
+				if c.a < 0.98 and outside[py * w + px] == 0:
+					img.set_pixel(px, py, cream.lerp(Color(c.r, c.g, c.b, 1.0), c.a))
+		return ImageTexture.create_from_image(img)
+
+	func _fit() -> void:
+		var w: float = maxf(size.x, 1.0)
+		var h: float = maxf(size.y, 1.0)
+		var s: float = maxf(w / SRC_SIZE.x, h / SRC_SIZE.y)
+		var max_s: float = w / (KEEP_X1 - KEEP_X0)
+		if s > max_s:
+			# Very tall screens: keep the title, cats and quilt whole; paper fills below the picture.
+			s = max_s
+			var cx: float = (KEEP_X0 + KEEP_X1) * 0.5
+			_offset = Vector2(w * 0.5 - cx * s, 0.0)
+		else:
+			_offset = (Vector2(w, h) - SRC_SIZE * s) * 0.5
+		_scale = s
+
+	func _p(src: Vector2) -> Vector2:
+		return _offset + src * _scale
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), NIGHT_PAPER if night else PAPER)
+
+	func _draw_art() -> void:
+		var tex: Texture2D = _clean if _clean != null else picture
+		if tex == null or size.x < 4.0 or size.y < 4.0:
+			return
+		_fit()
+		_art.draw_texture_rect(tex, Rect2(_offset, SRC_SIZE * _scale), false)
+
+	func _draw_bed() -> void:
+		var tex: Texture2D = _clean if _clean != null else picture
+		if not night or tex == null or size.x < 4.0:
+			return
+		_fit()
+		var pts: PackedVector2Array = PackedVector2Array()
+		var uvs: PackedVector2Array = PackedVector2Array()
+		for src: Vector2 in BED_POLY:
+			pts.append(_p(src))
+			uvs.append(src / SRC_SIZE)
+		_bed.draw_colored_polygon(pts, MOONLIT, uvs, tex)
+
+	func _draw_fx() -> void:
+		if picture == null or size.x < 4.0 or size.y < 4.0:
+			return
+		_fit()
+		var t: float = _time if motion else 0.0
+		_draw_quilt_glow(t)
+		if night:
+			_draw_night_stars(t)
+		_draw_moon_and_stars(t)
+		_draw_lights(t)
+		_draw_zzz(t)
+		_draw_progress(t)
+
+	func _glow(center: Vector2, radius: float, col: Color) -> void:
+		if radius <= 0.5 or col.a <= 0.0:
+			return
+		_fx.draw_texture_rect(_glow_tex, Rect2(center - Vector2(radius, radius), Vector2(radius, radius) * 2.0),
+				false, col)
+
+	func _draw_lights(t: float) -> void:
+		for i: int in range(BULBS.size()):
+			var p: Vector2 = _p(BULBS[i])
+			# A bright pulse runs along the strand so the bulbs light up one by one, plus a tiny flicker.
+			var b: float = 0.7
+			if motion:
+				var wave: float = 0.5 + 0.5 * sin(t * 3.4 - float(i) * 0.85)
+				b = 0.30 + 0.70 * pow(wave, 4.0)
+				b *= 0.93 + 0.07 * sin(t * 13.0 + float(i) * 2.1)
+			var halo_a: float = (0.34 + 0.46 * b) if night else (0.14 + 0.42 * b)
+			_glow(p, 30.0 * _scale * (0.80 + 0.45 * b), Color(WARM.r, WARM.g, WARM.b, halo_a))
+			var core_a: float = (0.75 + 0.25 * b) if night else (0.20 + 0.50 * b)
+			_glow(p, 10.0 * _scale, Color(1.0, 0.96, 0.78, core_a))
+			if night:
+				_fx.draw_circle(p, 4.2 * _scale, Color(1.0, 0.93, 0.66, 0.65 + 0.35 * b))
+
+	func _draw_moon_and_stars(t: float) -> void:
+		var pulse: float = 0.5 + 0.5 * sin(t * 2.0) if motion else 0.5
+		var moon_c: Vector2 = _p(Vector2(MOON.x, MOON.y))
+		var moon_r: float = MOON.z * _scale
+		var moon_a: float = (0.30 + 0.16 * pulse) if night else (0.18 + 0.12 * pulse)
+		_glow(moon_c, moon_r * (1.60 + 0.14 * pulse), Color(1.0, 0.86, 0.50, moon_a))
+		for i: int in range(STARS.size()):
+			var st: Vector3 = STARS[i]
+			var tw: float = 0.5 + 0.5 * sin(t * 2.6 + float(i) * 1.7) if motion else 0.6
+			var c: Vector2 = _p(Vector2(st.x, st.y))
+			var r: float = st.z * _scale
+			_glow(c, r * (1.6 + 0.6 * tw), Color(1.0, 0.85, 0.48, (0.16 + 0.30 * tw) * (1.3 if night else 1.0)))
+			if night:
+				_sparkle(c, r * (0.60 + 0.35 * tw), Color(1.0, 0.92, 0.70, 0.55 + 0.40 * tw))
+			elif tw > 0.55:
+				_sparkle(c, r * (0.55 + 0.9 * (tw - 0.55)), Color(1.0, 0.95, 0.78, (tw - 0.55) * 1.8))
+
+	func _draw_night_stars(t: float) -> void:
+		for i: int in range(NIGHT_STARS.size()):
+			var st: Vector3 = NIGHT_STARS[i]
+			var tw: float = 0.5 + 0.5 * sin(t * 2.2 + float(i) * 2.3) if motion else 0.6
+			var c: Vector2 = _p(Vector2(st.x, st.y))
+			var r: float = st.z * _scale
+			_glow(c, r * 2.6, Color(1.0, 0.90, 0.62, 0.14 + 0.22 * tw))
+			_sparkle(c, r * (0.70 + 0.50 * tw), Color(1.0, 0.95, 0.82, 0.40 + 0.55 * tw))
+
+	func _sparkle(c: Vector2, r: float, col: Color) -> void:
+		if r <= 0.5 or col.a <= 0.0:
+			return
+		var pts: PackedVector2Array = PackedVector2Array()
+		for k: int in range(8):
+			var ang: float = float(k) * PI * 0.25 - PI * 0.5
+			var rr: float = r if k % 2 == 0 else r * 0.28
+			pts.append(c + Vector2(cos(ang), sin(ang)) * rr)
+		_fx.draw_colored_polygon(pts, Color(col.r, col.g, col.b, clampf(col.a, 0.0, 1.0)))
+
+	func _draw_quilt_glow(t: float) -> void:
+		# Soft warm glow breathing up over the cats and the quilt, with a few light motes rising.
+		var breath: float = 0.5 + 0.5 * sin(t * TAU / 3.2) if motion else 0.5
+		var c: Vector2 = _p(QUILT_GLOW + Vector2(0.0, -18.0 * breath))
+		var r: float = 380.0 * _scale
+		var a: float = (0.10 + 0.06 * breath) if night else (0.07 + 0.05 * breath)
+		_glow(c, r, Color(1.0, 0.82, 0.50, a))
+		if not motion:
+			return
+		for i: int in range(8):
+			var period: float = 2.6 + float(i % 3) * 0.35
+			var ph: float = fposmod(t / period + float(i) * 0.37, 1.0)
+			var x: float = 150.0 + float(i) * 66.0 + sin(t * 1.4 + float(i)) * 10.0
+			var y: float = 780.0 - ph * 230.0
+			var fade: float = smoothstep(0.0, 0.2, ph) * (1.0 - smoothstep(0.6, 1.0, ph))
+			var mp: Vector2 = _p(Vector2(x, y))
+			_glow(mp, 9.0 * _scale, Color(1.0, 0.90, 0.60, 0.55 * fade))
+			_fx.draw_circle(mp, 2.2 * _scale, Color(1.0, 0.97, 0.85, 0.75 * fade))
+
+	func _draw_zzz(t: float) -> void:
+		if _zzz.is_empty():
+			return
+		var left_tex: Texture2D = _zzz[0]
+		var right_tex: Texture2D = _zzz[_zzz.size() - 1]
+		if not motion:
+			_draw_z_sprite(left_tex, ZZZ_LEFT_FROM.lerp(ZZZ_LEFT_TO, 0.45), 0.85, 1.0)
+			_draw_z_sprite(right_tex, ZZZ_RIGHT_FROM.lerp(ZZZ_RIGHT_TO, 0.45), 0.85, 1.0)
+			return
+		_draw_z_stream(t, left_tex, ZZZ_LEFT_FROM, ZZZ_LEFT_TO, 0.0)
+		_draw_z_stream(t, right_tex, ZZZ_RIGHT_FROM, ZZZ_RIGHT_TO, 0.5)
+
+	## Two staggered zzz per cat: each rises from the cat's head, grows, sways and fades, in a loop.
+	func _draw_z_stream(t: float, tex: Texture2D, from: Vector2, to: Vector2, offset: float) -> void:
+		for k: int in range(2):
+			var ph: float = fposmod(t / ZZZ_PERIOD + float(k) * 0.5 + offset, 1.0)
+			var src: Vector2 = from.lerp(to, ph) + Vector2(sin(ph * TAU * 1.5 + offset * 4.0) * 7.0, 0.0)
+			var alpha: float = smoothstep(0.0, 0.18, ph) * (1.0 - smoothstep(0.62, 1.0, ph))
+			_draw_z_sprite(tex, src, lerpf(0.45, 1.0, ph), alpha)
+
+	func _draw_z_sprite(tex: Texture2D, src_center: Vector2, scale_f: float, alpha: float) -> void:
+		if tex == null or alpha <= 0.01:
+			return
+		var tsz: Vector2 = tex.get_size()
+		var w: float = ZZZ_WIDTH * scale_f * _scale
+		var sz: Vector2 = Vector2(w, w * tsz.y / maxf(1.0, tsz.x))
+		var rect: Rect2 = Rect2(_p(src_center) - sz * 0.5, sz)
+		if not night:
+			# A soft cocoa rim so the peach zzz read on the cream paper.
+			var rim: Color = Color(0.45, 0.30, 0.23, alpha * 0.55)
+			var o: float = maxf(1.0, 1.4 * _scale)
+			for d: Vector2 in [Vector2(o, 0.0), Vector2(-o, 0.0), Vector2(0.0, o), Vector2(0.0, -o)]:
+				_fx.draw_texture_rect(tex, Rect2(rect.position + d, rect.size), false, rim)
+		var col: Color = Color(1.0, 0.97, 0.92, alpha) if night else Color(0.97, 0.84, 0.76, alpha)
+		_fx.draw_texture_rect(tex, rect, false, col)
+
+	func _draw_progress(t: float) -> void:
+		var rect: Rect2 = Rect2(_p(BAR_SRC.position), BAR_SRC.size * _scale)
+		# Keep the bar on screen on short screens (the picture is cropped at the bottom there).
+		if rect.end.y > size.y - 28.0:
+			rect.position.y = size.y - 28.0 - rect.size.y
+		var ratio: float = _ratio
+		var track: Color = Color(0.36, 0.33, 0.55) if night else Color(1.0, 0.976, 0.933)
+		var fill: Color = Color(0.58, 0.78, 0.53)
+		var border: Color = Color(0.11, 0.09, 0.20) if night else INK
+		UiDraw.draw_soft_shadow(_fx, rect, rect.size.y * 0.5, Color(0.20, 0.14, 0.10, 0.16))
+		UiDraw.draw_progress_bar(_fx, rect, ratio, track, fill, border, Color(1.0, 1.0, 1.0, 0.45))
+		if _kitten == null:
+			return
+		var k_h: float = rect.size.y * 2.3
+		var k_size: Vector2 = Vector2(k_h * _kitten.get_width() / maxf(1.0, float(_kitten.get_height())), k_h)
+		var hop: float = 0.0
+		if motion and ratio < 1.0:
+			hop = absf(sin(t * PI * 2.4)) * rect.size.y * 0.40
+		var inner_w: float = rect.size.x - rect.size.y
+		var head_x: float = rect.position.x + rect.size.y * 0.5 + inner_w * ratio
+		var k_pos: Vector2 = Vector2(head_x - k_size.x * 0.62, rect.position.y - k_size.y + rect.size.y * 0.30 - hop)
+		var shadow_w: float = k_size.x * (0.46 - hop / maxf(1.0, rect.size.y) * 0.12)
+		var shadow_c: Vector2 = Vector2(k_pos.x + k_size.x * 0.45, rect.position.y + rect.size.y * 0.18)
+		UiDraw.draw_rounded_rect(_fx, Rect2(shadow_c - Vector2(shadow_w * 0.5, 2.5), Vector2(shadow_w, 5.0)), 2.5,
+				Color(INK.r, INK.g, INK.b, 0.14))
+		var tint: Color = Color(0.90, 0.88, 1.0) if night else Color.WHITE
+		_fx.draw_texture_rect(_kitten, Rect2(k_pos, k_size), false, tint)

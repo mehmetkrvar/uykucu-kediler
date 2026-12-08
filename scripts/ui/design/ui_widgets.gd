@@ -7,15 +7,17 @@ extends RefCounted
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 
-const BACK_ICON_SIZE: Vector2 = Vector2(36.0, 36.0)
+const BACK_ICON_SIZE: Vector2 = Vector2(46.0, 46.0)
+## Kit notification dot (assets/art/ui/kit/notif_dot) size in logical px.
+const NOTIF_DOT_SIZE: float = 26.0
 const TOAST_SLIDE_OFFSET: float = 10.0
 const MODAL_START_SCALE: Vector2 = Vector2(0.90, 0.90)
 const _META_TOAST_LAYER: StringName = &"_ui_widgets_toast_layer"
 const _META_MODAL_TWEEN: StringName = &"_ui_widgets_modal_tween"
 
 
-## Builds a standard screen top bar: 96x96 Back button with vector arrow, display title,
-## and optional FishPill. Returns {"bar", "back", "title", "fish"}.
+## Builds a standard screen top bar: 96x96 round kit Back button with the pack back arrow (vector
+## fallback), display title, and optional FishPill. Returns {"bar", "back", "title", "fish"}.
 static func build_top_bar(title: String, with_fish: bool = true) -> Dictionary:
 	var bar: HBoxContainer = HBoxContainer.new()
 	bar.name = "TopBar"
@@ -28,7 +30,7 @@ static func build_top_bar(title: String, with_fish: bool = true) -> Dictionary:
 	back.text = ""
 	back.custom_minimum_size = Vector2(float(UiTokens.BTN_H), float(UiTokens.BTN_H))
 	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UiTheme.apply_button(back, UiTheme.Variant.SECONDARY, UiTokens.TYPE_H2)
+	UiTheme.apply_button(back, UiTheme.Variant.CIRCLE, UiTokens.TYPE_H2)
 	var back_label: String = TranslationServer.translate("BACK")
 	if back_label.is_empty():
 		back_label = "Back"
@@ -82,6 +84,21 @@ static func build_top_bar(title: String, with_fish: bool = true) -> Dictionary:
 		"title": title_label,
 		"fish": fish,
 	}
+
+
+## Adds (once) the kit notification dot to the top-right corner of `host` and returns it. The dot
+## pulses gently while visible when motion is on; toggle it with `visible`. Code-drawn when the
+## picture is missing.
+static func add_notif_dot(host: Control) -> Control:
+	if host == null:
+		return null
+	var existing: Node = host.get_node_or_null(^"NotifDot")
+	if existing is Control:
+		return existing as Control
+	var dot: _NotifDot = _NotifDot.new()
+	dot.name = "NotifDot"
+	host.add_child(dot)
+	return dot
 
 
 ## Shows a bottom-centered toast pill above the safe area with a +10 px slide and fade.
@@ -225,3 +242,59 @@ static func cancel_modal_tween(root: Control, card: Control = null) -> void:
 		root.modulate.a = 1.0
 	if card != null:
 		card.scale = Vector2.ONE
+
+
+## Kit notification dot: the pack picture (or a coral disc with an ink ring), anchored to the
+## host's top-right corner, with a slow breathing pulse (throttled tween, stops when hidden).
+class _NotifDot:
+	extends Control
+
+	var _tex: Texture2D = null
+	var _pulse: Tween = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(NOTIF_DOT_SIZE, NOTIF_DOT_SIZE)
+		set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		offset_left = -NOTIF_DOT_SIZE * 0.85
+		offset_right = NOTIF_DOT_SIZE * 0.15
+		offset_top = -NOTIF_DOT_SIZE * 0.15
+		offset_bottom = NOTIF_DOT_SIZE * 0.85
+		pivot_offset = Vector2(NOTIF_DOT_SIZE, NOTIF_DOT_SIZE) * 0.5
+		var raw: Texture2D = ArtAssets.kit("notif_dot")
+		if raw != null:
+			_tex = ArtAssets.sized_texture(raw, int(ceilf(NOTIF_DOT_SIZE * 1.5)))
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
+			_sync_pulse.call_deferred()
+		elif what == NOTIFICATION_EXIT_TREE:
+			_stop_pulse()
+
+	func _draw() -> void:
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if _tex != null:
+			ArtAssets.draw_contain(self, _tex, rect)
+			return
+		var c: Vector2 = rect.get_center()
+		var r: float = minf(size.x, size.y) * 0.5
+		draw_circle(c, r, UiTokens.color("ink"))
+		draw_circle(c, r - 2.5, UiTokens.color("notif"))
+
+	func _sync_pulse() -> void:
+		if not is_inside_tree():
+			return
+		if not is_visible_in_tree() or not UiTokens.motion_enabled():
+			_stop_pulse()
+			return
+		if _pulse != null and _pulse.is_valid():
+			return
+		_pulse = create_tween().set_loops()
+		_pulse.tween_property(self, "scale", Vector2(1.12, 1.12), 0.7) 			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_pulse.tween_property(self, "scale", Vector2.ONE, 0.7) 			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	func _stop_pulse() -> void:
+		if _pulse != null and _pulse.is_valid():
+			_pulse.kill()
+		_pulse = null
+		scale = Vector2.ONE

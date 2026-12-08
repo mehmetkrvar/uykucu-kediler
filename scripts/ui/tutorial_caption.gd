@@ -18,6 +18,11 @@ const CORNER_RADIUS: float = 26.0
 const TAIL_HEIGHT: float = 14.0
 const TAIL_HALF_WIDTH: float = 14.0
 const SHADOW_OFFSET: float = 4.0
+const SPEAKER_SIZE: float = 52.0
+const SPEAKER_GAP: float = 12.0
+const MIN_WIDTH_FOR_SPEAKER: float = 280.0
+const SPEAKER_BOB_AMP: float = 2.0
+const SPEAKER_BOB_PERIOD: float = 2.4
 const FADE_IN_SEC: float = 0.25
 const FADE_OUT_SEC: float = 0.15
 
@@ -27,11 +32,15 @@ var _showing: bool = false
 var _paragraph: TextParagraph = TextParagraph.new()
 var _layout_width: float = -1.0
 var _fade_tween: Tween = null
+var _pamuk_tex: Texture2D = null
+var _art_loaded: bool = false
+var _bob_time: float = 0.0
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+	set_process(false)
 	_paragraph.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_paragraph.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 	_paragraph.max_lines_visible = MAX_LINES
@@ -40,15 +49,18 @@ func _init() -> void:
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ensure_art()
 	resized.connect(_on_resized)
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if not palette_node.theme_changed.is_connected(_on_theme_changed):
 			palette_node.theme_changed.connect(_on_theme_changed)
 	_relayout()
+	_sync_bob_process()
 
 
 func _exit_tree() -> void:
+	set_process(false)
 	_kill_fade()
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
@@ -62,9 +74,11 @@ func show_text(new_text: String) -> void:
 	text = new_text
 	_showing = true
 	_layout_width = -1.0
+	_ensure_art()
 	_relayout()
 	_kill_fade()
 	visible = true
+	_sync_bob_process()
 	if was_showing or not is_inside_tree() or _should_reduce_motion():
 		modulate.a = 1.0
 		return
@@ -76,6 +90,7 @@ func show_text(new_text: String) -> void:
 ## Hides the bubble (short 0.15 s fade; instant with reduce_motion or outside the tree).
 func hide_caption() -> void:
 	_showing = false
+	set_process(false)
 	_kill_fade()
 	if not visible or not is_inside_tree() or _should_reduce_motion():
 		visible = false
@@ -89,6 +104,34 @@ func hide_caption() -> void:
 ## True between show_text() and hide_caption() (even while the fade-out runs it is already false).
 func is_showing() -> bool:
 	return _showing
+
+
+func _process(delta: float) -> void:
+	if not _showing or not visible or not _has_speaker() or _should_reduce_motion():
+		set_process(false)
+		return
+	_bob_time += maxf(delta, 0.0)
+	queue_redraw()
+
+
+func _ensure_art() -> void:
+	if _art_loaded:
+		return
+	_art_loaded = true
+	_pamuk_tex = ArtAssets.pamuk("talk")
+
+
+func _has_speaker() -> bool:
+	_ensure_art()
+	var avail: float = size.x if size.x > 0.0 else MAX_BUBBLE_WIDTH
+	return _pamuk_tex != null and avail >= MIN_WIDTH_FOR_SPEAKER
+
+
+func _sync_bob_process() -> void:
+	var run: bool = is_inside_tree() and _showing and visible and _has_speaker() and not _should_reduce_motion()
+	if not run:
+		_bob_time = 0.0
+	set_process(run)
 
 
 func _on_fade_out_done() -> void:
@@ -106,6 +149,7 @@ func _kill_fade() -> void:
 
 func _on_resized() -> void:
 	_relayout()
+	_sync_bob_process()
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -121,7 +165,8 @@ func _font() -> Font:
 
 func _max_text_width() -> float:
 	var avail: float = size.x if size.x > 0.0 else MAX_BUBBLE_WIDTH
-	return maxf(80.0, minf(avail - SIDE_MARGIN * 2.0, MAX_BUBBLE_WIDTH) - H_PADDING * 2.0)
+	var speaker_extra: float = (SPEAKER_SIZE + SPEAKER_GAP) if _has_speaker() else 0.0
+	return maxf(80.0, minf(avail - SIDE_MARGIN * 2.0, MAX_BUBBLE_WIDTH) - H_PADDING * 2.0 - speaker_extra)
 
 
 func _relayout() -> void:
@@ -155,7 +200,10 @@ func _text_block_size() -> Vector2:
 
 func _bubble_size() -> Vector2:
 	var block: Vector2 = _text_block_size()
-	return Vector2(maxf(block.x + H_PADDING * 2.0, 120.0), block.y + V_PADDING * 2.0)
+	var with_speaker: bool = _has_speaker()
+	var speaker_extra: float = (SPEAKER_SIZE + SPEAKER_GAP) if with_speaker else 0.0
+	var inner_h: float = maxf(block.y, SPEAKER_SIZE) if with_speaker else block.y
+	return Vector2(maxf(block.x + speaker_extra + H_PADDING * 2.0, 120.0), inner_h + V_PADDING * 2.0)
 
 
 func _draw() -> void:
@@ -186,11 +234,32 @@ func _draw() -> void:
 	closed.append(outline[0])
 	draw_polyline(closed, border, 2.5, true)
 
-	# Text block, centred in the bubble.
+	# Text block (with small Pamuk talk speaker portrait on the left when it fits).
 	var block: Vector2 = _text_block_size()
-	var text_pos: Vector2 = Vector2(rect.position.x + (rect.size.x - _paragraph.width) * 0.5,
-		rect.position.y + (rect.size.y - block.y) * 0.5)
-	_paragraph.draw(get_canvas_item(), text_pos, text_col)
+	if _has_speaker() and _pamuk_tex != null:
+		var avatar_x: float = rect.position.x + H_PADDING * 0.72
+		var avatar_y: float = rect.position.y + (rect.size.y - SPEAKER_SIZE) * 0.5
+		var bob_y: float = sin(_bob_time * (TAU / SPEAKER_BOB_PERIOD)) * SPEAKER_BOB_AMP \
+			if (_showing and not _should_reduce_motion()) else 0.0
+		var badge_c: Vector2 = Vector2(avatar_x + SPEAKER_SIZE * 0.5, avatar_y + SPEAKER_SIZE * 0.5)
+		var badge_col: Color = Color(PaletteScript.NIGHT["lamp"], 0.16) if is_night \
+			else Color(PaletteScript.DAY["grid"], 0.65)
+		draw_circle(badge_c, SPEAKER_SIZE * 0.48, badge_col)
+		var avatar_c: Vector2 = Vector2(badge_c.x, badge_c.y + bob_y)
+		var avatar_local: Rect2 = Rect2(-Vector2(SPEAKER_SIZE, SPEAKER_SIZE) * 0.5, Vector2(SPEAKER_SIZE, SPEAKER_SIZE))
+		draw_set_transform(avatar_c, 0.0, Vector2(-1.0, 1.0))
+		ArtAssets.draw_contain(self, _pamuk_tex, avatar_local, Color.WHITE, false)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		var text_left: float = avatar_x + SPEAKER_SIZE + SPEAKER_GAP
+		var text_right: float = rect.end.x - H_PADDING
+		var text_cx: float = (text_left + text_right) * 0.5
+		var text_pos: Vector2 = Vector2(text_cx - _paragraph.width * 0.5,
+			rect.position.y + (rect.size.y - block.y) * 0.5)
+		_paragraph.draw(get_canvas_item(), text_pos, text_col)
+	else:
+		var text_pos: Vector2 = Vector2(rect.position.x + (rect.size.x - _paragraph.width) * 0.5,
+			rect.position.y + (rect.size.y - block.y) * 0.5)
+		_paragraph.draw(get_canvas_item(), text_pos, text_col)
 
 
 ## Rounded rectangle with a small rounded tail at the bottom centre, as one polygon.

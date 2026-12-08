@@ -192,7 +192,7 @@ func _build_ui() -> void:
 
 	_pattern_swatch = _PatternSwatch.new()
 	_pattern_swatch.name = "PatternSwatch"
-	_pattern_swatch.custom_minimum_size = Vector2(64.0, 64.0)
+	_pattern_swatch.custom_minimum_size = Vector2(104.0, 104.0)
 	_pattern_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	grow.add_child(_pattern_swatch)
 
@@ -243,10 +243,9 @@ func _build_stage_rows() -> void:
 
 		var badge: _StageBadge = _StageBadge.new()
 		badge.name = "StageBadge_%d" % i
-		badge.custom_minimum_size = Vector2(56.0, 68.0)
+		badge.custom_minimum_size = Vector2(66.0, 70.0)
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		badge.stage_index = i
-		badge.total_stages = PajamaPartyScript.STAGE_COUNT
+		badge.set_stage(i, PajamaPartyScript.STAGE_COUNT)
 		row.add_child(badge)
 
 		var mid: VBoxContainer = VBoxContainer.new()
@@ -344,10 +343,13 @@ func _apply_palette() -> void:
 		hero_grand.queue_redraw()
 
 	if _pattern_swatch != null:
+		_pattern_swatch.is_night = is_night
+		_pattern_swatch.glow_color = UiTokens.color("lamp") if is_night else UiTokens.color("pajama")
 		_pattern_swatch.base_color = _blanket_color(2)
 		_pattern_swatch.accent_color = UiTokens.color("lamp") if is_night else _blanket_color(4)
 		_pattern_swatch.ink_color = UiTokens.color("text")
 		_pattern_swatch.border_color = UiTokens.color("border_strong")
+		_pattern_swatch.refresh_breathing()
 		_pattern_swatch.queue_redraw()
 
 	UiTheme.apply_label(grand_title_label, UiTokens.TYPE_BODY, &"bold", "text")
@@ -378,6 +380,7 @@ func _apply_stage_styles() -> void:
 			right_lbl.add_theme_color_override("font_color", pos_col if is_night else pos_col.darkened(0.24))
 
 		var badge: _StageBadge = r["badge"] as _StageBadge
+		badge.is_night = is_night
 		badge.bg_color = pajama_col.lerp(surf_col, 0.45 if is_night else 0.55)
 		badge.icon_primary = pajama_col
 		badge.icon_secondary = surf_col
@@ -420,6 +423,8 @@ func _kill_animations() -> void:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_stagger_tweens.clear()
+	if _pattern_swatch != null:
+		_pattern_swatch.stop_breathing()
 
 
 func _on_back_pressed() -> void:
@@ -540,12 +545,14 @@ class _GrandHeroCard extends PanelContainer:
 		UiDraw.draw_stitched_border(self, Rect2(Vector2.ZERO, size), float(UiTokens.R_XL), stitch_color, 8.0, 9.0, 6.0, 2.0)
 
 
-## Sleepover path badge: dotted connectors, themed pajama_0..6 icon, and green check seal when solved.
+## Sleepover path badge: dotted connectors, ArtAssets.pajama_stage(0..6) medallion (vector fallback),
+## selection halo, and green check seal when solved.
 class _StageBadge extends Control:
 	var stage_index: int = 0
 	var total_stages: int = 7
 	var done: bool = false
 	var selected: bool = false
+	var is_night: bool = false
 	var bg_color: Color = Color("#E6DCF8")
 	var icon_primary: Color = Color("#B69AE6")
 	var icon_secondary: Color = Color("#FFFBF5")
@@ -554,36 +561,54 @@ class _StageBadge extends Control:
 	var check_ink: Color = Color("#233A25")
 	var path_color: Color = Color("#C4A484")
 	var ring_color: Color = Color("#8D6EC8")
+	var _stage_tex: Texture2D = null
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	func set_stage(idx: int, total: int) -> void:
+		stage_index = clampi(idx, 0, 6)
+		total_stages = total
+		var raw: Texture2D = ArtAssets.pajama_stage(stage_index)
+		_stage_tex = ArtAssets.sized_texture(raw, 128) if raw != null else null
+		queue_redraw()
+
 	func _draw() -> void:
 		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.38
+		var s: float = minf(size.x, size.y)
+		var r: float = s * (0.43 if _stage_tex != null else 0.38)
 
 		# Vertical dotted sleepover path connecting consecutive stages.
 		if stage_index > 0:
-			_draw_dots(Vector2(c.x, 0.0), Vector2(c.x, c.y - r - 2.0))
+			_draw_dots(Vector2(c.x, 0.0), Vector2(c.x, maxf(0.0, c.y - r - 1.0)))
 		if stage_index < total_stages - 1:
-			_draw_dots(Vector2(c.x, c.y + r + 2.0), Vector2(c.x, size.y))
+			_draw_dots(Vector2(c.x, minf(size.y, c.y + r + 1.0)), Vector2(c.x, size.y))
 
-		draw_circle(c, r, bg_color)
-		if selected:
-			draw_arc(c, r + 2.0, 0.0, TAU, 36, ring_color, 2.5, true)
-
-		var icon_id: StringName = StringName("pajama_%d" % clampi(stage_index, 0, 6))
-		var icon_sz: float = r * 1.32
-		var icon_r: Rect2 = Rect2(c - Vector2(icon_sz * 0.5, icon_sz * 0.5), Vector2(icon_sz, icon_sz))
-		UiIcons.draw(self, icon_id, icon_r, icon_primary, icon_secondary, ink_color)
+		if _stage_tex != null:
+			if selected:
+				if is_night:
+					draw_circle(c, r + 4.0, Color(ring_color.r, ring_color.g, ring_color.b, 0.24))
+				draw_arc(c, r + 2.0, 0.0, TAU, 36, ring_color, 2.8, true)
+			var med_sz: float = r * 2.04
+			var med_rect: Rect2 = Rect2(c - Vector2(med_sz * 0.5, med_sz * 0.5), Vector2(med_sz, med_sz))
+			var tint: Color = Color(0.95, 0.94, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, _stage_tex, med_rect, tint)
+		else:
+			draw_circle(c, r, bg_color)
+			if selected:
+				draw_arc(c, r + 2.0, 0.0, TAU, 36, ring_color, 2.5, true)
+			var icon_id: StringName = StringName("pajama_%d" % clampi(stage_index, 0, 6))
+			var icon_sz: float = r * 1.32
+			var icon_r: Rect2 = Rect2(c - Vector2(icon_sz * 0.5, icon_sz * 0.5), Vector2(icon_sz, icon_sz))
+			UiIcons.draw_vector(self, icon_id, icon_r, icon_primary, icon_secondary, ink_color)
 
 		if done:
-			var seal_r: float = r * 0.44
+			var seal_r: float = r * 0.40
 			var seal_c: Vector2 = c + Vector2(r * 0.68, r * 0.62)
 			draw_circle(seal_c, seal_r + 1.5, icon_secondary)
 			draw_circle(seal_c, seal_r, check_fill)
 			var chk_r: Rect2 = Rect2(seal_c - Vector2(seal_r * 0.65, seal_r * 0.65), Vector2(seal_r * 1.3, seal_r * 1.3))
-			UiIcons.draw(self, &"check", chk_r, check_ink, check_ink, check_ink)
+			UiIcons.draw_vector(self, &"check", chk_r, check_ink, check_ink, check_ink)
 
 	func _draw_dots(a: Vector2, b: Vector2) -> void:
 		var dist: float = a.distance_to(b)
@@ -595,21 +620,65 @@ class _StageBadge extends Control:
 			draw_circle(p, 1.8, path_color)
 
 
-## Live mini preview swatch for the weekly collectible Pajama Party blanket pattern.
+## Grand reward cat illustration (ArtAssets.pajama_grand) with gentle bottom-pivot breathing scale;
+## falls back to the procedural weekly collectible blanket pattern swatch when the picture is missing.
 class _PatternSwatch extends Control:
 	var pattern_id: String = "pajama_stars"
+	var is_night: bool = false
+	var glow_color: Color = Color("#FFD98E")
 	var base_color: Color = Color("#CDB4F6")
 	var accent_color: Color = Color("#FFE29A")
 	var ink_color: Color = Color("#4A3B32")
 	var border_color: Color = Color("#C4A484")
 
+	var _grand_tex: Texture2D = null
+	var _breath_scale: Vector2 = Vector2.ONE:
+		set(value):
+			_breath_scale = value
+			queue_redraw()
+	var _breath_tween: Tween = null
+
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var raw: Texture2D = ArtAssets.pajama_grand()
+		_grand_tex = ArtAssets.sized_texture(raw, 256) if raw != null else null
+
+	func _exit_tree() -> void:
+		stop_breathing()
+
+	func stop_breathing() -> void:
+		if _breath_tween != null and _breath_tween.is_valid():
+			_breath_tween.kill()
+		_breath_tween = null
+		_breath_scale = Vector2.ONE
+
+	func refresh_breathing() -> void:
+		if _grand_tex == null or not UiTokens.motion_enabled() or not is_inside_tree():
+			stop_breathing()
+			return
+		if _breath_tween != null and _breath_tween.is_valid():
+			return
+		_breath_scale = Vector2.ONE
+		_breath_tween = create_tween().set_loops()
+		_breath_tween.tween_property(self, "_breath_scale", Vector2(1.028, 1.042), 2.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_breath_tween.tween_property(self, "_breath_scale", Vector2.ONE, 2.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 	func _draw() -> void:
 		var rect: Rect2 = Rect2(Vector2.ZERO, size)
 		if rect.size.x <= 8.0 or rect.size.y <= 8.0:
 			return
+		if _grand_tex != null:
+			var center: Vector2 = rect.get_center()
+			var halo_r: float = minf(rect.size.x, rect.size.y) * 0.48
+			draw_circle(center, halo_r, Color(glow_color.r, glow_color.g, glow_color.b, 0.20 if is_night else 0.12))
+			var pivot: Vector2 = Vector2(rect.size.x * 0.5, rect.size.y * 0.90)
+			draw_set_transform(pivot, 0.0, _breath_scale)
+			var local_rect: Rect2 = Rect2(-pivot + Vector2(2.0, 2.0), rect.size - Vector2(4.0, 4.0))
+			var tint: Color = Color(0.96, 0.95, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, _grand_tex, local_rect, tint)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			return
+
 		UiDraw.draw_rounded_rect(self, rect, float(UiTokens.R_SM), base_color)
 		var soft_ink: Color = Color(ink_color.r, ink_color.g, ink_color.b, 0.35)
 		match pattern_id:
@@ -630,10 +699,10 @@ class _PatternSwatch extends Control:
 				var positions: Array[Vector2] = [Vector2(0.28, 0.32), Vector2(0.68, 0.66)]
 				for rel: Vector2 in positions:
 					var mr: Rect2 = Rect2(rect.size * rel - Vector2(10.0, 10.0), Vector2(20.0, 20.0))
-					UiIcons.draw(self, &"moon_star", mr, accent_color, accent_color, soft_ink)
+					UiIcons.draw_vector(self, &"moon_star", mr, accent_color, accent_color, soft_ink)
 			_:
 				var stars: Array[Vector2] = [Vector2(0.28, 0.30), Vector2(0.72, 0.34), Vector2(0.50, 0.68)]
 				for rel: Vector2 in stars:
 					var sr: Rect2 = Rect2(rect.size * rel - Vector2(8.0, 8.0), Vector2(16.0, 16.0))
-					UiIcons.draw(self, &"star", sr, accent_color, accent_color, soft_ink)
+					UiIcons.draw_vector(self, &"star", sr, accent_color, accent_color, soft_ink)
 		UiDraw.draw_stitched_border(self, rect, float(UiTokens.R_SM), border_color, 4.0, 6.0, 4.0, 1.5)

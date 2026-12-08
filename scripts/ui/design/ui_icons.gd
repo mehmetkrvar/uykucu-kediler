@@ -1,16 +1,90 @@
 class_name UiIcons
 extends RefCounted
 
-## Scalable storybook vector icon painter for the Stage 1 design system (code-drawn, no images).
-## Every icon in IDS is authored on a normalised square centred inside rect so it stays crisp at 28 px
-## and richly detailed at 96 px.
+## Storybook icon painter for the design system. Draws the painted art pack picture for an id when
+## one exists (assets/art/ui/icons, ui/kit, vfx, pajama stages, read through ArtAssets) and falls back
+## to the scalable vector glyph authored on a normalised square centred inside rect.
+## A call whose primary, secondary and ink colours are all the same asks for a one-colour glyph
+## (tinted marks such as a check inside a coloured seal): it always uses the vector drawing.
 
+## The 33 Stage 1 contract ids come first; the art pack ids follow.
 const IDS: Array[StringName] = [
 	&"back", &"close", &"settings", &"share", &"lock", &"check", &"plus", &"minus", &"bulb",
 	&"clock", &"globe", &"speaker", &"eye", &"loupe", &"sparkle", &"star", &"heart", &"paw",
 	&"moon_star", &"snowflake", &"chest", &"quest", &"calendar", &"zen", &"album", &"house",
 	&"pajama_0", &"pajama_1", &"pajama_2", &"pajama_3", &"pajama_4", &"pajama_5", &"pajama_6",
+	# Art pack icons (assets/art/ui/icons).
+	&"undo", &"restart", &"hint_lantern", &"fit_zoom", &"camera", &"gift", &"golden_shard",
+	&"close_x", &"moon", &"pajama", &"quests",
+	&"diff_easy", &"diff_medium", &"diff_hard",
+	&"quest_big_bed", &"quest_blanket", &"quest_buy_item", &"quest_hintless", &"quest_peak",
+	&"quest_pet_cat", &"quest_speed",
+	&"sec_accessibility", &"sec_assists", &"sec_audio", &"sec_controls", &"sec_language", &"sec_theme",
+	&"slot_cat_bed", &"slot_curtain", &"slot_lamp", &"slot_painting", &"slot_plant", &"slot_rug",
+	&"slot_scratcher", &"slot_shelf", &"slot_sofa", &"slot_toy",
+	# Art pack kit and effect pictures (assets/art/ui/kit, assets/art/vfx).
+	&"chest_closed", &"chest_open", &"doorway", &"notif_dot",
+	&"fish", &"gold_star", &"star_glow", &"golden_ring", &"lamp_halo", &"medallion", &"zzz",
 ]
+
+## id -> art pack picture: "icon:<file>" (ui/icons), "kit:<file>" (ui/kit), "vfx:<file>" (vfx),
+## "board:<file>" (board), "pajama:<stage>" (pajama/stage_N).
+const PICTURES: Dictionary[StringName, String] = {
+	&"back": "icon:back", &"close": "icon:close_x", &"settings": "icon:settings", &"share": "icon:share",
+	&"lock": "icon:lock", &"check": "icon:check", &"bulb": "icon:sec_assists", &"clock": "icon:quest_speed",
+	&"globe": "icon:sec_language", &"speaker": "icon:sec_audio", &"eye": "icon:sec_accessibility",
+	&"loupe": "board:loupe", &"sparkle": "icon:golden_shard", &"star": "icon:star", &"heart": "icon:heart",
+	&"moon_star": "icon:moon", &"snowflake": "icon:snowflake", &"chest": "icon:chest", &"quest": "icon:quests",
+	&"calendar": "icon:calendar", &"zen": "icon:zen", &"album": "icon:album", &"house": "icon:house",
+	&"pajama_0": "pajama:0", &"pajama_1": "pajama:1", &"pajama_2": "pajama:2", &"pajama_3": "pajama:3",
+	&"pajama_4": "pajama:4", &"pajama_5": "pajama:5", &"pajama_6": "pajama:6",
+	&"undo": "icon:undo", &"restart": "icon:restart", &"hint_lantern": "icon:hint_lantern",
+	&"fit_zoom": "icon:fit_zoom", &"camera": "icon:camera", &"gift": "icon:gift",
+	&"golden_shard": "icon:golden_shard", &"close_x": "icon:close_x", &"moon": "icon:moon",
+	&"pajama": "icon:pajama", &"quests": "icon:quests",
+	&"diff_easy": "icon:diff_easy", &"diff_medium": "icon:diff_medium", &"diff_hard": "icon:diff_hard",
+	&"quest_big_bed": "icon:quest_big_bed", &"quest_blanket": "icon:quest_blanket",
+	&"quest_buy_item": "icon:quest_buy_item", &"quest_hintless": "icon:quest_hintless",
+	&"quest_peak": "icon:quest_peak", &"quest_pet_cat": "icon:quest_pet_cat", &"quest_speed": "icon:quest_speed",
+	&"sec_accessibility": "icon:sec_accessibility", &"sec_assists": "icon:sec_assists",
+	&"sec_audio": "icon:sec_audio", &"sec_controls": "icon:sec_controls",
+	&"sec_language": "icon:sec_language", &"sec_theme": "icon:sec_theme",
+	&"slot_cat_bed": "icon:slot_cat_bed", &"slot_curtain": "icon:slot_curtain", &"slot_lamp": "icon:slot_lamp",
+	&"slot_painting": "icon:slot_painting", &"slot_plant": "icon:slot_plant", &"slot_rug": "icon:slot_rug",
+	&"slot_scratcher": "icon:slot_scratcher", &"slot_shelf": "icon:slot_shelf", &"slot_sofa": "icon:slot_sofa",
+	&"slot_toy": "icon:slot_toy",
+	&"chest_closed": "kit:chest_closed", &"chest_open": "kit:chest_open", &"doorway": "kit:doorway",
+	&"notif_dot": "kit:notif_dot",
+	&"fish": "vfx:fish_md", &"gold_star": "vfx:gold_star", &"star_glow": "vfx:star_glow_1",
+	&"golden_ring": "vfx:golden_ring", &"lamp_halo": "vfx:lamp_halo", &"medallion": "vfx:medallion_pamuk",
+	&"zzz": "vfx:zzz_1",
+}
+
+## Art pack ids without their own vector glyph -> the vector glyph drawn when the picture is missing.
+const VECTOR_FALLBACK: Dictionary[StringName, StringName] = {
+	&"undo": &"back", &"restart": &"back", &"hint_lantern": &"bulb", &"fit_zoom": &"loupe",
+	&"camera": &"eye", &"gift": &"chest", &"golden_shard": &"sparkle", &"close_x": &"close",
+	&"moon": &"moon_star", &"pajama": &"pajama_1", &"quests": &"quest",
+	&"diff_easy": &"paw", &"diff_medium": &"star", &"diff_hard": &"moon_star",
+	&"quest_big_bed": &"house", &"quest_blanket": &"pajama_4", &"quest_buy_item": &"house",
+	&"quest_hintless": &"bulb", &"quest_peak": &"star", &"quest_pet_cat": &"heart", &"quest_speed": &"clock",
+	&"sec_accessibility": &"eye", &"sec_assists": &"bulb", &"sec_audio": &"speaker", &"sec_controls": &"paw",
+	&"sec_language": &"globe", &"sec_theme": &"moon_star",
+	&"slot_cat_bed": &"house", &"slot_curtain": &"house", &"slot_lamp": &"bulb", &"slot_painting": &"album",
+	&"slot_plant": &"zen", &"slot_rug": &"house", &"slot_scratcher": &"paw", &"slot_shelf": &"album",
+	&"slot_sofa": &"house", &"slot_toy": &"heart",
+	&"chest_closed": &"chest", &"chest_open": &"chest", &"doorway": &"house", &"notif_dot": &"heart",
+	&"fish": &"heart", &"gold_star": &"star", &"star_glow": &"star", &"golden_ring": &"sparkle",
+	&"lamp_halo": &"sparkle", &"medallion": &"paw", &"zzz": &"moon_star",
+}
+
+## Downscaled copies are made at these pixel sizes so small icons stay smooth (pack pictures have no mipmaps).
+const _SIZE_BUCKETS: Array[int] = [24, 32, 48, 64, 96, 128, 192]
+## Device pixels per logical pixel assumed when picking a bucket (720 px logical on ~1080 px phones).
+const _DENSITY: float = 1.5
+
+static var _picture_cache: Dictionary[StringName, Texture2D] = {}
+static var _missing: Dictionary[StringName, bool] = {}
 
 
 ## Returns true when id is a supported icon identifier in IDS.
@@ -18,13 +92,77 @@ static func has(id: StringName) -> bool:
 	return IDS.has(id)
 
 
-## Draws the vector icon identified by id centred inside rect using primary, secondary and ink colours.
+## Returns the full-size art pack picture for id, or null when the id has none or the file is missing.
+static func picture(id: StringName) -> Texture2D:
+	if _picture_cache.has(id):
+		return _picture_cache[id]
+	if _missing.has(id) or not PICTURES.has(id):
+		return null
+	var spec: String = PICTURES[id]
+	var sep: int = spec.find(":")
+	var kind: String = spec.substr(0, sep)
+	var file: String = spec.substr(sep + 1)
+	var tex: Texture2D = null
+	match kind:
+		"icon":
+			tex = ArtAssets.icon(file)
+		"kit":
+			tex = ArtAssets.kit(file)
+		"vfx":
+			tex = ArtAssets.vfx(file)
+		"board":
+			tex = ArtAssets.board_tex(file)
+		"pajama":
+			tex = ArtAssets.pajama_stage(int(file))
+	if tex == null:
+		_missing[id] = true
+		return null
+	_picture_cache[id] = tex
+	return tex
+
+
+## Returns true when id has an art pack picture on disk.
+static func has_picture(id: StringName) -> bool:
+	return picture(id) != null
+
+
+## Returns the picture for id downscaled to suit a rect of `logical_px` (cached per size bucket).
+static func picture_for_size(id: StringName, logical_px: float) -> Texture2D:
+	var tex: Texture2D = picture(id)
+	if tex == null:
+		return null
+	var full: int = int(maxf(tex.get_width(), tex.get_height()))
+	var want: float = logical_px * _DENSITY
+	for b: int in _SIZE_BUCKETS:
+		if float(b) >= want:
+			if b >= full:
+				return tex
+			return ArtAssets.sized_texture(tex, b)
+	return tex
+
+
+## Draws the icon identified by id centred inside rect: the art pack picture (keeping its aspect,
+## alpha from primary.a) when there is one, else the vector glyph in primary, secondary and ink.
 static func draw(ci: CanvasItem, id: StringName, rect: Rect2, primary: Color, secondary: Color, ink: Color) -> void:
 	if ci == null or rect.size.x <= 1.0 or rect.size.y <= 1.0:
 		return
+	var one_colour: bool = primary.is_equal_approx(secondary) and primary.is_equal_approx(ink)
+	if not one_colour:
+		var tex: Texture2D = picture_for_size(id, minf(rect.size.x, rect.size.y))
+		if tex != null:
+			ArtAssets.draw_contain(ci, tex, rect, Color(1.0, 1.0, 1.0, primary.a))
+			return
+	draw_vector(ci, id, rect, primary, secondary, ink)
+
+
+## Draws the code-drawn vector glyph for id (art pack ids map to their nearest vector glyph).
+static func draw_vector(ci: CanvasItem, id: StringName, rect: Rect2, primary: Color, secondary: Color, ink: Color) -> void:
+	if ci == null or rect.size.x <= 1.0 or rect.size.y <= 1.0:
+		return
+	var vid: StringName = VECTOR_FALLBACK.get(id, id) as StringName
 	var s: float = minf(rect.size.x, rect.size.y)
 	var c: Vector2 = rect.get_center()
-	match id:
+	match vid:
 		&"back":
 			_draw_back(ci, c, s, ink)
 		&"close":

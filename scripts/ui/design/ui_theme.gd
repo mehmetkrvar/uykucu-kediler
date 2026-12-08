@@ -1,14 +1,25 @@
 class_name UiTheme
 extends RefCounted
 
-## Redesign Stage 1: Cached StyleBoxFlat builders, tactile pillow button styling, press-scale
-## feedback, slider/scrollbar themes, and screen backdrop wiring.
-## Repeated calls allocate zero new StyleBoxFlat or ImageTexture resources for the same state.
+## Cached StyleBoxFlat builders in the art pack UI kit look (assets/art/ui/kit): flat pack-colour
+## pills and cards with a bold ink outline and a hard pale drop band underneath (pressed sinks onto it),
+## tactile press-scale feedback, the paw slider grabber picture, scrollbar themes and screen backdrop.
+## Buttons and cards stay StyleBoxFlat: the kit's capsule pictures would need 9-slice margins of half
+## their height and turn soft when upscaled on phones, so flat boxes in the sampled kit colours are
+## crisper at every size and also work at night. Repeated calls allocate nothing new for the same state.
 
 const _PaletteScript = preload("res://scripts/autoload/palette.gd")
 
 const _CORNER_DETAIL: int = 12
 const _SLIDER_KNOB_SIZE: int = 28
+## Paw grabber picture size (kit slider_grabber_paw), large enough to read as the pack's big knob.
+const SLIDER_GRABBER_PX: int = 44
+## Kit outline width (the pack pills carry a ~3 px espresso line at 100 px height).
+const OUTLINE_W: int = 3
+const OUTLINE_W_HC: int = 4
+## Hard drop band under buttons and cards (kit: pale tan in day, deep indigo at night).
+const DROP_Y: float = 6.0
+const DROP_Y_PRESSED: float = 2.0
 const _META_VARIANT: StringName = &"ui_variant"
 const _META_PRESS_FEEL: StringName = &"_ui_press_feel"
 const _META_PRESS_TWEEN: StringName = &"_ui_press_tween"
@@ -20,6 +31,7 @@ enum Variant {
 	CHIP_IDLE,
 	CHIP_ACTIVE,
 	DANGER_GHOST,
+	CIRCLE,
 }
 
 static var _button_cache: Dictionary[String, StyleBoxFlat] = {}
@@ -66,7 +78,9 @@ static func apply_button(
 	var night: bool = UiTokens.is_night()
 	var txt: Color = _variant_text_color(variant, night)
 	var pressed_txt: Color = txt.darkened(0.08)
-	var disabled_txt: Color = Color(txt.r, txt.g, txt.b, 0.50)
+	# Muted label on the washed-out kit pill: readable on every variant, day and night.
+	var muted: Color = UiTokens.color("text_muted")
+	var disabled_txt: Color = Color(muted.r, muted.g, muted.b, 0.85)
 
 	btn.add_theme_color_override(&"font_color", txt)
 	btn.add_theme_color_override(&"font_hover_color", txt)
@@ -75,12 +89,13 @@ static func apply_button(
 	btn.add_theme_color_override(&"font_focus_color", txt)
 	btn.add_theme_color_override(&"font_disabled_color", disabled_txt)
 
-	btn.add_theme_color_override(&"icon_normal_color", txt)
-	btn.add_theme_color_override(&"icon_hover_color", txt)
-	btn.add_theme_color_override(&"icon_pressed_color", pressed_txt)
-	btn.add_theme_color_override(&"icon_hover_pressed_color", pressed_txt)
-	btn.add_theme_color_override(&"icon_focus_color", txt)
-	btn.add_theme_color_override(&"icon_disabled_color", disabled_txt)
+	# Button icons are full-colour pack pictures: never tint them with the text colour.
+	btn.add_theme_color_override(&"icon_normal_color", Color.WHITE)
+	btn.add_theme_color_override(&"icon_hover_color", Color.WHITE)
+	btn.add_theme_color_override(&"icon_pressed_color", Color(0.94, 0.94, 0.94, 1.0))
+	btn.add_theme_color_override(&"icon_hover_pressed_color", Color(0.94, 0.94, 0.94, 1.0))
+	btn.add_theme_color_override(&"icon_focus_color", Color.WHITE)
+	btn.add_theme_color_override(&"icon_disabled_color", Color(1.0, 1.0, 1.0, 0.45))
 
 	var target_h: float = float(UiTokens.BTN_H)
 	if variant == Variant.PRIMARY:
@@ -89,6 +104,8 @@ static func apply_button(
 		target_h = float(UiTokens.CHIP_H)
 	if btn.custom_minimum_size.y < target_h:
 		btn.custom_minimum_size = Vector2(btn.custom_minimum_size.x, target_h)
+	if variant == Variant.CIRCLE and btn.custom_minimum_size.x < btn.custom_minimum_size.y:
+		btn.custom_minimum_size = Vector2(btn.custom_minimum_size.y, btn.custom_minimum_size.y)
 
 	attach_press_feel(btn)
 	btn.set_meta(_META_VARIANT, variant)
@@ -145,13 +162,14 @@ static func attach_press_feel(btn: BaseButton) -> void:
 	btn.mouse_exited.connect(_on_press_up.bind(btn))
 
 
-## Applies a cached code-drawn 28x28 knob ImageTexture and 12 px rounded track to a Slider.
+## Applies the kit slider look: the paw grabber picture (cached ImageTexture, SLIDER_GRABBER_PX; a
+## code-drawn 28x28 knob when the picture is missing), a cream ink-outlined pill track and a peach fill.
 static func apply_slider(slider: Slider) -> void:
 	if slider == null:
 		return
 	var night: bool = UiTokens.is_night()
 	var hc: bool = UiTokens.high_contrast()
-	var knob: ImageTexture = _slider_knob_texture(night, hc)
+	var knob: ImageTexture = _slider_grabber_texture(night, hc)
 	slider.add_theme_icon_override(&"grabber", knob)
 	slider.add_theme_icon_override(&"grabber_highlight", knob)
 	slider.add_theme_icon_override(&"grabber_disabled", knob)
@@ -234,27 +252,24 @@ static func _normalize_card_kind(kind: StringName) -> StringName:
 static func _variant_fill(variant: int, night: bool) -> Color:
 	match variant:
 		Variant.PRIMARY:
-			return UiTokens.color("positive")
+			return UiTokens.color("primary")
 		Variant.ACCENT:
 			return UiTokens.color("accent")
-		Variant.SECONDARY, Variant.DANGER_GHOST:
+		Variant.SECONDARY, Variant.DANGER_GHOST, Variant.CIRCLE:
 			return UiTokens.color("surface")
 		Variant.CHIP_IDLE:
 			return UiTokens.color("surface_alt")
 		Variant.CHIP_ACTIVE:
-			var surface: Color = UiTokens.color("surface")
-			if night:
-				# Night: a warm honey tint (mint looked grey on the indigo cards); the lamp border marks it too.
-				return surface.lerp(UiTokens.color("accent"), 0.34)
-			return surface.lerp(_blanket_color(1), 0.45)
+			# Selected chips wear the kit's peach pill (dusky peach at night).
+			return UiTokens.color("primary") if night else UiTokens.color("primary").lerp(UiTokens.color("surface"), 0.12)
 		_:
 			return UiTokens.color("surface")
 
 
 static func _variant_text_color(variant: int, night: bool) -> Color:
 	match variant:
-		Variant.PRIMARY:
-			return UiTokens.color("on_positive")
+		Variant.PRIMARY, Variant.CHIP_ACTIVE:
+			return UiTokens.color("on_primary")
 		Variant.ACCENT:
 			if night:
 				var day_colors: Dictionary[String, Color] = _PaletteScript.DAY
@@ -266,9 +281,25 @@ static func _variant_text_color(variant: int, night: bool) -> Color:
 			return UiTokens.color("text")
 
 
+## Kit outline colour: espresso ink by day, deep indigo ink at night; high contrast keeps the darkest
+## line by day and switches to the light border_strong rim at night so it reads on indigo.
+static func _outline_color(night: bool, hc: bool) -> Color:
+	if hc and night:
+		return UiTokens.color("border_strong")
+	return UiTokens.color("ink")
+
+
+static func _variant_radius(variant: int) -> int:
+	match variant:
+		Variant.PRIMARY, Variant.ACCENT, Variant.CHIP_IDLE, Variant.CHIP_ACTIVE, Variant.CIRCLE:
+			return UiTokens.R_PILL
+		_:
+			return UiTokens.R_LG
+
+
 static func _build_button_box(variant: int, state: StringName, night: bool, hc: bool) -> StyleBoxFlat:
 	var is_chip: bool = variant == Variant.CHIP_IDLE or variant == Variant.CHIP_ACTIVE
-	var radius: int = UiTokens.R_SM if is_chip else UiTokens.R_LG
+	var radius: int = _variant_radius(variant)
 
 	if state == &"focus":
 		var focus_box: StyleBoxFlat = StyleBoxFlat.new()
@@ -286,133 +317,132 @@ static func _build_button_box(variant: int, state: StringName, night: bool, hc: 
 		return focus_box
 
 	var fill: Color = _variant_fill(variant, night)
-	var side_w: int = 3 if hc else 2
-	var lip_dark: float = 0.26 if night else 0.18
-	var border_col: Color
-	if variant == Variant.DANGER_GHOST:
-		border_col = UiTokens.color("warning")
-	elif variant == Variant.CHIP_ACTIVE and night:
-		border_col = UiTokens.color("lamp")
-	elif hc or variant == Variant.CHIP_ACTIVE:
-		border_col = UiTokens.color("border_strong")
-	else:
-		border_col = fill.darkened(lip_dark)
+	var line_w: int = OUTLINE_W_HC if hc else OUTLINE_W
+	var border_col: Color = _outline_color(night, hc)
+	if variant == Variant.DANGER_GHOST and not hc:
+		border_col = UiTokens.color("warning").darkened(0.18)
 
-	var shadow_col: Color = UiTokens.color("shadow")
-	var margin_x: float = 12.0 if is_chip else 24.0
+	var drop_col: Color = UiTokens.color("drop")
+	var margin_x: float = 14.0 if is_chip else 24.0
 	var margin_top: float = 8.0 if is_chip else 14.0
-	var margin_bottom: float = 12.0 if is_chip else 18.0
+	var margin_bottom: float = 10.0 if is_chip else 16.0
+	if variant == Variant.CIRCLE:
+		margin_x = 8.0
+		margin_top = 8.0
+		margin_bottom = 10.0
 
 	var box: StyleBoxFlat = StyleBoxFlat.new()
 	_set_radius(box, radius)
 	box.corner_detail = _CORNER_DETAIL
 	box.anti_aliasing = true
 	box.anti_aliasing_size = 1.0
+	_set_borders(box, line_w, line_w, line_w, line_w)
+	box.border_color = border_col
 
 	match state:
 		&"hover":
-			box.bg_color = fill.lightened(0.04)
-			_set_borders(box, side_w, side_w, side_w, 6)
-			box.border_color = border_col
-			box.shadow_color = shadow_col
-			box.shadow_size = 12
-			box.shadow_offset = Vector2(0.0, 6.0)
+			box.bg_color = fill.lightened(0.05)
+			_set_drop(box, drop_col, DROP_Y + 1.0)
 			_set_margins(box, margin_x, margin_top, margin_x, margin_bottom)
 		&"pressed":
-			box.bg_color = fill.darkened(0.08)
-			_set_borders(box, side_w, side_w, side_w, side_w)
-			box.border_color = border_col
-			box.shadow_color = shadow_col
-			box.shadow_size = 2
-			box.shadow_offset = Vector2(0.0, 1.0)
+			# Kit pressed pill: sits down on its drop band, label sinks with it.
+			box.bg_color = fill.darkened(0.07)
+			_set_drop(box, drop_col, DROP_Y_PRESSED)
 			_set_margins(box, margin_x, margin_top + 3.0, margin_x, maxf(2.0, margin_bottom - 3.0))
 		&"disabled":
-			var dis_fill: Color = fill.lerp(UiTokens.color("surface_alt"), 0.45)
+			# Kit disabled pill: washed-out fill and a faded outline, no drop.
+			var dis_fill: Color = fill.lerp(UiTokens.color("surface_alt"), 0.55)
 			dis_fill.a = 0.62
 			box.bg_color = dis_fill
-			_set_borders(box, side_w, side_w, side_w, side_w)
-			box.border_color = Color(border_col.r, border_col.g, border_col.b, 0.55)
-			box.shadow_color = Color(shadow_col.r, shadow_col.g, shadow_col.b, 0.0)
+			var faded: Color = border_col.lerp(UiTokens.color("border"), 0.6)
+			box.border_color = Color(faded.r, faded.g, faded.b, 0.70)
+			box.shadow_color = Color(drop_col.r, drop_col.g, drop_col.b, 0.0)
 			box.shadow_size = 0
 			box.shadow_offset = Vector2.ZERO
 			_set_margins(box, margin_x, margin_top, margin_x, margin_bottom)
 		_:
 			box.bg_color = fill
-			_set_borders(box, side_w, side_w, side_w, 6)
-			box.border_color = border_col
-			box.shadow_color = shadow_col
-			box.shadow_size = 10
-			box.shadow_offset = Vector2(0.0, 5.0)
+			_set_drop(box, drop_col, DROP_Y)
 			_set_margins(box, margin_x, margin_top, margin_x, margin_bottom)
 	return box
 
 
 static func _build_card_box(kind: StringName, hc: bool) -> StyleBoxFlat:
+	var night: bool = UiTokens.is_night()
 	var box: StyleBoxFlat = StyleBoxFlat.new()
 	box.corner_detail = _CORNER_DETAIL
 	box.anti_aliasing = true
 	box.anti_aliasing_size = 1.0
 
-	var side_w: int = 3 if hc else 2
-	var border_col: Color = UiTokens.color("border_strong") if hc else UiTokens.color("border")
-	var shadow_col: Color = UiTokens.color("shadow")
+	var line_w: int = OUTLINE_W_HC if hc else OUTLINE_W
+	var ink: Color = _outline_color(night, hc)
+	var drop_col: Color = UiTokens.color("drop")
+	box.bg_color = UiTokens.color("surface")
+	_set_borders(box, line_w, line_w, line_w, line_w)
+	box.border_color = ink
 
 	match kind:
 		&"hero":
-			box.bg_color = UiTokens.color("surface")
 			_set_radius(box, UiTokens.R_XL)
-			_set_borders(box, side_w, side_w, side_w, 4)
-			box.border_color = border_col
-			box.shadow_color = shadow_col
-			box.shadow_size = 14
-			box.shadow_offset = Vector2(0.0, 6.0)
+			_set_drop(box, drop_col, DROP_Y + 2.0)
 			_set_margins(box, 24.0, 22.0, 24.0, 22.0)
 		&"inset":
+			# Inner well inside a card: soft tinted fill, thin warm line, no drop.
 			box.bg_color = UiTokens.color("surface_alt")
 			_set_radius(box, UiTokens.R_MD)
-			_set_borders(box, side_w, side_w, side_w, side_w)
-			box.border_color = border_col
-			box.shadow_color = Color(shadow_col.r, shadow_col.g, shadow_col.b, 0.0)
+			var inset_w: int = 3 if hc else 2
+			_set_borders(box, inset_w, inset_w, inset_w, inset_w)
+			box.border_color = ink if hc else UiTokens.color("border_strong").lerp(ink, 0.25)
+			box.shadow_color = Color(drop_col.r, drop_col.g, drop_col.b, 0.0)
 			box.shadow_size = 0
 			box.shadow_offset = Vector2.ZERO
 			_set_margins(box, 16.0, 14.0, 16.0, 14.0)
 		&"pill":
-			box.bg_color = UiTokens.color("surface")
 			_set_radius(box, UiTokens.R_PILL)
-			_set_borders(box, side_w, side_w, side_w, 3)
-			box.border_color = border_col
-			box.shadow_color = shadow_col
-			box.shadow_size = 6
-			box.shadow_offset = Vector2(0.0, 3.0)
+			_set_drop(box, drop_col, DROP_Y - 2.0)
 			_set_margins(box, 18.0, 8.0, 18.0, 8.0)
 		&"popup":
-			box.bg_color = UiTokens.color("surface")
 			_set_radius(box, UiTokens.R_XL)
-			_set_borders(box, side_w, side_w, side_w, 4)
-			box.border_color = UiTokens.color("border_strong")
-			box.shadow_color = shadow_col
-			box.shadow_size = 22
-			box.shadow_offset = Vector2(0.0, 10.0)
+			_set_drop(box, drop_col, DROP_Y + 4.0)
 			_set_margins(box, 28.0, 26.0, 28.0, 26.0)
 		&"toast":
-			box.bg_color = UiTokens.color("surface")
 			_set_radius(box, UiTokens.R_PILL)
-			_set_borders(box, side_w, side_w, side_w, 3)
-			box.border_color = UiTokens.color("border_strong")
-			box.shadow_color = shadow_col
-			box.shadow_size = 12
-			box.shadow_offset = Vector2(0.0, 5.0)
+			_set_drop(box, drop_col, DROP_Y - 2.0)
 			_set_margins(box, 24.0, 12.0, 24.0, 12.0)
 		_:
-			box.bg_color = UiTokens.color("surface")
 			_set_radius(box, UiTokens.R_LG)
-			_set_borders(box, side_w, side_w, side_w, 3)
-			box.border_color = border_col
-			box.shadow_color = shadow_col
-			box.shadow_size = 10
-			box.shadow_offset = Vector2(0.0, 4.0)
+			_set_drop(box, drop_col, DROP_Y)
 			_set_margins(box, 20.0, 18.0, 20.0, 18.0)
 	return box
+
+
+## Hard kit drop band: an opaque 1 px-feathered shadow pushed straight down under the shape.
+static func _set_drop(box: StyleBoxFlat, drop_col: Color, offset_y: float) -> void:
+	box.shadow_color = drop_col
+	box.shadow_size = 1
+	box.shadow_offset = Vector2(0.0, offset_y)
+
+
+## Paw grabber picture from the kit, downscaled once and cached (falls back to the code-drawn knob).
+static func _slider_grabber_texture(night: bool, hc: bool) -> ImageTexture:
+	var key: int = 100 + (1 if night else 0) * 2 + (1 if hc else 0)
+	if _slider_knob_cache.has(key):
+		return _slider_knob_cache[key]
+	var raw: Texture2D = ArtAssets.kit("slider_grabber_paw")
+	var out: ImageTexture = null
+	if raw != null:
+		var img: Image = raw.get_image()
+		if img != null and not img.is_empty():
+			img = img.duplicate() as Image
+			if img.is_compressed():
+				img.decompress()
+			img.convert(Image.FORMAT_RGBA8)
+			img.resize(SLIDER_GRABBER_PX, SLIDER_GRABBER_PX, Image.INTERPOLATE_LANCZOS)
+			out = ImageTexture.create_from_image(img)
+	if out == null:
+		out = _slider_knob_texture(night, hc)
+	_slider_knob_cache[key] = out
+	return out
 
 
 static func _slider_knob_texture(night: bool, hc: bool) -> ImageTexture:
@@ -469,23 +499,24 @@ static func _slider_stylebox(part: StringName, night: bool, hc: bool) -> StyleBo
 	if _slider_box_cache.has(key):
 		return _slider_box_cache[key]
 
+	# Kit slider: a thick cream pill track with the ink outline, filled in peach up to the paw.
 	var box: StyleBoxFlat = StyleBoxFlat.new()
-	_set_radius(box, 6)
+	_set_radius(box, UiTokens.R_PILL)
 	box.corner_detail = 8
 	box.anti_aliasing = true
 	box.anti_aliasing_size = 1.0
-	_set_margins(box, 6.0, 6.0, 6.0, 6.0)
+	_set_margins(box, 9.0, 9.0, 9.0, 9.0)
+	var bw: int = 3 if hc else 2
+	_set_borders(box, bw, bw, bw, bw)
+	box.border_color = _outline_color(night, hc)
 
 	match part:
 		&"fill":
-			box.bg_color = UiTokens.color("positive")
+			box.bg_color = UiTokens.color("primary")
 		&"fill_hi":
-			box.bg_color = UiTokens.color("positive").lightened(0.08)
+			box.bg_color = UiTokens.color("primary").lightened(0.08)
 		_:
-			box.bg_color = UiTokens.color("surface_alt")
-			var bw: int = 2 if hc else 1
-			_set_borders(box, bw, bw, bw, bw)
-			box.border_color = UiTokens.color("border_strong") if hc else UiTokens.color("border")
+			box.bg_color = UiTokens.color("surface_alt") if night else UiTokens.color("surface")
 
 	_slider_box_cache[key] = box
 	return box
@@ -558,20 +589,6 @@ static func _kill_press_tween(btn: BaseButton) -> void:
 	if existing != null and existing.is_valid():
 		existing.kill()
 	btn.remove_meta(_META_PRESS_TWEEN)
-
-
-static func _blanket_color(index: int) -> Color:
-	var loop: MainLoop = Engine.get_main_loop()
-	if loop is SceneTree:
-		var tree: SceneTree = loop as SceneTree
-		if tree.root != null:
-			var pal: Node = tree.root.get_node_or_null(^"Palette")
-			if pal != null and pal.has_method("blanket_color"):
-				return pal.call("blanket_color", index) as Color
-	var blankets: Array[Color] = _PaletteScript.BLANKETS
-	if blankets.is_empty():
-		return Color.WHITE
-	return blankets[posmod(index, blankets.size())]
 
 
 static func _set_radius(box: StyleBoxFlat, radius: int) -> void:

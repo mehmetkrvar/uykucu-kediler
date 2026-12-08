@@ -43,6 +43,7 @@ var _dim: ColorRect = null
 var _card: _Face = null
 var _front: VBoxContainer = null
 var _cat_holder: Control = null
+var _portrait: _PortraitView = null
 var _tween: Tween = null
 var _is_open: bool = false
 var _closing: bool = false
@@ -68,6 +69,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_kill_tween()
+	if _portrait != null:
+		_portrait.set_active(false)
 	var palette_node: Node = _get_palette()
 	if palette_node != null and palette_node.has_signal("theme_changed"):
 		if palette_node.is_connected("theme_changed", _on_theme_changed):
@@ -188,6 +191,8 @@ func _finish_close() -> void:
 	_closing = false
 	visible = false
 	modulate.a = 1.0
+	if _portrait != null:
+		_portrait.set_active(false)
 	if _dim != null:
 		_dim.modulate.a = 1.0
 	if _card != null:
@@ -245,6 +250,8 @@ func _show_face(face: bool) -> void:
 		_card.queue_redraw()
 	if _front != null:
 		_front.visible = face
+	if _portrait != null:
+		_portrait.set_active(face and _is_open and not _closing and _portrait.visible, _reduce_motion())
 
 
 func _ensure_ui() -> void:
@@ -259,6 +266,7 @@ func _ensure_ui() -> void:
 	_card = _Face.new()
 	_card.name = "Card"
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card.load_art()
 	add_child(_card)
 
 	_front = VBoxContainer.new()
@@ -289,6 +297,13 @@ func _ensure_ui() -> void:
 	cat_view.setup(c)
 	cat_view.set_state(CatViewScript.State.SLEEPING)
 	_cat_holder.add_child(cat_view)
+
+	_portrait = _PortraitView.new()
+	_portrait.name = "AlbumPortrait"
+	_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_portrait.visible = false
+	_portrait.load_art()
+	_cat_holder.add_child(_portrait)
 
 	rarity_label = Label.new()
 	rarity_label.name = "RarityLabel"
@@ -346,21 +361,29 @@ func _layout_cat() -> void:
 		side = 220.0
 	cat_view.size = Vector2(side, side)
 	cat_view.position = Vector2((hs.x - side) * 0.5, maxf(hs.y - side, 0.0) * 0.5)
+	if _portrait != null:
+		var pw: float = maxf(hs.x, side)
+		var ph: float = maxf(hs.y, side)
+		_portrait.position = Vector2.ZERO
+		_portrait.size = Vector2(pw, ph)
+		_portrait.queue_redraw()
 
 
 func _refresh_texts() -> void:
 	if name_label == null:
 		return
+	var is_legendary: bool = false
 	if not cat_id.is_empty() and CatCatalogScript.has_cat(cat_id):
 		var entry: Dictionary = CatCatalogScript.get_cat(cat_id)
 		name_label.text = tr(str(entry["name_key"]))
 		if rarity_label != null:
 			rarity_label.text = tr(CatCatalogScript.rarity_key(int(entry["rarity"])))
 			rarity_label.visible = true
+		is_legendary = int(entry["rarity"]) == CatCatalogScript.Rarity.LEGENDARY
 		if cat_view != null:
 			cat_view.signature_room = -1
 			cat_view.custom_look = CatCatalogScript.look(cat_id, false)
-			cat_view.golden_aura = int(entry["rarity"]) == CatCatalogScript.Rarity.LEGENDARY
+			cat_view.golden_aura = is_legendary
 	else:
 		name_label.text = tr(SignatureCatsScript.name_key(room_index))
 		if rarity_label != null:
@@ -369,8 +392,26 @@ func _refresh_texts() -> void:
 			cat_view.custom_look = {}
 			cat_view.golden_aura = false
 			cat_view.signature_room = room_index
+	_sync_portrait(is_legendary)
 	line_label.text = tr("SIG_NEW_FRIEND")
 	close_button.text = tr("CLOSE")
+
+
+func _sync_portrait(is_legendary: bool) -> void:
+	if _portrait == null or cat_view == null:
+		return
+	var album_id: String = cat_id if not cat_id.is_empty() else CatCatalogScript.rare_id_for_room(room_index)
+	var portrait_tex: Texture2D = ArtAssets.album_cat(album_id) if not album_id.is_empty() else null
+	if portrait_tex != null:
+		var sleeping: bool = cat_view.state == CatViewScript.State.SLEEPING
+		_portrait.configure(portrait_tex, sleeping, is_legendary)
+		_portrait.visible = true
+		cat_view.visible = false
+		_portrait.set_active(_face_shown and _is_open and not _closing, _reduce_motion())
+	else:
+		_portrait.set_active(false, _reduce_motion())
+		_portrait.visible = false
+		cat_view.visible = true
 
 
 func _apply_palette() -> void:
@@ -395,7 +436,11 @@ func _apply_palette() -> void:
 	_card.back_ink = _palette_blanket_color(2).lightened(0.35)
 	_card.star = lamp_col
 	_card.shadow = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
+	_card.is_night = is_night
+	_card.sync_styleboxes()
 	_card.queue_redraw()
+	if _portrait != null:
+		_portrait.apply_theme(is_night, text_col, lamp_col)
 
 	if rarity_label != null:
 		rarity_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.72))
@@ -509,12 +554,131 @@ func _palette_blanket_color(index: int) -> Color:
 	return PaletteScript.BLANKETS[posmod(index, PaletteScript.BLANKETS.size())]
 
 
+## Painted album cat portrait with gentle bottom-center breathing and drifting Zzz sprites when asleep.
+class _PortraitView:
+	extends Control
+
+	const BREATH_PERIOD: float = 3.2
+
+	var _tex: Texture2D = null
+	var _zzz_1: Texture2D = null
+	var _zzz_2: Texture2D = null
+	var _halo_tex: Texture2D = null
+	var _sleeping: bool = true
+	var _golden: bool = false
+	var _active: bool = false
+	var _reduce_motion: bool = false
+	var _is_night: bool = false
+	var _ink: Color = Color("#4A3B32")
+	var _lamp: Color = Color("#FFD98E")
+	var _time: float = 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_process(false)
+
+	func load_art() -> void:
+		_zzz_1 = ArtAssets.vfx("zzz_1")
+		_zzz_2 = ArtAssets.vfx("zzz_2")
+		_halo_tex = ArtAssets.vfx("lamp_halo")
+
+	func configure(tex: Texture2D, sleeping: bool, golden: bool) -> void:
+		_tex = tex
+		_sleeping = sleeping
+		_golden = golden
+		queue_redraw()
+
+	func apply_theme(night: bool, ink_col: Color, lamp_col: Color) -> void:
+		_is_night = night
+		_ink = ink_col
+		_lamp = lamp_col
+		queue_redraw()
+
+	func set_active(on: bool, reduced: bool = false) -> void:
+		_active = on
+		_reduce_motion = reduced
+		if not on:
+			_time = 0.0
+		set_process(_active and not _reduce_motion and _tex != null)
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if not _active or _reduce_motion or not visible:
+			set_process(false)
+			return
+		_time += maxf(delta, 0.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		if _tex == null or size.x < 16.0 or size.y < 16.0:
+			return
+		var pad_top: float = 12.0
+		var pad_bot: float = 6.0
+		var avail_h: float = maxf(size.y - pad_top - pad_bot, 40.0)
+		var avail_w: float = maxf(size.x - 16.0, 40.0)
+		var side: float = minf(avail_w, avail_h)
+		var base_rect: Rect2 = Rect2(
+			Vector2((size.x - side) * 0.5, pad_top + (avail_h - side) * 0.5),
+			Vector2(side, side)
+		)
+		var center: Vector2 = base_rect.get_center()
+
+		if _golden:
+			var glow_r: float = side * 0.64
+			var pulse: float = (1.0 + 0.06 * sin(_time * 2.2)) if (_active and not _reduce_motion) else 1.0
+			if _halo_tex != null:
+				var hr: float = glow_r * pulse
+				ArtAssets.draw_contain(
+					self,
+					_halo_tex,
+					Rect2(center - Vector2(hr, hr), Vector2(hr * 2.0, hr * 2.0)),
+					Color(1.0, 0.92, 0.62, 0.55 if _is_night else 0.45)
+				)
+			else:
+				draw_circle(center, glow_r * 0.85 * pulse, Color(_lamp.r, _lamp.g, _lamp.b, 0.24))
+
+		# Soft drop shadow under the portrait card.
+		var sh_col: Color = Color(0.04, 0.02, 0.10, 0.34) if _is_night else Color(0.29, 0.23, 0.20, 0.16)
+		UiDraw.draw_soft_shadow(self, base_rect.grow(-side * 0.06), side * 0.14, sh_col, Vector2(0.0, 6.0))
+
+		# Gentle bottom-centered breathing scale on the painted portrait.
+		var breath: float = 0.0
+		if _active and not _reduce_motion:
+			breath = sin(_time * (TAU / BREATH_PERIOD))
+		var sx: float = 1.0 - breath * 0.012
+		var sy: float = 1.0 + breath * 0.024
+		var pivot: Vector2 = Vector2(center.x, base_rect.end.y - side * 0.08)
+		var local_rect: Rect2 = Rect2(base_rect.position - pivot, base_rect.size)
+		draw_set_transform(pivot, 0.0, Vector2(sx, sy))
+		ArtAssets.draw_contain(self, _tex, local_rect, Color.WHITE)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Drifting Zzz sprites when the cat is shown asleep.
+		if _sleeping:
+			var origin: Vector2 = Vector2(base_rect.end.x - side * 0.14, base_rect.position.y + side * 0.18)
+			var z_tint: Color = Color(1.0, 0.96, 0.86, 1.0) if _is_night else _ink
+			for k: int in range(2):
+				var t: float = fmod(_time * 0.28 + float(k) * 0.5, 1.0) if (_active and not _reduce_motion) else (0.32 + float(k) * 0.36)
+				var zp: Vector2 = origin + Vector2(side * 0.14 * t + sin(t * TAU) * 4.0, -side * 0.24 * t)
+				var fade: float = sin(t * PI) if (_active and not _reduce_motion) else (0.85 - float(k) * 0.25)
+				var z_tex: Texture2D = _zzz_1 if (k == 0 and _zzz_1 != null) else (_zzz_2 if _zzz_2 != null else _zzz_1)
+				if z_tex != null:
+					var zw: float = side * lerpf(0.18, 0.28, t)
+					var zh: float = zw * 0.68
+					var zr: Rect2 = Rect2(zp - Vector2(zw, zh) * 0.5, Vector2(zw, zh))
+					var mod: Color = Color(1.0, 0.97, 0.90, 0.90 * fade) if _is_night else Color(0.95, 0.86, 0.72, 0.92 * fade)
+					ArtAssets.draw_contain(self, z_tex, zr, mod)
+				else:
+					UiDraw.draw_z(self, zp, side * lerpf(0.06, 0.09, t), Color(z_tint.r, z_tint.g, z_tint.b, 0.70 * fade), 2.2)
+
+
 ## Paper card. Front: cream paper with a soft glow behind the cat and a little star in each top
 ## corner. Back: a lavender blanket pattern with paw prints and a moon, like an album card's back.
 class _Face:
 	extends Control
 
 	var show_back: bool = true
+	var is_night: bool = false
 	var paper: Color = Color("#FFF6EC")
 	var border: Color = Color("#F3E3CC")
 	var ink: Color = Color("#4A3B32")
@@ -523,38 +687,77 @@ class _Face:
 	var star: Color = Color("#FFD98E")
 	var shadow: Color = Color(0.29, 0.23, 0.2, 0.22)
 
+	var _star_tex: Texture2D = null
+	var _glow_tex: Texture2D = null
+	var _shadow_box: StyleBoxFlat = null
+	var _front_box: StyleBoxFlat = null
+	var _back_box: StyleBoxFlat = null
+
+	func load_art() -> void:
+		_star_tex = ArtAssets.vfx("gold_star")
+		_glow_tex = ArtAssets.vfx("lamp_halo")
+		sync_styleboxes()
+
+	func sync_styleboxes() -> void:
+		if _shadow_box == null:
+			_shadow_box = StyleBoxFlat.new()
+			_shadow_box.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+			_shadow_box.shadow_size = 18
+			_shadow_box.shadow_offset = Vector2(0.0, 8.0)
+			_shadow_box.set_corner_radius_all(24)
+		_shadow_box.shadow_color = shadow
+
+		if _front_box == null:
+			_front_box = StyleBoxFlat.new()
+			_front_box.set_corner_radius_all(24)
+			_front_box.corner_detail = 12
+			_front_box.anti_aliasing = true
+			_front_box.set_border_width_all(3)
+		_front_box.bg_color = paper
+		_front_box.border_color = border
+
+		if _back_box == null:
+			_back_box = StyleBoxFlat.new()
+			_back_box.set_corner_radius_all(24)
+			_back_box.corner_detail = 12
+			_back_box.anti_aliasing = true
+			_back_box.set_border_width_all(3)
+		_back_box.bg_color = back_fill
+		_back_box.border_color = border
+
 	func _draw() -> void:
+		if _shadow_box == null:
+			sync_styleboxes()
 		var r: Rect2 = Rect2(Vector2.ZERO, size)
-		var shadow_box: StyleBoxFlat = StyleBoxFlat.new()
-		shadow_box.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-		shadow_box.shadow_color = shadow
-		shadow_box.shadow_size = 18
-		shadow_box.shadow_offset = Vector2(0.0, 8.0)
-		shadow_box.set_corner_radius_all(24)
-		draw_style_box(shadow_box, r)
-		var box: StyleBoxFlat = StyleBoxFlat.new()
-		box.set_corner_radius_all(24)
-		box.corner_detail = 12
-		box.anti_aliasing = true
-		box.set_border_width_all(3)
-		box.border_color = border
+		draw_style_box(_shadow_box, r)
 		if show_back:
-			box.bg_color = back_fill
-			draw_style_box(box, r)
+			draw_style_box(_back_box, r)
 			_draw_back()
 		else:
-			box.bg_color = paper
-			draw_style_box(box, r)
+			draw_style_box(_front_box, r)
 			_draw_front()
 
 	func _draw_front() -> void:
 		var glow_c: Vector2 = Vector2(size.x * 0.5, size.y * 0.30)
 		var glow_r: float = minf(size.x, size.y) * 0.30
-		for i: int in range(4):
-			var f: float = 1.0 - float(i) * 0.22
-			draw_circle(glow_c, glow_r * f, Color(star.r, star.g, star.b, 0.10))
+		if _glow_tex != null:
+			var hr: float = glow_r * 1.15
+			ArtAssets.draw_contain(
+				self,
+				_glow_tex,
+				Rect2(glow_c - Vector2(hr, hr), Vector2(hr * 2.0, hr * 2.0)),
+				Color(1.0, 0.96, 0.84, 0.30 if is_night else 0.38)
+			)
+		else:
+			for i: int in range(4):
+				var f: float = 1.0 - float(i) * 0.22
+				draw_circle(glow_c, glow_r * f, Color(star.r, star.g, star.b, 0.10))
 		for corner: Vector2 in [Vector2(40.0, 40.0), Vector2(size.x - 40.0, 40.0)]:
-			_draw_star(corner, 13.0, star, ink)
+			if _star_tex != null:
+				var sr: Rect2 = Rect2(corner - Vector2(15.0, 15.0), Vector2(30.0, 30.0))
+				ArtAssets.draw_contain(self, _star_tex, sr, Color.WHITE)
+			else:
+				_draw_star(corner, 13.0, star, ink)
 
 	func _draw_back() -> void:
 		var inner: Rect2 = Rect2(Vector2(18.0, 18.0), size - Vector2(36.0, 36.0))

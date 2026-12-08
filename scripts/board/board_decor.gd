@@ -131,6 +131,503 @@ static func draw_obstacle(ci: CanvasItem, style: StringName, r: Rect2, outline: 
 			_obs_stone_lantern(ci, o, s, lw, outline, is_night)
 
 
+# --- Painted art pack (pictures through ArtAssets; callers fall back to the code drawing on false) ----
+
+## How board cells map onto each floor picture (floor_01..09, one per room): Vector3(origin, pitch, count)
+## in picture px. Cell (x, y) shows the square at origin + (x mod count, y mod count) * pitch. Floors with
+## a painted tile grid (living room squares, kitchen checks, attic planks, straw weave, cini tiles) use the
+## measured grid so every cell is one painted tile with the grout on the cell edges; the others (carpet,
+## grass, knit, tatami) repeat the whole seamless picture every 2 cells.
+const _FLOOR_TILES: Array[Vector3] = [
+	Vector3(44.0, 55.0, 3.0),
+	Vector3(36.0, 46.0, 4.0),
+	Vector3(0.0, 128.0, 2.0),
+	Vector3(0.0, 128.0, 2.0),
+	Vector3(31.0, 62.33, 3.0),
+	Vector3(0.0, 128.0, 2.0),
+	Vector3(24.0, 69.67, 3.0),
+	Vector3(59.5, 68.5, 2.0),
+	Vector3(0.0, 128.0, 2.0),
+]
+
+## Quilt scale: picture pixels per board cell. k = cell_size / QUILT_REF_CELL.
+const QUILT_REF_CELL: float = 150.0
+
+## Region of blanket_mystery.png holding the round "?" medallion (drawn on its own, never stretched).
+const MYSTERY_MARK_REGION: Rect2 = Rect2(86.0, 50.0, 76.0, 76.0)
+
+## 9-slice specs for the blanket pictures, measured on the pictures (scripts in the art notes):
+## content = the outer edge of the brown outline (the part that lines up with the blanket rect),
+## margins = corner / border band (l, t, r, b) kept at uniform scale, loops = Vector3i(start, length, seam
+## error x10): columns / rows `start` and `start + length` look alike, so the middle can repeat or skip
+## that span without a visible seam. cut_x = source columns removed before slicing (the "?" medallion).
+const _QUILT_SPECS: Dictionary = {
+	"0": {
+		"content": Rect2(9, 7, 302, 183), "margins": Vector4(40, 38, 40, 50),
+		"loops_x": [Vector3i(215, 12, 21), Vector3i(180, 47, 27), Vector3i(161, 55, 36), Vector3i(145, 84, 61),
+			Vector3i(143, 101, 64), Vector3i(92, 137, 76), Vector3i(76, 168, 58), Vector3i(57, 207, 69),
+			Vector3i(46, 227, 72)],
+		"loops_y": [Vector3i(88, 16, 19), Vector3i(85, 20, 27), Vector3i(80, 31, 28), Vector3i(71, 47, 35),
+			Vector3i(68, 52, 42), Vector3i(63, 64, 41), Vector3i(54, 79, 47), Vector3i(50, 86, 50),
+			Vector3i(42, 97, 47), Vector3i(38, 106, 61)],
+	},
+	"1": {
+		"content": Rect2(9, 7, 302, 184), "margins": Vector4(40, 38, 40, 50),
+		"loops_x": [Vector3i(215, 12, 19), Vector3i(171, 47, 34), Vector3i(160, 55, 34), Vector3i(144, 84, 74),
+			Vector3i(142, 103, 69), Vector3i(112, 135, 72), Vector3i(78, 167, 51), Vector3i(72, 201, 79),
+			Vector3i(46, 227, 73)],
+		"loops_y": [Vector3i(94, 10, 29), Vector3i(78, 20, 43), Vector3i(78, 41, 50), Vector3i(69, 52, 38),
+			Vector3i(65, 64, 50), Vector3i(49, 80, 58), Vector3i(46, 85, 62), Vector3i(39, 106, 55)],
+	},
+	"2": {
+		"content": Rect2(9, 7, 302, 184), "margins": Vector4(40, 38, 40, 50),
+		"loops_x": [Vector3i(190, 11, 26), Vector3i(180, 33, 28), Vector3i(162, 67, 42), Vector3i(148, 80, 71),
+			Vector3i(127, 120, 83), Vector3i(109, 137, 84), Vector3i(75, 169, 66), Vector3i(60, 202, 65),
+			Vector3i(42, 233, 69)],
+		"loops_y": [Vector3i(91, 11, 29), Vector3i(81, 32, 37), Vector3i(72, 47, 37), Vector3i(69, 53, 48),
+			Vector3i(61, 69, 44), Vector3i(51, 83, 50), Vector3i(47, 96, 57), Vector3i(38, 112, 71)],
+	},
+	"3": {
+		"content": Rect2(8, 6, 303, 184), "margins": Vector4(40, 38, 40, 50),
+		"loops_x": [Vector3i(217, 10, 54), Vector3i(164, 50, 41), Vector3i(161, 55, 50), Vector3i(143, 102, 78),
+			Vector3i(93, 157, 73), Vector3i(60, 204, 71)],
+		"loops_y": [Vector3i(90, 10, 62), Vector3i(68, 51, 50), Vector3i(67, 53, 48), Vector3i(41, 94, 76),
+			Vector3i(38, 100, 61), Vector3i(38, 106, 74)],
+	},
+	"4": {
+		"content": Rect2(9, 7, 302, 183), "margins": Vector4(40, 38, 40, 50),
+		"loops_x": [Vector3i(211, 17, 28), Vector3i(175, 35, 31), Vector3i(177, 55, 42), Vector3i(145, 87, 72),
+			Vector3i(93, 122, 83), Vector3i(78, 153, 78), Vector3i(77, 186, 68), Vector3i(59, 204, 69),
+			Vector3i(48, 221, 71)],
+		"loops_y": [Vector3i(86, 18, 25), Vector3i(85, 20, 28), Vector3i(80, 31, 33), Vector3i(73, 42, 53),
+			Vector3i(66, 59, 55), Vector3i(53, 80, 58), Vector3i(50, 84, 62), Vector3i(43, 95, 71)],
+	},
+	"5": {
+		"content": Rect2(8, 6, 303, 183), "margins": Vector4(40, 38, 40, 50),
+		"loops_x": [Vector3i(183, 12, 27), Vector3i(168, 34, 40), Vector3i(157, 55, 57), Vector3i(143, 84, 81),
+			Vector3i(77, 155, 81), Vector3i(76, 187, 71), Vector3i(73, 192, 76), Vector3i(60, 218, 90)],
+		"loops_y": [Vector3i(93, 13, 58), Vector3i(80, 30, 33), Vector3i(80, 33, 30), Vector3i(62, 63, 49),
+			Vector3i(43, 92, 55), Vector3i(41, 94, 62), Vector3i(38, 105, 82)],
+	},
+	"mystery": {
+		"content": Rect2(8, 4, 102, 168), "margins": Vector4(36, 36, 36, 46), "cut_x": Vector2i(67, 199),
+		# Soft pillow shading, no pattern: the middle stretches (repeats showed as vertical bands).
+		"loops_x": [],
+		"loops_y": [Vector3i(83, 10, 24), Vector3i(77, 19, 40), Vector3i(69, 36, 51), Vector3i(66, 42, 55),
+			Vector3i(63, 46, 61), Vector3i(52, 66, 75), Vector3i(36, 91, 82)],
+	},
+	"error": {
+		"content": Rect2(9, 6, 233, 163), "margins": Vector4(38, 36, 38, 46),
+		"loops_x": [Vector3i(141, 10, 24), Vector3i(134, 26, 44), Vector3i(134, 42, 66), Vector3i(122, 59, 84),
+			Vector3i(67, 96, 95), Vector3i(81, 116, 95), Vector3i(61, 138, 89), Vector3i(44, 159, 94)],
+		"loops_y": [Vector3i(84, 14, 34), Vector3i(82, 19, 48), Vector3i(74, 29, 52), Vector3i(69, 37, 68),
+			Vector3i(60, 53, 69), Vector3i(48, 73, 73), Vector3i(40, 87, 75), Vector3i(36, 92, 85)],
+	},
+	"hint": {
+		"content": Rect2(4, 2, 224, 169), "margins": Vector4(26, 26, 26, 26),
+		"loops_x": [Vector3i(26, 20, 0), Vector3i(26, 39, 0), Vector3i(26, 58, 0), Vector3i(26, 78, 0),
+			Vector3i(26, 97, 0), Vector3i(26, 116, 0), Vector3i(26, 136, 0), Vector3i(26, 155, 0)],
+		"loops_y": [Vector3i(27, 19, 0), Vector3i(27, 38, 0), Vector3i(27, 57, 0), Vector3i(27, 76, 0),
+			Vector3i(27, 96, 0), Vector3i(27, 115, 0)],
+	},
+}
+
+
+## Painted floor picture for a room (floor_01..09; rooms without their own theme use the Living Room's).
+static func floor_picture(room_index: int) -> Texture2D:
+	return ArtAssets.floor_tex(_floor_art_index(room_index))
+
+
+static func floor_tile_spec(room_index: int) -> Vector3:
+	return _FLOOR_TILES[_floor_art_index(room_index)]
+
+
+static func _floor_art_index(room_index: int) -> int:
+	var i: int = posmod(room_index, Rooms.ROOM_COUNT)
+	return i if i < _FLOOR_TILES.size() else 0
+
+
+## One floor cell cut from the floor picture (see _FLOOR_TILES: spec = Vector3(origin, pitch, count)),
+## clipped to the cell's rounded outer corners. modulate = night tint.
+static func draw_floor_picture_cell(ci: CanvasItem, tex: Texture2D, r: Rect2, cell: Vector2i,
+		spec: Vector3, radii: Vector4, modulate: Color = Color.WHITE) -> void:
+	if ci == null or tex == null or r.size.x < 2.0 or r.size.y < 2.0:
+		return
+	var tsz: Vector2 = tex.get_size()
+	if tsz.x <= 0.0 or tsz.y <= 0.0:
+		return
+	var n: int = maxi(int(spec.z), 1)
+	var pitch: float = maxf(spec.y, 1.0)
+	var tile: Vector2 = Vector2(pitch, pitch)
+	var src_pos: Vector2 = Vector2(spec.x, spec.x) + Vector2(float(posmod(cell.x, n)), float(posmod(cell.y, n))) * pitch
+	var pts: PackedVector2Array = _rr(r, radii)
+	if pts.size() < 3:
+		return
+	var uvs: PackedVector2Array = PackedVector2Array()
+	uvs.resize(pts.size())
+	for i: int in range(pts.size()):
+		var local: Vector2 = (pts[i] - r.position) / r.size
+		uvs[i] = (src_pos + local * tile) / tsz
+	ci.draw_polygon(pts, PackedColorArray([modulate]), uvs, tex)
+
+
+## Painted obstacle picture (props/obs_*) standing on the bottom of cell r. Returns false when the
+## picture is missing (the caller draws the code obstacle instead). flip mirrors it left-right.
+static func draw_obstacle_picture(ci: CanvasItem, style: StringName, r: Rect2, is_night: bool,
+		variant: int = 0, flip: bool = false) -> bool:
+	if ci == null:
+		return false
+	var tex: Texture2D = ArtAssets.obstacle(style, variant)
+	if tex == null:
+		return false
+	var s: float = minf(r.size.x, r.size.y)
+	if s <= 4.0:
+		return true
+	var tsz: Vector2 = tex.get_size()
+	if tsz.x <= 0.0 or tsz.y <= 0.0:
+		return false
+	var top: float = r.position.y + (r.size.y - s) * 0.5
+	var box: Rect2 = Rect2(Vector2(r.get_center().x - s * 0.43, top + s * 0.08), Vector2(s * 0.86, s * 0.84))
+	var sc: float = minf(box.size.x / tsz.x, box.size.y / tsz.y)
+	var dst_size: Vector2 = tsz * sc
+	var dst_pos: Vector2 = Vector2(box.get_center().x - dst_size.x * 0.5, box.end.y - dst_size.y)
+	var mod: Color = obstacle_night_tint() if is_night else Color.WHITE
+	if flip:
+		ci.draw_texture_rect(tex, Rect2(dst_pos, Vector2(-dst_size.x, dst_size.y)), false, mod)
+	else:
+		ci.draw_texture_rect(tex, Rect2(dst_pos, dst_size), false, mod)
+	return true
+
+
+## Multiplied over painted props at night: cooler and dimmer, a touch of lamp warmth.
+static func obstacle_night_tint() -> Color:
+	return Color(0.70, 0.66, 0.84)
+
+
+## Deterministic colour / picture variant for the obstacle on cell p (same board -> same look everywhere).
+static func obstacle_variant(p: Vector2i) -> int:
+	return posmod(p.x * 7 + p.y * 13 + (p.x >> 1) * 3, 1024)
+
+
+## Whether the painted prop on a cell is mirrored for variety (never the teapot or cup: their steam
+## rises from a fixed spout / rim).
+static func obstacle_flip(style: StringName, variant: int) -> bool:
+	return (
+		(variant >> 2) % 2 == 1
+		and style != RoomThemeScript.OBSTACLE_TEAPOT
+		and style != RoomThemeScript.OBSTACLE_CUP
+	)
+
+
+## Night multiply colour for a room's painted floor: the room's night / day floor colour ratio, lifted a
+## little so the painted texture still reads in the dark.
+static func floor_night_tint(room_index: int) -> Color:
+	var day: PackedColorArray = RoomThemeScript.floor_colors(room_index, false)
+	var night: PackedColorArray = RoomThemeScript.floor_colors(room_index, true)
+	if day.is_empty() or night.is_empty():
+		return Color(0.42, 0.38, 0.62)
+	var d: Color = day[0]
+	var n: Color = night[0]
+	var ratio: Color = Color(
+		clampf(n.r / maxf(d.r, 0.05), 0.0, 1.0),
+		clampf(n.g / maxf(d.g, 0.05), 0.0, 1.0),
+		clampf(n.b / maxf(d.b, 0.05), 0.0, 1.0)
+	)
+	return ratio.lerp(Color.WHITE, 0.26)
+
+
+static func quilt_texture(key: String) -> Texture2D:
+	match key:
+		"mystery", "error", "hint":
+			return ArtAssets.blanket_state(key)
+	return ArtAssets.blanket(int(key))
+
+
+## Quilt key for a blanket colour index (blanket_0..5 match Palette.BLANKETS order and pattern).
+static func blanket_key(color_index: int) -> String:
+	return str(posmod(color_index, 6))
+
+
+## Draws a blanket picture as a 9-slice quilt whose brown outline lands on br. The border band and
+## corners keep their shape at uniform scale k (picture px -> screen px); the middle repeats or skips
+## seam-free spans (see _QUILT_SPECS) and stretches only the remainder, so stitches and patterns keep
+## their proportions on long or tiny blankets. Returns false when the picture is missing.
+static func draw_quilt(ci: CanvasItem, key: String, br: Rect2, k: float, modulate: Color = Color.WHITE) -> bool:
+	if ci == null or not _QUILT_SPECS.has(key):
+		return false
+	var tex: Texture2D = quilt_texture(key)
+	if tex == null:
+		return false
+	if br.size.x < 4.0 or br.size.y < 4.0 or k <= 0.0:
+		return true
+	var spec: Dictionary = _QUILT_SPECS[key]
+	var cut: Vector2i = spec.get("cut_x", Vector2i(-1, -1)) as Vector2i
+	var vsz: Vector2 = tex.get_size()
+	if cut.x >= 0:
+		vsz.x -= float(cut.y - cut.x)
+	var content: Rect2 = spec["content"] as Rect2
+	var m: Vector4 = spec["margins"] as Vector4
+	var kk: float = k
+	var band_x: float = m.x + m.z - content.position.x - (vsz.x - content.end.x)
+	var band_y: float = m.y + m.w - content.position.y - (vsz.y - content.end.y)
+	if band_x > 0.0:
+		kk = minf(kk, br.size.x * 0.7 / band_x)
+	if band_y > 0.0:
+		kk = minf(kk, br.size.y * 0.7 / band_y)
+	var d0: Vector2 = br.position - content.position * kk
+	var d1: Vector2 = br.end + (vsz - content.end) * kk
+	var xs: Array[Vector4] = _quilt_axis(vsz.x, m.x, m.z, spec["loops_x"] as Array, d0.x, d1.x, kk)
+	var ys: Array[Vector4] = _quilt_axis(vsz.y, m.y, m.w, spec["loops_y"] as Array, d0.y, d1.y, kk)
+	if cut.x >= 0:
+		xs = _quilt_split_cut(xs, cut)
+	for ys_seg: Vector4 in ys:
+		for xs_seg: Vector4 in xs:
+			if xs_seg.w <= 0.01 or ys_seg.w <= 0.01:
+				continue
+			ci.draw_texture_rect_region(
+				tex,
+				Rect2(xs_seg.z, ys_seg.z, xs_seg.w, ys_seg.w),
+				Rect2(xs_seg.x, ys_seg.x, xs_seg.y, ys_seg.y),
+				modulate
+			)
+	var tsz: Vector2 = tex.get_size()
+	_quilt_blend_seams(ci, tex, xs, ys, true, tsz.x - m.z, cut, modulate)
+	_quilt_blend_seams(ci, tex, ys, xs, false, tsz.y - m.w, Vector2i(-1, -1), modulate)
+	return true
+
+
+## Hides the tone step where a repeated or skipped span meets its neighbour: the piece before each seam
+## runs on past it (its own picture continues there) for up to 18 px, fading from opaque to clear, so the
+## watercolour shading blends instead of jumping. along = pieces of the seam axis, across = the other axis.
+## src_hi = where the far border band starts (never blend into it); cut = blanket_mystery's removed span
+## (never blend into its "?" medallion).
+static func _quilt_blend_seams(ci: CanvasItem, tex: Texture2D, along: Array[Vector4], across: Array[Vector4],
+		horizontal: bool, src_hi: float, cut: Vector2i, modulate: Color) -> void:
+	var tsz: Vector2 = tex.get_size()
+	var clear: Color = Color(modulate.r, modulate.g, modulate.b, 0.0)
+	for i: int in range(along.size() - 1):
+		var a: Vector4 = along[i]
+		var b: Vector4 = along[i + 1]
+		var a_end: float = a.x + a.y
+		if absf(b.x - a_end) < 0.5 or a.y <= 0.01 or a.w <= 0.01 or b.w <= 0.01:
+			continue
+		var sc: float = a.w / a.y
+		var w_dst: float = minf(18.0, minf(a.w, b.w) * 0.5)
+		var lim: float = src_hi
+		if cut.x >= 0 and a_end <= float(cut.x) + 0.5:
+			lim = minf(lim, float(cut.x) + 16.0)
+		var w_src: float = minf(w_dst / sc, lim - a_end)
+		if w_src <= 0.5:
+			continue
+		w_dst = w_src * sc
+		var d: float = a.z + a.w
+		for c: Vector4 in across:
+			if c.w <= 0.01 or c.y <= 0.01:
+				continue
+			var pts: PackedVector2Array
+			var uvs: PackedVector2Array
+			if horizontal:
+				pts = PackedVector2Array([Vector2(d, c.z), Vector2(d + w_dst, c.z),
+					Vector2(d + w_dst, c.z + c.w), Vector2(d, c.z + c.w)])
+				uvs = PackedVector2Array([Vector2(a_end, c.x), Vector2(a_end + w_src, c.x),
+					Vector2(a_end + w_src, c.x + c.y), Vector2(a_end, c.x + c.y)])
+			else:
+				pts = PackedVector2Array([Vector2(c.z, d), Vector2(c.z + c.w, d),
+					Vector2(c.z + c.w, d + w_dst), Vector2(c.z, d + w_dst)])
+				uvs = PackedVector2Array([Vector2(c.x, a_end), Vector2(c.x + c.y, a_end),
+					Vector2(c.x + c.y, a_end + w_src), Vector2(c.x, a_end + w_src)])
+			for j: int in range(4):
+				uvs[j] = uvs[j] / tsz
+			var cols: PackedColorArray = PackedColorArray([modulate, clear, clear, modulate]) if horizontal \
+					else PackedColorArray([modulate, modulate, clear, clear])
+			ci.draw_polygon(pts, cols, uvs, tex)
+
+
+## The "?" medallion of blanket_mystery, centred on center, size px across.
+static func draw_mystery_mark(ci: CanvasItem, center: Vector2, size: float, modulate: Color = Color.WHITE) -> bool:
+	var tex: Texture2D = ArtAssets.blanket_state("mystery")
+	if ci == null or tex == null:
+		return false
+	var half: Vector2 = Vector2(size, size) * 0.5
+	ci.draw_texture_rect_region(tex, Rect2(center - half, half * 2.0), MYSTERY_MARK_REGION, modulate)
+	return true
+
+
+## One axis of the quilt: Vector4(src_start, src_len, dst_start, dst_len) pieces, margins first / last.
+static func _quilt_axis(t_len: float, m0: float, m1: float, loops: Array, d_start: float, d_end: float,
+		k: float) -> Array[Vector4]:
+	var out: Array[Vector4] = []
+	var dm0: float = m0 * k
+	var dm1: float = m1 * k
+	var ld: float = maxf((d_end - d_start) - dm0 - dm1, 0.0)
+	out.append(Vector4(0.0, m0, d_start, dm0))
+	var mids: Array[Vector2] = _quilt_plan(m0, t_len - m1, loops, ld / maxf(k, 0.0001))
+	var total: float = 0.0
+	for p: Vector2 in mids:
+		total += p.y
+	var f: float = ld / maxf(total, 0.0001)
+	var x: float = d_start + dm0
+	for p: Vector2 in mids:
+		out.append(Vector4(p.x, p.y, x, p.y * f))
+		x += p.y * f
+	out.append(Vector4(t_len - m1, m1, d_end - dm1, dm1))
+	return out
+
+
+## Middle source spans (start, length) whose total length is closest to s: the plain middle, the middle
+## with one look-alike span skipped, or with a long look-alike span repeated n times.
+static func _quilt_plan(lo: float, hi: float, loops: Array, s: float) -> Array[Vector2]:
+	var c: float = hi - lo
+	var plan: Array[Vector2] = [Vector2(lo, c)]
+	if c <= 1.0 or s <= 0.5:
+		return plan
+	var best: float = absf(log(s / c))
+	for lp_v: Variant in loops:
+		var lp: Vector3i = lp_v as Vector3i
+		var a: float = float(lp.x)
+		var l: float = float(lp.y)
+		var pen: float = 0.002 * float(lp.z)
+		if a < lo or a + l > hi:
+			continue
+		if l < c - 4.0:
+			var cost_skip: float = absf(log(s / (c - l))) + pen
+			if cost_skip < best:
+				best = cost_skip
+				plan = [Vector2(lo, a - lo), Vector2(a + l, hi - a - l)]
+		if l >= c * 0.4 and s > c:
+			var n_mid: int = maxi(roundi((s - c) / l), 1)
+			for n: int in [n_mid - 1, n_mid, n_mid + 1]:
+				if n < 1:
+					continue
+				var cost_rep: float = absf(log(s / (c + float(n) * l))) + pen * float(n)
+				if cost_rep < best:
+					best = cost_rep
+					plan = [Vector2(lo, a + l - lo)]
+					for _i: int in range(n - 1):
+						plan.append(Vector2(a, l))
+					plan.append(Vector2(a, hi - a))
+	var cleaned: Array[Vector2] = []
+	for p: Vector2 in plan:
+		if p.y > 0.01:
+			cleaned.append(p)
+	return cleaned
+
+
+## Maps pieces from the virtual (cut) picture back to real picture columns, splitting any piece that
+## crosses the removed span.
+static func _quilt_split_cut(xs: Array[Vector4], cut: Vector2i) -> Array[Vector4]:
+	var out: Array[Vector4] = []
+	var c0: float = float(cut.x)
+	var shift: float = float(cut.y - cut.x)
+	for seg: Vector4 in xs:
+		var v0: float = seg.x
+		var v1: float = seg.x + seg.y
+		if v1 <= c0:
+			out.append(seg)
+		elif v0 >= c0:
+			out.append(Vector4(v0 + shift, seg.y, seg.z, seg.w))
+		else:
+			var f: float = (c0 - v0) / maxf(seg.y, 0.0001)
+			out.append(Vector4(v0, c0 - v0, seg.z, seg.w * f))
+			out.append(Vector4(c0 + shift, v1 - c0, seg.z + seg.w * f, seg.w * (1.0 - f)))
+	return out
+
+
+## Multiplied over the blanket pictures at night: a little dimmer and cooler, like Palette's night blankets.
+static func quilt_night_tint() -> Color:
+	return Color(0.80, 0.78, 0.90)
+
+
+## One frame of the removal poof (poof_1 big burst, poof_2 medium, poof_3 small wisp), centred on center,
+## size px across (the picture keeps its aspect). Returns false when the picture is missing.
+static func draw_poof(ci: CanvasItem, frame_idx: int, center: Vector2, size: float, modulate: Color = Color.WHITE) -> bool:
+	var tex: Texture2D = ArtAssets.poof(frame_idx)
+	if ci == null or tex == null:
+		return false
+	if size <= 1.0 or modulate.a <= 0.003:
+		return true
+	ArtAssets.draw_contain(ci, tex, Rect2(center - Vector2(size, size) * 0.5, Vector2(size, size)), modulate)
+	return true
+
+
+# --- Number badges (board/badge_*.png, board/special_*.png) -----------------------------------------
+
+## Badge picture ids: cream (normal), green (satisfied), orange (kind rule not met yet), mystery ("?").
+const BADGE_CREAM: String = "cream"
+const BADGE_GREEN: String = "green"
+const BADGE_ORANGE: String = "orange"
+const BADGE_MYSTERY: String = "mystery"
+## badge_*.png: the disc spans x 1..136, y 2..138 (a soft drop band below it), the face inside the ring
+## has radius ~54 around (68.5, 70).
+const _BADGE_DISC: Rect2 = Rect2(1.0, 2.0, 136.0, 136.0)
+
+
+## Badge disc picture centred on center with radius r (the drop band hangs below). The caller draws the
+## number on top as real text. Returns false when the picture is missing.
+static func draw_badge_disc(ci: CanvasItem, kind: String, center: Vector2, r: float, modulate: Color = Color.WHITE) -> bool:
+	var tex: Texture2D = ArtAssets.badge(kind)
+	if ci == null or tex == null:
+		return false
+	if r <= 1.0:
+		return true
+	var k: float = (r * 2.0) / _BADGE_DISC.size.x
+	var pos: Vector2 = center - (_BADGE_DISC.position + _BADGE_DISC.size * 0.5) * k
+	ci.draw_texture_rect(tex, Rect2(pos, tex.get_size() * k), false, modulate)
+	return true
+
+
+## Badge picture stretched into a pill (rect = the disc part; the drop band hangs below): the left and
+## right halves of the disc keep their shape, the 2 px middle column stretches. For "3/4" area labels.
+static func draw_badge_pill(ci: CanvasItem, kind: String, rect: Rect2, modulate: Color = Color.WHITE) -> bool:
+	var tex: Texture2D = ArtAssets.badge(kind)
+	if ci == null or tex == null:
+		return false
+	if rect.size.x <= 2.0 or rect.size.y <= 2.0:
+		return true
+	var tsz: Vector2 = tex.get_size()
+	var k: float = rect.size.y / _BADGE_DISC.size.y
+	var top: float = rect.position.y - _BADGE_DISC.position.y * k
+	var h: float = tsz.y * k
+	var mid_x: float = _BADGE_DISC.position.x + _BADGE_DISC.size.x * 0.5
+	var cap_src: float = mid_x - 1.0
+	var cap_w: float = minf((cap_src - _BADGE_DISC.position.x) * k, rect.size.x * 0.5)
+	var left_src: Rect2 = Rect2(_BADGE_DISC.position.x, 0.0, cap_w / k, tsz.y)
+	var right_src: Rect2 = Rect2(_BADGE_DISC.end.x - cap_w / k, 0.0, cap_w / k, tsz.y)
+	ci.draw_texture_rect_region(tex, Rect2(rect.position.x, top, cap_w, h), left_src, modulate)
+	var mid_w: float = rect.size.x - cap_w * 2.0
+	if mid_w > 0.01:
+		ci.draw_texture_rect_region(tex, Rect2(rect.position.x + cap_w, top, mid_w, h),
+			Rect2(cap_src, 0.0, 2.0, tsz.y), modulate)
+	ci.draw_texture_rect_region(tex, Rect2(rect.end.x - cap_w, top, cap_w, h), right_src, modulate)
+	return true
+
+
+## Small round special-kind mark (special_box / special_long / special_mystery), size px across.
+static func draw_special_mark(ci: CanvasItem, kind: String, center: Vector2, size: float, modulate: Color = Color.WHITE) -> bool:
+	var tex: Texture2D = ArtAssets.special_icon(kind)
+	if ci == null or tex == null:
+		return false
+	if size <= 1.0:
+		return true
+	ArtAssets.draw_contain(ci, tex, Rect2(center - Vector2(size, size) * 0.5, Vector2(size, size)), modulate)
+	return true
+
+
+## Number (or "?") centred on a badge disc as real text, dark ink with a thin cream halo.
+static func draw_badge_text(ci: CanvasItem, font: Font, text: String, center: Vector2, font_size: int,
+		ink: Color, halo: Color = Color(0, 0, 0, 0)) -> void:
+	if ci == null or font == null or text.is_empty() or font_size <= 0:
+		return
+	var ts: Vector2 = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size)
+	var asc: float = font.get_ascent(font_size)
+	var desc: float = font.get_descent(font_size)
+	var pos: Vector2 = Vector2(center.x - ts.x * 0.5, center.y + (asc - desc) * 0.5)
+	if halo.a > 0.01:
+		ci.draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size,
+			maxi(2, int(roundf(float(font_size) * 0.12))), halo)
+	ci.draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, ink)
+
+
 # --- Floors -------------------------------------------------------------------------------------
 
 ## Library: soft pile speckle in every cell, plus a faint woven border band just inside the board edge.

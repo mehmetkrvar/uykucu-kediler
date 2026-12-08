@@ -87,6 +87,25 @@ var _yawn_elapsed: float = 0.0
 var _yawn_amount: float = 0.0
 const YAWN_DURATION_SEC: float = 0.95
 
+## Painted Pamuk poses (assets/art/cats/pamuk, never recoloured); the procedural Pamuk is the fallback.
+const POSE_FADE_SEC: float = 0.15
+## Picture box relative to cat_size, bottom slightly below the ground line (the picture has its own soft shadow).
+const POSE_BOX_W: float = 1.12
+const POSE_BOX_H: float = 1.08
+const POSE_GROUND_DROP: float = 0.05
+const POSE_NIGHT_TINT: Color = Color(0.95, 0.92, 0.86, 1.0)
+
+## Shows the sad pose while idle (no speech, not walking).
+var sad: bool = false:
+	set(value):
+		if sad != value:
+			sad = value
+			queue_redraw()
+
+var _pose: String = ""
+var _prev_pose: String = ""
+var _pose_fade: float = 1.0
+
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -401,6 +420,14 @@ func _process(delta: float) -> void:
 			_yawn_amount = sin(yu * PI)
 		dirty = true
 
+	if _sync_pose(true):
+		dirty = true
+	if _pose_fade < 1.0:
+		_pose_fade = minf(1.0, _pose_fade + dt / POSE_FADE_SEC)
+		if _pose_fade >= 1.0:
+			_prev_pose = ""
+		dirty = true
+
 	if dirty:
 		queue_redraw()
 	_sync_processing()
@@ -413,6 +440,8 @@ func _should_process() -> bool:
 	if not is_inside_tree():
 		return false
 	if _walking or _entering_reduce or _hiding or _yawning:
+		return true
+	if _pose_fade < 1.0:
 		return true
 	if _shown:
 		if _alpha < 0.999:
@@ -578,6 +607,22 @@ func _draw_pamuk(
 
 	# Transform around Pamuk's feet for cozy hop squash-and-stretch and forward lean.
 	var pivot: Vector2 = Vector2(_pos.x, ground_y - _hop_y)
+
+	# Painted poses: same hop, squash, lean, breathing and facing as the procedural Pamuk.
+	_sync_pose(false)
+	var pose_tex: Texture2D = ArtAssets.pamuk(_pose)
+	if pose_tex != null:
+		var pose_breath: float = 0.0 if _should_reduce_motion() else sin(_swish_time * 1.8) * 0.014
+		draw_set_transform(pivot, _lean_rad, _squash * Vector2(1.0 + pose_breath * 0.5, 1.0 + pose_breath))
+		var tint: Color = POSE_NIGHT_TINT if is_night else Color.WHITE
+		if not _prev_pose.is_empty() and _pose_fade < 1.0:
+			_draw_pose_picture(ArtAssets.pamuk(_prev_pose), _prev_pose, s, tint, a * (1.0 - _pose_fade))
+			_draw_pose_picture(pose_tex, _pose, s, tint, a * clampf(_pose_fade * 1.6, 0.0, 1.0))
+		else:
+			_draw_pose_picture(pose_tex, _pose, s, tint, a)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		return
+
 	draw_set_transform(pivot, _lean_rad, _squash)
 
 	var out_col: Color = Color(outline.r, outline.g, outline.b, a)
@@ -641,6 +686,65 @@ func _draw_pamuk(
 	_draw_pamuk_head(s, f, fur_col, shade_col, out_col, lw, a)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Pose picture name: yawn, walk (walking / leaving), talk (speech bubble), sad, idle.
+func _pose_name() -> String:
+	if _yawning:
+		return "yawn"
+	if _walking or _hiding:
+		return "walk"
+	if _bubble_shown and not _speech_text.is_empty():
+		return "talk"
+	if sad:
+		return "sad"
+	return "idle"
+
+
+## Current painted pose ("" before the first draw).
+func pose_name() -> String:
+	return _pose
+
+
+## Starts a cross-fade when the pose changes (instant with reduce motion). Returns true on change.
+func _sync_pose(allow_fade: bool) -> bool:
+	var want: String = _pose_name()
+	if want == _pose:
+		return false
+	var can_fade: bool = (
+		allow_fade
+		and not _pose.is_empty()
+		and is_inside_tree()
+		and not _should_reduce_motion()
+		and _alpha > 0.05
+	)
+	if can_fade:
+		_prev_pose = _pose
+		_pose_fade = 0.0
+	else:
+		_prev_pose = ""
+		_pose_fade = 1.0
+	_pose = want
+	return true
+
+
+## Draws one pose picture in Pamuk's local frame (origin = feet), bottom-centred, facing _facing_x.
+## The painted poses face right, except "talk" which is painted facing left.
+func _draw_pose_picture(tex: Texture2D, pose: String, s: float, tint: Color, alpha: float) -> void:
+	if tex == null or alpha <= 0.002:
+		return
+	var ts: Vector2 = tex.get_size()
+	if ts.x <= 0.0 or ts.y <= 0.0:
+		return
+	var k: float = minf(s * POSE_BOX_W / ts.x, s * POSE_BOX_H / ts.y)
+	var d: Vector2 = ts * k
+	var bottom: float = s * POSE_GROUND_DROP
+	var r: Rect2 = Rect2(Vector2(-d.x * 0.5, bottom - d.y), d)
+	var painted_facing: float = -1.0 if pose == "talk" else 1.0
+	if _facing_x * painted_facing < 0.0:
+		# A negative width flips the texture in place (the rect keeps its position).
+		r = Rect2(r.position, Vector2(-d.x, d.y))
+	draw_texture_rect(tex, r, false, Color(tint.r, tint.g, tint.b, alpha))
 
 
 func _draw_guide_scarf(

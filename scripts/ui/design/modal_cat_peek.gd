@@ -45,7 +45,10 @@ func _draw() -> void:
 	var accent_col: Color = UiTokens.color("accent")
 	var warning_col: Color = UiTokens.color("warning")
 	var ink_col: Color = UiTokens.color("text")
-	var outline_col: Color = UiTokens.color("border_strong")
+	# Same ink line as the kit popup card it sits on (light rim in night high contrast).
+	var outline_col: Color = UiTokens.color("ink")
+	if UiTokens.is_night() and UiTokens.high_contrast():
+		outline_col = UiTokens.color("border_strong")
 	var fur_col: Color = accent_col.lerp(surface_col, 0.42)
 	var paw_col: Color = fur_col.lightened(0.08)
 	var inner_ear_col: Color = warning_col.lerp(surface_col, 0.52)
@@ -71,7 +74,7 @@ func _draw() -> void:
 			Vector2(cx + s * 12.0, top_y - HEAD_RY + 5.0),
 		])
 		draw_colored_polygon(ear_pts, fur_col)
-		draw_polyline(PackedVector2Array([ear_pts[0], ear_pts[1], ear_pts[2]]), outline_col, 2.0, true)
+		draw_polyline(PackedVector2Array([ear_pts[0], ear_pts[1], ear_pts[2]]), outline_col, 3.0, true)
 
 		var inner_pts: PackedVector2Array = PackedVector2Array([
 			Vector2(cx + s * 33.0, top_y - 8.0),
@@ -92,7 +95,7 @@ func _draw() -> void:
 	head_pts.append(Vector2(cx + HEAD_RX, top_y + 10.0))
 	head_pts.append(Vector2(cx - HEAD_RX, top_y + 10.0))
 	draw_colored_polygon(head_pts, fur_col)
-	draw_polyline(top_rim_pts, outline_col, 2.0, true)
+	draw_polyline(top_rim_pts, outline_col, 3.0, true)
 
 	# Warm forehead stripes.
 	var stripe_col: Color = Color(outline_col.r, outline_col.g, outline_col.b, 0.35)

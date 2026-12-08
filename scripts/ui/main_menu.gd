@@ -7,6 +7,10 @@ extends Control
 ## Day 8: room card (room name, cozy room vignette that fills up over the 50 levels of the room,
 ## "12 / 50" progress bar), PLAY / CONTINUE (an unfinished board of the current level always
 ## resumes, design 11.1) and a tier chip for the level behind PLAY when it is already built.
+## Art pack (main_menu_day / main_menu_night_bedtime mockups): fish pill with the fish picture, round
+## Cat House and Settings buttons, a tray of Quests / Pajama / Zen pills, the painted room (ArtAssets.room)
+## in a rounded storybook frame with live overlays, the peach PLAY pill and a starry routine card at night.
+## Every button wears its pack icon; the old procedural room drawing stays only as the fallback.
 
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const FishIconScript = preload("res://scripts/ui/fish_icon.gd")
@@ -15,35 +19,37 @@ const AppSettingsScript = preload("res://scripts/core/app_settings.gd")
 const FeatureUnlocksScript = preload("res://scripts/core/feature_unlocks.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
-const BUTTON_CORNER_RADIUS: int = 28
-const PANEL_CORNER_RADIUS: int = 32
-const ART_CORNER_RADIUS: int = 24
-const PILL_CORNER_RADIUS: int = 28
 const CORNER_DETAIL: int = 12
 const MIN_BUTTON_HEIGHT: float = 96.0
 const PLAY_BUTTON_HEIGHT: float = 112.0
 const SECONDARY_FONT_SIZE: int = 28
 const PLAY_FONT_SIZE: int = 36
 const TITLE_FONT_SIZE: int = 56
-const ROOM_NAME_FONT_SIZE: int = 34
+const ROOM_NAME_FONT_SIZE: int = 22
 const ROOM_PROGRESS_FONT_SIZE: int = 26
 const TIER_FONT_SIZE: int = 24
-const FISH_FONT_SIZE: int = 30
+const FISH_FONT_SIZE: int = 34
 const FISH_ICON_SIZE: Vector2 = Vector2(30.0, 22.0)
-const TIER_CHIP_BLANKET_INDEX: int = 2
+const FISH_HOLDER_SIZE: Vector2 = Vector2(66.0, 54.0)
+const CIRCLE_BUTTON_SIZE: float = 96.0
+const CIRCLE_ICON_SIZE: float = 62.0
+const ACTIVITY_BUTTON_HEIGHT: float = 112.0
+const ACTIVITY_ICON_PX: int = 64
+const ACTIVITY_FONT_SIZE: int = 21
+const BUTTON_ICON_PX: int = 52
+const BOTTOM_FONT_SIZE: int = 26
+const ROOM_FRAME_RADIUS: float = 26.0
 const TIER_POLL_SEC: float = 1.0
 const PRESS_SCALE: float = 0.96
 const DAILY_CAPTION_FONT_SIZE: int = 22
 const DAILY_BADGE_FONT_SIZE: int = 20
 const DAILY_DOT_SIZE: float = 18.0
-const DAILY_BADGE_BLANKET_INDEX: int = 5
 const VIGNETTE_MIN_HEIGHT: float = 220.0
 const ROUTINE_VIGNETTE_MIN_HEIGHT: float = 128.0   # the vignette gives a little room to the routine card
 const ROUTINE_TITLE_FONT_SIZE: int = 28
 const ROUTINE_SUB_FONT_SIZE: int = 22
-const ROUTINE_MOON_SIZE: float = 56.0
+const ROUTINE_MOON_SIZE: float = 72.0
 const ROUTINE_BUTTON_MIN_WIDTH: float = 190.0
-const ROUTINE_BUTTON_BLANKET_INDEX: int = 2
 const LOCKED_ALPHA: float = 0.55          # locked feature buttons (Cat House, Quests, Pajama) look quiet
 const LOCK_TOAST_SEC: float = 2.2
 const LOCK_TOAST_FONT_SIZE: int = 24
@@ -105,6 +111,9 @@ var shown_tier: int = 0
 var _background: ColorRect
 var _fish_counter: PanelContainer
 var _fish_badge: FishIconScript
+var _activity_tray: PanelContainer
+var _room_name_chip: PanelContainer
+var _routine_stars: Control
 var _room_art: _RoomArt
 var _tier_timer: Timer
 var _press_tween: Tween
@@ -220,8 +229,8 @@ func _place_house_mark() -> void:
 	if house_button == null or house_dot == null:
 		return
 	var w: float = house_button.size.x
-	house_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
-	house_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 12.0), 10.0)
+	house_dot.size = Vector2(DAILY_DOT_SIZE + 4.0, DAILY_DOT_SIZE + 4.0)
+	house_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 6.0), 0.0)
 
 
 ## Day 22: Quests claimable dot, Pajama Party progress, and Zen Mode unlock look.
@@ -242,8 +251,8 @@ func _place_quests_mark() -> void:
 	if quests_button == null or quests_dot == null:
 		return
 	var w: float = quests_button.size.x
-	quests_dot.size = Vector2(14.0, 14.0)
-	quests_dot.position = Vector2(maxf(0.0, w - 20.0), 6.0)
+	quests_dot.size = Vector2(DAILY_DOT_SIZE, DAILY_DOT_SIZE)
+	quests_dot.position = Vector2(maxf(0.0, w - DAILY_DOT_SIZE - 10.0), 8.0)
 
 
 ## Day 19: the Bedtime Routine card is shown only 21:00-06:00 (SleepRoutine.is_available(), any theme).
@@ -314,35 +323,45 @@ func _build_ui() -> void:
 
 
 func _build_top_bar(content: VBoxContainer) -> void:
-	# Top bar: fish counter + placeholder settings button.
+	# Top bar: fish pill (fish picture + count) on the left, round Cat House and Settings buttons on the right.
 	var top_bar: HBoxContainer = HBoxContainer.new()
 	top_bar.name = "TopBar"
 	top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	top_bar.add_theme_constant_override("separation", 16)
+	top_bar.add_theme_constant_override("separation", 18)
 	content.add_child(top_bar)
 
 	_fish_counter = PanelContainer.new()
 	_fish_counter.name = "FishCounter"
 	_fish_counter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_fish_counter.custom_minimum_size = Vector2(220.0, 0.0)
 	top_bar.add_child(_fish_counter)
 
 	var fish_row: HBoxContainer = HBoxContainer.new()
 	fish_row.name = "FishRow"
-	fish_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	fish_row.alignment = BoxContainer.ALIGNMENT_BEGIN
 	fish_row.add_theme_constant_override("separation", 12)
 	_fish_counter.add_child(fish_row)
 
+	# The pack's golden fish (FishIcon picks the fish picture by size) in a larger holder like the mockup;
+	# the badge keeps its small minimum size and fills the holder.
+	var fish_holder: Control = Control.new()
+	fish_holder.name = "FishHolder"
+	fish_holder.custom_minimum_size = FISH_HOLDER_SIZE
+	fish_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fish_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fish_row.add_child(fish_holder)
 	_fish_badge = FishIconScript.new()
 	_fish_badge.name = "FishBadge"
 	_fish_badge.custom_minimum_size = FISH_ICON_SIZE
-	_fish_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_fish_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fish_row.add_child(_fish_badge)
+	_fish_badge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fish_holder.add_child(_fish_badge)
 
 	fish_label = Label.new()
 	fish_label.name = "FishLabel"
 	fish_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	fish_label.add_theme_font_override("font", UiTokens.font(&"display"))
 	fish_label.add_theme_font_size_override("font_size", FISH_FONT_SIZE)
 	fish_row.add_child(fish_label)
 
@@ -352,10 +371,7 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	top_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_bar.add_child(top_spacer)
 
-	house_button = Button.new()
-	house_button.name = "HouseButton"
-	house_button.custom_minimum_size = Vector2(172.0, MIN_BUTTON_HEIGHT)
-	house_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	house_button = _make_circle_button("HouseButton", &"house")
 	house_button.pressed.connect(_on_house_pressed)
 	top_bar.add_child(house_button)
 
@@ -367,16 +383,55 @@ func _build_top_bar(content: VBoxContainer) -> void:
 	house_dot = h_dot
 	house_button.resized.connect(_place_house_mark)
 
-	settings_button = Button.new()
-	settings_button.name = "SettingsButton"
-	settings_button.custom_minimum_size = Vector2(160.0, MIN_BUTTON_HEIGHT)
-	settings_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	settings_button = _make_circle_button("SettingsButton", &"settings")
 	settings_button.pressed.connect(_on_settings_pressed)
 	top_bar.add_child(settings_button)
 
 
+## Round icon-only storybook button (the mockup's Cat House / Settings buttons): the pack icon on a cream
+## circle; the name lives in the accessible label and tooltip. The icon falls back to the vector glyph.
+func _make_circle_button(node_name: String, icon_id: StringName) -> Button:
+	var btn: Button = Button.new()
+	btn.name = node_name
+	btn.custom_minimum_size = Vector2(CIRCLE_BUTTON_SIZE, CIRCLE_BUTTON_SIZE)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	btn.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
+	var view: UiIconView = UiIconView.new()
+	view.name = "Icon"
+	view.icon_id = icon_id
+	view.custom_minimum_size = Vector2(CIRCLE_ICON_SIZE, CIRCLE_ICON_SIZE)
+	view.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	view.offset_left = -CIRCLE_ICON_SIZE * 0.5
+	view.offset_right = CIRCLE_ICON_SIZE * 0.5
+	view.offset_top = -CIRCLE_ICON_SIZE * 0.5 - 2.0
+	view.offset_bottom = CIRCLE_ICON_SIZE * 0.5 - 2.0
+	btn.add_child(view)
+	UiTheme.attach_press_feel(btn)
+	return btn
+
+
+## Pill button with its pack icon (ArtAssets picture; no icon when the picture is missing).
+func _make_icon_button(node_name: String, icon_id: StringName, height: float, font_size: int, icon_px: int,
+		icon_on_top: bool) -> Button:
+	var btn: Button = Button.new()
+	btn.name = node_name
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size = Vector2(0.0, height)
+	btn.add_theme_font_override("font", UiTokens.font(&"bold"))
+	btn.add_theme_font_size_override("font_size", font_size)
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var pic: Texture2D = UiIcons.picture(icon_id)
+	if pic != null:
+		ArtAssets.apply_button_icon(btn, pic, icon_px, 6 if icon_on_top else 12)
+		if icon_on_top:
+			btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+			btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiTheme.attach_press_feel(btn)
+	return btn
+
+
 func _build_center(content: VBoxContainer) -> void:
-	# Center: title and the room card (vignette + room name + room progress).
+	# Center: the activity tray and the room card (painted room in a storybook frame + room progress).
 	var center_section: VBoxContainer = VBoxContainer.new()
 	center_section.name = "CenterSection"
 	center_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -386,26 +441,31 @@ func _build_center(content: VBoxContainer) -> void:
 	center_section.add_theme_constant_override("separation", 20)
 	content.add_child(center_section)
 
+	# The painted room is the hero of the art pack menu: the title text stays (accessibility, tests)
+	# but is not shown, like in the mockups.
 	title_label = Label.new()
 	title_label.name = "TitleLabel"
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
+	title_label.visible = false
 	center_section.add_child(title_label)
 
-	# Day 22: compact 3-pill activity bar (Quests, Pajama Party, Zen Mode).
+	# Day 22: tray of 3 pills (Quests, Pajama Party, Zen Mode), icon above a short label.
+	_activity_tray = PanelContainer.new()
+	_activity_tray.name = "ActivityTray"
+	_activity_tray.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_activity_tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center_section.add_child(_activity_tray)
+
 	activity_row = HBoxContainer.new()
 	activity_row.name = "ActivityRow"
 	activity_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	activity_row.add_theme_constant_override("separation", 10)
-	center_section.add_child(activity_row)
+	activity_row.add_theme_constant_override("separation", 12)
+	_activity_tray.add_child(activity_row)
 
-	quests_button = Button.new()
-	quests_button.name = "QuestsButton"
-	quests_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	quests_button.custom_minimum_size = Vector2(0.0, 58.0)
-	quests_button.add_theme_font_size_override("font_size", 22)
-	quests_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	quests_button = _make_icon_button("QuestsButton", &"quests", ACTIVITY_BUTTON_HEIGHT, ACTIVITY_FONT_SIZE,
+			ACTIVITY_ICON_PX, true)
 	quests_button.pressed.connect(_on_quests_pressed)
 	activity_row.add_child(quests_button)
 
@@ -417,21 +477,13 @@ func _build_center(content: VBoxContainer) -> void:
 	quests_dot = q_dot
 	quests_button.resized.connect(_place_quests_mark)
 
-	pajama_button = Button.new()
-	pajama_button.name = "PajamaButton"
-	pajama_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pajama_button.custom_minimum_size = Vector2(0.0, 58.0)
-	pajama_button.add_theme_font_size_override("font_size", 22)
-	pajama_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	pajama_button = _make_icon_button("PajamaButton", &"pajama", ACTIVITY_BUTTON_HEIGHT, ACTIVITY_FONT_SIZE,
+			ACTIVITY_ICON_PX, true)
 	pajama_button.pressed.connect(_on_pajama_pressed)
 	activity_row.add_child(pajama_button)
 
-	zen_button = Button.new()
-	zen_button.name = "ZenButton"
-	zen_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	zen_button.custom_minimum_size = Vector2(0.0, 58.0)
-	zen_button.add_theme_font_size_override("font_size", 22)
-	zen_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	zen_button = _make_icon_button("ZenButton", &"zen", ACTIVITY_BUTTON_HEIGHT, ACTIVITY_FONT_SIZE,
+			ACTIVITY_ICON_PX, true)
 	zen_button.pressed.connect(_on_zen_pressed)
 	activity_row.add_child(zen_button)
 
@@ -462,12 +514,24 @@ func _build_center(content: VBoxContainer) -> void:
 	_room_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	room_placeholder.add_child(_room_art)
 
+	# Room name: a small storybook chip on the picture's bottom-left corner.
+	_room_name_chip = PanelContainer.new()
+	_room_name_chip.name = "RoomNameChip"
+	_room_name_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_room_name_chip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_room_name_chip.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_room_name_chip.offset_left = 14.0
+	_room_name_chip.offset_bottom = -14.0
+	room_placeholder.add_child(_room_name_chip)
+
 	room_name_label = Label.new()
 	room_name_label.name = "RoomNameLabel"
 	room_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	room_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	room_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	room_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	room_name_label.add_theme_font_override("font", UiTokens.font(&"bold"))
 	room_name_label.add_theme_font_size_override("font_size", ROOM_NAME_FONT_SIZE)
-	card_box.add_child(room_name_label)
+	_room_name_chip.add_child(room_name_label)
 
 	var progress_row: HBoxContainer = HBoxContainer.new()
 	progress_row.name = "RoomProgressRow"
@@ -479,7 +543,7 @@ func _build_center(content: VBoxContainer) -> void:
 	bar.name = "RoomProgressBar"
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.custom_minimum_size = Vector2(0.0, 22.0)
+	bar.custom_minimum_size = Vector2(0.0, 26.0)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	progress_row.add_child(bar)
 	room_progress_bar = bar
@@ -489,6 +553,7 @@ func _build_center(content: VBoxContainer) -> void:
 	room_progress_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	room_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	room_progress_label.custom_minimum_size = Vector2(96.0, 0.0)
+	room_progress_label.add_theme_font_override("font", UiTokens.font(&"bold"))
 	room_progress_label.add_theme_font_size_override("font_size", ROOM_PROGRESS_FONT_SIZE)
 	progress_row.add_child(room_progress_label)
 
@@ -508,6 +573,7 @@ func _build_bottom(content: VBoxContainer) -> void:
 	play_button.name = "PlayButton"
 	play_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	play_button.custom_minimum_size = Vector2(0.0, PLAY_BUTTON_HEIGHT)
+	play_button.add_theme_font_override("font", UiTokens.font(&"display"))
 	play_button.add_theme_font_size_override("font_size", PLAY_FONT_SIZE)
 	play_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	play_button.pressed.connect(_on_play_pressed)
@@ -526,6 +592,7 @@ func _build_bottom(content: VBoxContainer) -> void:
 	tier_label.name = "TierLabel"
 	tier_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tier_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tier_label.add_theme_font_override("font", UiTokens.font(&"bold"))
 	tier_label.add_theme_font_size_override("font_size", TIER_FONT_SIZE)
 	tier_chip.add_child(tier_label)
 
@@ -543,12 +610,8 @@ func _build_bottom(content: VBoxContainer) -> void:
 	daily_column.add_theme_constant_override("separation", 6)
 	bottom_row.add_child(daily_column)
 
-	daily_puzzle_button = Button.new()
-	daily_puzzle_button.name = "DailyPuzzleButton"
-	daily_puzzle_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	daily_puzzle_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
-	daily_puzzle_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
-	daily_puzzle_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	daily_puzzle_button = _make_icon_button("DailyPuzzleButton", &"calendar", MIN_BUTTON_HEIGHT,
+			BOTTOM_FONT_SIZE, BUTTON_ICON_PX, false)
 	daily_puzzle_button.disabled = true
 	daily_puzzle_button.pressed.connect(_on_daily_puzzle_pressed)
 	daily_column.add_child(daily_puzzle_button)
@@ -583,12 +646,9 @@ func _build_bottom(content: VBoxContainer) -> void:
 	daily_dot = dot
 	daily_puzzle_button.resized.connect(_place_daily_marks)
 
-	album_button = Button.new()
-	album_button.name = "AlbumButton"
-	album_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	album_button = _make_icon_button("AlbumButton", &"album", MIN_BUTTON_HEIGHT, BOTTOM_FONT_SIZE,
+			BUTTON_ICON_PX, false)
 	album_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	album_button.custom_minimum_size = Vector2(0.0, MIN_BUTTON_HEIGHT)
-	album_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	album_button.disabled = false
 	album_button.pressed.connect(_on_album_pressed)
 	bottom_row.add_child(album_button)
@@ -613,6 +673,12 @@ func _build_routine_card(bottom_section: VBoxContainer) -> void:
 	routine_card.mouse_filter = Control.MOUSE_FILTER_PASS
 	routine_card.visible = false
 	bottom_section.add_child(routine_card)
+
+	var stars: _RoutineStars = _RoutineStars.new()
+	stars.name = "RoutineStars"
+	stars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_card.add_child(stars)
+	_routine_stars = stars
 
 	routine_row = HBoxContainer.new()
 	routine_row.name = "RoutineRow"
@@ -640,6 +706,7 @@ func _build_routine_card(bottom_section: VBoxContainer) -> void:
 	routine_title_label.name = "RoutineTitleLabel"
 	routine_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	routine_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routine_title_label.add_theme_font_override("font", UiTokens.font(&"display"))
 	routine_title_label.add_theme_font_size_override("font_size", ROUTINE_TITLE_FONT_SIZE)
 	text_box.add_child(routine_title_label)
 
@@ -654,8 +721,10 @@ func _build_routine_card(bottom_section: VBoxContainer) -> void:
 	routine_button.name = "RoutineButton"
 	routine_button.custom_minimum_size = Vector2(ROUTINE_BUTTON_MIN_WIDTH, MIN_BUTTON_HEIGHT)
 	routine_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	routine_button.add_theme_font_override("font", UiTokens.font(&"bold"))
 	routine_button.add_theme_font_size_override("font_size", SECONDARY_FONT_SIZE)
 	routine_button.pressed.connect(_on_routine_pressed)
+	UiTheme.attach_press_feel(routine_button)
 	routine_row.add_child(routine_button)
 
 
@@ -694,14 +763,15 @@ func _refresh_texts() -> void:
 	var level_number: int = GameState.current_level
 	fish_label.text = LocaleUtil.format_number(GameState.fish)
 	if house_button != null:
-		house_button.text = tr("CAT_HOUSE")
-		AppSettingsScript.set_accessible_label(house_button, house_button.text)
+		# Round icon-only button (mockup): the name is spoken / shown as a tooltip.
+		house_button.text = ""
+		AppSettingsScript.set_accessible_label(house_button, tr("CAT_HOUSE"))
 	if quests_button != null:
 		quests_button.text = tr("QUESTS_SHORT")
 		AppSettingsScript.set_accessible_label(quests_button, tr("QUESTS_TITLE"))
 	_refresh_activities()
-	settings_button.text = tr("SETTINGS")
-	AppSettingsScript.set_accessible_label(settings_button, settings_button.text)
+	settings_button.text = ""
+	AppSettingsScript.set_accessible_label(settings_button, tr("SETTINGS"))
 	title_label.text = tr("TITLE")
 	is_continue = has_board_in_progress(level_number)
 	play_button.text = _format_tr("CONTINUE" if is_continue else "PLAY_LEVEL", level_number)
@@ -827,211 +897,179 @@ func _apply_palette() -> void:
 	var is_night: bool = Palette.is_night()
 	var bg_col: Color = Palette.color("bg")
 	var text_col: Color = Palette.color("text")
-	var grid_col: Color = Palette.color("grid")
-	var positive_col: Color = Palette.color("positive")
-	var border_col: Color = grid_col.lightened(0.14) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(text_col.r, text_col.g, text_col.b, 0.14)
-	if is_night:
-		shadow_col = Color(0.0, 0.0, 0.0, 0.28)
-	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.78)
+	var soft_text: Color = Color(text_col.r, text_col.g, text_col.b, 0.80)
 
 	_background.color = bg_col
+	if _background.material == null or _background.get_meta(&"night", not is_night) != is_night:
+		_background.material = UiDraw.backdrop_material(is_night)
+		_background.set_meta(&"night", is_night)
 	title_label.add_theme_color_override("font_color", text_col)
 	fish_label.add_theme_color_override("font_color", text_col)
 	room_name_label.add_theme_color_override("font_color", text_col)
 	room_progress_label.add_theme_color_override("font_color", soft_text)
 
-	var fish_pill_style: StyleBoxFlat = _make_rounded_box(
-		grid_col, PILL_CORNER_RADIUS, border_col, 2, shadow_col, 6, Vector2(0.0, 3.0))
-	fish_pill_style.content_margin_left = 22.0
-	fish_pill_style.content_margin_top = 14.0
-	fish_pill_style.content_margin_right = 24.0
-	fish_pill_style.content_margin_bottom = 14.0
-	_fish_counter.add_theme_stylebox_override("panel", fish_pill_style)
-
+	# Fish pill, activity tray and room card: the kit's cream (dusk indigo at night) storybook shapes.
+	var fish_box: StyleBoxFlat = UiTheme.card_box(&"pill").duplicate() as StyleBoxFlat
+	fish_box.content_margin_left = 16.0
+	fish_box.content_margin_right = 26.0
+	fish_box.content_margin_top = 10.0
+	fish_box.content_margin_bottom = 10.0
+	_fish_counter.add_theme_stylebox_override("panel", fish_box)
 	if _fish_badge != null:
 		_fish_badge.queue_redraw()
 
-	# Room card: soft rounded panel with the vignette framed inside it.
-	var card_style: StyleBoxFlat = _make_rounded_box(
-		grid_col, PANEL_CORNER_RADIUS, border_col, 2, shadow_col, 10, Vector2(0.0, 4.0))
-	_set_box_margins(card_style, 18.0, 18.0)
-	card_style.content_margin_bottom = 22.0
-	room_card.add_theme_stylebox_override("panel", card_style)
+	var tray_box: StyleBoxFlat = UiTheme.card_box(&"card").duplicate() as StyleBoxFlat
+	tray_box.bg_color = UiTokens.color("surface_alt")
+	tray_box.set_corner_radius_all(UiTokens.R_XL)
+	tray_box.content_margin_left = 10.0
+	tray_box.content_margin_right = 10.0
+	tray_box.content_margin_top = 10.0
+	tray_box.content_margin_bottom = 12.0
+	_activity_tray.add_theme_stylebox_override("panel", tray_box)
 
-	var wall_col: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
-	var art_style: StyleBoxFlat = _make_rounded_box(
-		wall_col, ART_CORNER_RADIUS, border_col, 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
-	room_placeholder.add_theme_stylebox_override("panel", art_style)
+	var card_style: StyleBoxFlat = UiTheme.card_box(&"hero").duplicate() as StyleBoxFlat
+	card_style.content_margin_left = 16.0
+	card_style.content_margin_right = 16.0
+	card_style.content_margin_top = 16.0
+	card_style.content_margin_bottom = 18.0
+	room_card.add_theme_stylebox_override("panel", card_style)
+	# The room picture draws its own rounded frame: the placeholder panel stays empty.
+	room_placeholder.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	if _room_art != null:
+		_room_art.frame_fill = card_style.bg_color
+		_room_art.frame_ink = card_style.border_color
 		_room_art.queue_redraw()
+
+	var chip_box: StyleBoxFlat = UiTheme.card_box(&"pill").duplicate() as StyleBoxFlat
+	chip_box.bg_color = Color(chip_box.bg_color.r, chip_box.bg_color.g, chip_box.bg_color.b, 0.92)
+	chip_box.set_border_width_all(2)
+	chip_box.shadow_size = 0
+	chip_box.shadow_offset = Vector2.ZERO
+	chip_box.content_margin_left = 16.0
+	chip_box.content_margin_right = 16.0
+	chip_box.content_margin_top = 4.0
+	chip_box.content_margin_bottom = 5.0
+	_room_name_chip.add_theme_stylebox_override("panel", chip_box)
 
 	var bar: _RoomBar = room_progress_bar as _RoomBar
 	if bar != null:
-		bar.track_color = bg_col
-		bar.border_color = border_col
-		bar.fill_color = positive_col
+		bar.track_color = Color("#3E3566") if is_night else Color("#FFF9EE")
+		bar.border_color = UiTokens.color("ink")
+		bar.fill_color = Palette.color("positive")
 		bar.queue_redraw()
 
-	var chip_col: Color = Palette.blanket_color(TIER_CHIP_BLANKET_INDEX)
-	var chip_style: StyleBoxFlat = _make_rounded_box(
-		chip_col, 22, chip_col.darkened(0.12), 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
-	chip_style.content_margin_left = 22.0
-	chip_style.content_margin_right = 22.0
-	chip_style.content_margin_top = 6.0
-	chip_style.content_margin_bottom = 6.0
-	tier_chip.add_theme_stylebox_override("panel", chip_style)
-	tier_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
+	var tier_box: StyleBoxFlat = UiTheme.card_box(&"pill").duplicate() as StyleBoxFlat
+	tier_box.set_border_width_all(2)
+	tier_box.content_margin_left = 22.0
+	tier_box.content_margin_right = 22.0
+	tier_box.content_margin_top = 5.0
+	tier_box.content_margin_bottom = 6.0
+	tier_chip.add_theme_stylebox_override("panel", tier_box)
+	tier_label.add_theme_color_override("font_color", soft_text)
 
-	var play_text_col: Color = bg_col if is_night else text_col
-	_apply_button_palette(play_button, positive_col, positive_col.darkened(0.12), play_text_col, shadow_col, 28.0)
-
-	var use_custom_button_style: bool = is_night or theme == null
-	var secondary_buttons: Array[Button] = [house_button, settings_button, daily_puzzle_button, album_button]
-	for btn: Button in secondary_buttons:
-		if use_custom_button_style:
-			_apply_button_palette(btn, grid_col, border_col, text_col, shadow_col, 24.0)
-		else:
-			_clear_button_overrides(btn)
-	if quests_button != null:
-		_apply_button_palette(quests_button, Palette.blanket_color(4).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
-		_apply_button_palette(pajama_button, Palette.blanket_color(2).lerp(grid_col, 0.35), border_col, text_col, shadow_col, 12.0)
+	_style_button(play_button, UiTheme.Variant.PRIMARY)
+	for btn: Button in [house_button, settings_button]:
+		_style_button(btn, UiTheme.Variant.CIRCLE)
+	for btn: Button in [daily_puzzle_button, album_button, quests_button, pajama_button, zen_button]:
+		_style_button(btn, UiTheme.Variant.SECONDARY)
 	_apply_locked_looks()
 	if lock_toast != null:
-		var toast_box: StyleBoxFlat = _make_rounded_box(grid_col.lerp(bg_col, 0.2), PILL_CORNER_RADIUS, border_col, 2,
-			shadow_col, 8, Vector2(0.0, 3.0))
-		toast_box.content_margin_left = 28.0
-		toast_box.content_margin_right = 28.0
-		toast_box.content_margin_top = 14.0
-		toast_box.content_margin_bottom = 14.0
-		lock_toast.add_theme_stylebox_override("panel", toast_box)
+		lock_toast.add_theme_stylebox_override("panel", UiTheme.card_box(&"toast"))
 		lock_toast_label.add_theme_color_override("font_color", text_col)
-		var zen_on: bool = ZenMode.is_unlocked(GameState.current_level)
-		_apply_button_palette(zen_button, Palette.blanket_color(1).lerp(grid_col, 0.35) if zen_on else grid_col,
-			border_col, text_col if zen_on else Color(text_col.r, text_col.g, text_col.b, 0.58), shadow_col, 12.0)
+	var zen_on: bool = ZenMode.is_unlocked(GameState.current_level)
+	zen_button.modulate.a = 1.0 if zen_on else LOCKED_ALPHA
 
 	_apply_daily_palette(is_night, bg_col, text_col)
-	_apply_routine_palette(is_night, bg_col, text_col, grid_col, border_col, shadow_col)
+	_apply_routine_palette(is_night)
 
 
-func _apply_routine_palette(is_night: bool, bg_col: Color, text_col: Color, grid_col: Color, border_col: Color,
-		shadow_col: Color) -> void:
+## Kit pillow button looks from UiTheme (cached boxes), keeping this screen's own font sizes.
+func _style_button(button: Button, variant: int) -> void:
+	if button == null:
+		return
+	var pressed_box: StyleBox = UiTheme.button_box(variant, &"pressed")
+	button.add_theme_stylebox_override("normal", UiTheme.button_box(variant, &"normal"))
+	button.add_theme_stylebox_override("hover", UiTheme.button_box(variant, &"hover"))
+	button.add_theme_stylebox_override("pressed", pressed_box)
+	button.add_theme_stylebox_override("hover_pressed", pressed_box)
+	button.add_theme_stylebox_override("disabled", UiTheme.button_box(variant, &"disabled"))
+	button.add_theme_stylebox_override("focus", UiTheme.button_box(variant, &"focus"))
+	var txt: Color = UiTokens.color("on_primary") if variant == UiTheme.Variant.PRIMARY else UiTokens.color("text")
+	_set_button_text_colors(button, txt)
+
+
+func _set_button_text_colors(button: Button, txt: Color) -> void:
+	button.add_theme_color_override("font_color", txt)
+	button.add_theme_color_override("font_hover_color", txt)
+	button.add_theme_color_override("font_pressed_color", txt.darkened(0.08))
+	button.add_theme_color_override("font_hover_pressed_color", txt.darkened(0.08))
+	button.add_theme_color_override("font_focus_color", txt)
+	button.add_theme_color_override("font_disabled_color", Color(txt.r, txt.g, txt.b, 0.50))
+
+
+## Bedtime Routine card like the night mockup: a deep starry violet card, the glowing moon picture and
+## a golden button (the same look by day at 22:00, it is a night card).
+func _apply_routine_palette(is_night: bool) -> void:
 	if routine_card == null:
 		return
-	var lamp_col: Color = Palette.color("lamp")
-	# A quiet, slightly deeper card than the room card, with a faint warm lamp rim.
-	var fill: Color = grid_col.lerp(bg_col, 0.45) if is_night else grid_col.lerp(Palette.blanket_color(2), 0.18)
-	var rim: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, 0.38) if is_night else border_col
-	var card_style: StyleBoxFlat = _make_rounded_box(fill, PANEL_CORNER_RADIUS, rim, 2, shadow_col, 8, Vector2(0.0, 3.0))
-	card_style.content_margin_left = 20.0
-	card_style.content_margin_right = 14.0
-	card_style.content_margin_top = 12.0
-	card_style.content_margin_bottom = 12.0
+	var fill: Color = Color("#4B4385")
+	var ink: Color = UiTokens.color("ink") if is_night else Color("#2E2650")
+	var card_style: StyleBoxFlat = UiTheme.card_box(&"hero").duplicate() as StyleBoxFlat
+	card_style.bg_color = fill
+	card_style.border_color = ink
+	card_style.content_margin_left = 18.0
+	card_style.content_margin_right = 16.0
+	card_style.content_margin_top = 10.0
+	card_style.content_margin_bottom = 10.0
 	routine_card.add_theme_stylebox_override("panel", card_style)
-	routine_title_label.add_theme_color_override("font_color", text_col)
-	routine_sub_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.74))
+	var cream: Color = Color("#FBF1DE")
+	routine_title_label.add_theme_color_override("font_color", cream)
+	routine_sub_label.add_theme_color_override("font_color", Color(cream.r, cream.g, cream.b, 0.80))
 	var moon: _RoutineMoon = routine_moon as _RoutineMoon
 	if moon != null:
-		moon.moon_color = lamp_col if is_night else lamp_col.darkened(0.12)
+		moon.moon_color = Palette.color("lamp")
 		moon.cut_color = fill
-		moon.ink = Color(text_col.r, text_col.g, text_col.b, 0.35)
+		moon.ink = Color(cream.r, cream.g, cream.b, 0.35)
 		moon.queue_redraw()
-	var btn_fill: Color = Palette.blanket_color(ROUTINE_BUTTON_BLANKET_INDEX)
-	_apply_button_palette(routine_button, btn_fill, btn_fill.darkened(0.12), bg_col if is_night else text_col,
-		shadow_col, 24.0)
+	if _routine_stars != null:
+		_routine_stars.queue_redraw()
+	var gold: Color = Color("#F4C766")
+	var radius: int = 22
+	var normal_box: StyleBoxFlat = _make_rounded_box(gold, radius, ink, 3, Color("#231C3F"), 1, Vector2(0.0, 5.0))
+	_set_box_margins(normal_box, 22.0, 12.0)
+	var pressed_box: StyleBoxFlat = _make_rounded_box(gold.darkened(0.08), radius, ink, 3, Color("#231C3F"), 1,
+			Vector2(0.0, 2.0))
+	_set_box_margins(pressed_box, 22.0, 14.0)
+	routine_button.add_theme_stylebox_override("normal", normal_box)
+	routine_button.add_theme_stylebox_override("hover", normal_box)
+	routine_button.add_theme_stylebox_override("pressed", pressed_box)
+	routine_button.add_theme_stylebox_override("hover_pressed", pressed_box)
+	routine_button.add_theme_stylebox_override("disabled", normal_box)
+	routine_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_set_button_text_colors(routine_button, Color("#3A2A1E"))
 
 
 func _apply_daily_palette(is_night: bool, bg_col: Color, text_col: Color) -> void:
 	if daily_lock_label == null:
 		return
-	daily_lock_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.62))
-	var badge_col: Color = Palette.blanket_color(DAILY_BADGE_BLANKET_INDEX)
+	daily_lock_label.add_theme_color_override("font_color", Color(text_col.r, text_col.g, text_col.b, 0.66))
+	var badge_col: Color = UiTokens.color("primary")
 	var badge_style: StyleBoxFlat = _make_rounded_box(
-		badge_col, 18, badge_col.darkened(0.15), 2, Color(0.0, 0.0, 0.0, 0.18), 4, Vector2(0.0, 2.0))
+		badge_col, 18, UiTokens.color("ink"), 2, Color(0.0, 0.0, 0.0, 0.0), 0, Vector2.ZERO)
 	badge_style.content_margin_left = 14.0
 	badge_style.content_margin_right = 14.0
-	badge_style.content_margin_top = 4.0
+	badge_style.content_margin_top = 3.0
 	badge_style.content_margin_bottom = 4.0
 	daily_new_badge.add_theme_stylebox_override("panel", badge_style)
-	daily_new_label.add_theme_color_override("font_color", bg_col if is_night else text_col)
-	var dot: _DailyDot = daily_dot as _DailyDot
-	if dot != null:
-		dot.color = badge_col.darkened(0.05 if is_night else 0.2)
-		dot.rim = bg_col
-		dot.queue_redraw()
-	var a_dot: _DailyDot = album_dot as _DailyDot
-	if a_dot != null:
-		a_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
-		a_dot.rim = bg_col
-		a_dot.queue_redraw()
-	var h_dot: _DailyDot = house_dot as _DailyDot
-	if h_dot != null:
-		h_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
-		h_dot.rim = bg_col
-		h_dot.queue_redraw()
-	var q_dot: _DailyDot = quests_dot as _DailyDot
-	if q_dot != null:
-		q_dot.color = badge_col.darkened(0.05 if is_night else 0.2)
-		q_dot.rim = bg_col
-		q_dot.queue_redraw()
-
-
-func _apply_button_palette(
-	button: Button,
-	fill: Color,
-	border: Color,
-	label_color: Color,
-	shadow_color: Color,
-	margin_x: float
-) -> void:
-	var normal_box: StyleBoxFlat = _make_rounded_box(
-		fill, BUTTON_CORNER_RADIUS, border, 2, shadow_color, 8, Vector2(0.0, 4.0))
-	_set_box_margins(normal_box, margin_x, 18.0)
-
-	var hover_box: StyleBoxFlat = _make_rounded_box(
-		fill.lightened(0.05), BUTTON_CORNER_RADIUS, border.darkened(0.05), 2, shadow_color, 10, Vector2(0.0, 5.0))
-	_set_box_margins(hover_box, margin_x, 18.0)
-
-	var pressed_box: StyleBoxFlat = _make_rounded_box(
-		fill.darkened(0.08), BUTTON_CORNER_RADIUS, border.darkened(0.10), 2, shadow_color, 3, Vector2(0.0, 1.0))
-	_set_box_margins(pressed_box, margin_x, 18.0)
-
-	var disabled_box: StyleBoxFlat = _make_rounded_box(
-		Color(fill.r, fill.g, fill.b, 0.65), BUTTON_CORNER_RADIUS, Color(border.r, border.g, border.b, 0.65), 2,
-		Color(shadow_color.r, shadow_color.g, shadow_color.b, 0.0), 0, Vector2.ZERO)
-	_set_box_margins(disabled_box, margin_x, 18.0)
-
-	button.add_theme_stylebox_override("normal", normal_box)
-	button.add_theme_stylebox_override("hover", hover_box)
-	button.add_theme_stylebox_override("pressed", pressed_box)
-	button.add_theme_stylebox_override("hover_pressed", pressed_box.duplicate() as StyleBoxFlat)
-	button.add_theme_stylebox_override("disabled", disabled_box)
-	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-
-	var pressed_text: Color = label_color.darkened(0.10)
-	var disabled_text: Color = Color(label_color.r, label_color.g, label_color.b, 0.45)
-	button.add_theme_color_override("font_color", label_color)
-	button.add_theme_color_override("font_hover_color", label_color)
-	button.add_theme_color_override("font_pressed_color", pressed_text)
-	button.add_theme_color_override("font_hover_pressed_color", pressed_text)
-	button.add_theme_color_override("font_focus_color", label_color)
-	button.add_theme_color_override("font_disabled_color", disabled_text)
-
-
-func _clear_button_overrides(button: Button) -> void:
-	var style_names: Array[String] = ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]
-	for style_name: String in style_names:
-		button.remove_theme_stylebox_override(style_name)
-	var color_names: Array[String] = [
-		"font_color",
-		"font_hover_color",
-		"font_pressed_color",
-		"font_hover_pressed_color",
-		"font_focus_color",
-		"font_disabled_color",
-	]
-	for color_name: String in color_names:
-		button.remove_theme_color_override(color_name)
+	daily_new_label.add_theme_color_override("font_color", UiTokens.color("on_primary"))
+	# Notification dots: the kit's coral dot picture with a surface-coloured rim.
+	var rim: Color = UiTokens.color("surface") if not is_night else bg_col
+	for dot_ctrl: Control in [daily_dot, album_dot, house_dot, quests_dot]:
+		var dot: _DailyDot = dot_ctrl as _DailyDot
+		if dot != null:
+			dot.color = Color("#F07C6C")
+			dot.rim = rim
+			dot.queue_redraw()
 
 
 func _make_rounded_box(
@@ -1314,11 +1352,16 @@ func _start_music(room_index: int, is_night: bool) -> void:
 class _DailyDot extends Control:
 	var color: Color = Color(0.9, 0.5, 0.6)
 	var rim: Color = Color(1.0, 1.0, 1.0)
+	var _picture: Texture2D = ArtAssets.kit("notif_dot")
 
 	func _draw() -> void:
 		var r: float = minf(size.x, size.y) * 0.5
 		draw_circle(size * 0.5, r, rim)
-		draw_circle(size * 0.5, r - 3.0, color)
+		if _picture != null:
+			var inner: float = (r - 2.0) * 2.0
+			draw_texture_rect(_picture, Rect2(size * 0.5 - Vector2(inner, inner) * 0.5, Vector2(inner, inner)), false)
+		else:
+			draw_circle(size * 0.5, r - 3.0, color)
 
 
 ## Day 19: small crescent moon with two tiny stars on the Bedtime Routine card (drawn, no text).
@@ -1327,9 +1370,17 @@ class _RoutineMoon extends Control:
 	var cut_color: Color = Color(0.23, 0.19, 0.33)
 	var ink: Color = Color(1.0, 1.0, 1.0, 0.3)
 
+	var _picture: Texture2D = UiIcons.picture(&"moon")
+
 	func _draw() -> void:
 		var side: float = minf(size.x, size.y)
 		if side < 4.0:
+			return
+		if _picture != null:
+			var glow_c: Vector2 = size * 0.5
+			for k: int in range(4):
+				draw_circle(glow_c, side * (0.62 - 0.08 * float(k)), Color(moon_color.r, moon_color.g, moon_color.b, 0.06))
+			ArtAssets.draw_contain(self, _picture, Rect2(Vector2.ZERO, size))
 			return
 		var c: Vector2 = size * 0.5 + Vector2(-side * 0.04, side * 0.04)
 		var r: float = side * 0.34
@@ -1347,7 +1398,7 @@ class _RoutineMoon extends Control:
 		draw_colored_polygon(pts, col)
 
 
-## Rounded "12 / 50" room progress bar (Palette bg track, Palette positive fill).
+## Rounded "12 / 50" room progress bar: cream track, green fill, ink outline (UiDraw, no StyleBox per draw).
 class _RoomBar extends Control:
 	var ratio: float = 0.0:
 		set(value):
@@ -1358,43 +1409,121 @@ class _RoomBar extends Control:
 	var border_color: Color = Color.WHITE
 
 	func _draw() -> void:
-		var h: float = size.y
-		var radius: int = int(h * 0.5)
-		var track: StyleBoxFlat = StyleBoxFlat.new()
-		track.bg_color = track_color
-		track.set_corner_radius_all(radius)
-		track.corner_detail = 10
-		track.set_border_width_all(2)
-		track.border_color = border_color
-		draw_style_box(track, Rect2(Vector2.ZERO, size))
-		if ratio <= 0.0:
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		UiDraw.draw_progress_bar(self, rect, ratio, track_color, fill_color, border_color, Color(1.0, 1.0, 1.0, 0.40))
+
+
+## Night mockup routine card: a few twinkle-still stars scattered on the violet card (drawn once).
+class _RoutineStars extends Control:
+	## Kept to the card's edges and around the moon so they never sit on the text.
+	const STARS: PackedVector3Array = [
+		Vector3(0.02, 0.14, 3.0), Vector3(0.17, 0.08, 4.0), Vector3(0.19, 0.90, 3.0), Vector3(0.03, 0.88, 2.5),
+		Vector3(0.36, 0.02, 2.5), Vector3(0.52, 0.03, 3.5), Vector3(0.44, 1.00, 2.5), Vector3(0.62, 0.98, 3.0),
+		Vector3(0.66, 0.06, 2.5),
+	]
+
+	func _draw() -> void:
+		if size.x < 10.0 or size.y < 10.0:
 			return
-		var inset: float = 3.0
-		var inner_w: float = size.x - inset * 2.0
-		var fill_w: float = maxf(inner_w * ratio, h - inset * 2.0)
-		var fill: StyleBoxFlat = StyleBoxFlat.new()
-		fill.bg_color = fill_color
-		fill.set_corner_radius_all(int((h - inset * 2.0) * 0.5))
-		fill.corner_detail = 10
-		draw_style_box(fill, Rect2(Vector2(inset, inset), Vector2(fill_w, h - inset * 2.0)))
-		# Soft highlight on the upper half of the fill.
-		var shine: Color = Color(1.0, 1.0, 1.0, 0.22)
-		var shine_h: float = (h - inset * 2.0) * 0.32
-		if fill_w > shine_h * 3.0:
-			draw_line(Vector2(inset + shine_h * 1.5, inset + shine_h), Vector2(inset + fill_w - shine_h * 1.5, inset + shine_h),
-				shine, shine_h, true)
+		var col: Color = Color(1.0, 0.92, 0.70, 0.85)
+		for st: Vector3 in STARS:
+			var c: Vector2 = Vector2(size.x * st.x, size.y * st.y)
+			var r: float = st.z
+			var pts: PackedVector2Array = PackedVector2Array()
+			for i: int in range(8):
+				var ang: float = float(i) * PI * 0.25 - PI * 0.5
+				pts.append(c + Vector2(cos(ang), sin(ang)) * (r * 1.6 if i % 2 == 0 else r * 0.45))
+			draw_colored_polygon(pts, col)
 
 
-## Cozy room vignette inside the room card (design 8.2 / Day 14): the room fills up while the player
-## moves through its 50 levels. Room 1 (posmod 24) draws the Kitchen; every other room draws the
-## Living Room (lamp from the start, rug at 10, shelf at 20, plant at 30, yarn ball and cat bed at
-## 40, string lights at 50). Window shows the sun by day and the moon with stars at night.
-## Drawn with Palette / RoomTheme colours only and never contains text.
+## Room vignette inside the room card. Art pack: the painted room (ArtAssets.room(room, night)) cover-fitted
+## in a rounded storybook frame and brought to life by the RoomFx child: string lights twinkling one by one,
+## dust motes drifting in the daylight, lamps glowing and pulsing at night, and a cheap touch per room
+## (kettle steam in the kitchen, rain on the library window, fireflies in the garden, snow behind the cabin
+## window and the fire flickering, sea glints at the beach and in Istanbul with tea steam, cherry petals in
+## Kyoto). Overlays run through a throttled _process only while visible with motion on.
+## Fallback (picture missing): the cozy procedural room that fills up over the 50 levels of the room
+## (design 8.2 / Day 14): Living Room / Kitchen here, the other rooms in their RoomArt* drawers.
 class _RoomArt extends Control:
-	var room_index: int = 0
-	var level_in_room: int = 1
+	const FX_STEP: float = 1.0 / 24.0
+	const PIC_SIZE: Vector2 = Vector2(960.0, 644.0)
+	## String light bulbs traced from the painted rooms (normalised picture coordinates; day and night pictures
+	## line up). Living Room, Attic, Winter Cabin, Beach, Istanbul and Kyoto share one strand.
+	const BULBS_SHARED: PackedVector2Array = [
+		Vector2(0.013, 0.107), Vector2(0.042, 0.125), Vector2(0.081, 0.138), Vector2(0.120, 0.143),
+		Vector2(0.158, 0.139), Vector2(0.206, 0.122), Vector2(0.253, 0.090), Vector2(0.291, 0.049),
+		Vector2(0.320, 0.050), Vector2(0.353, 0.081), Vector2(0.389, 0.104), Vector2(0.432, 0.122),
+		Vector2(0.480, 0.132), Vector2(0.515, 0.133), Vector2(0.558, 0.128), Vector2(0.601, 0.114),
+		Vector2(0.642, 0.092), Vector2(0.685, 0.056), Vector2(0.712, 0.044), Vector2(0.742, 0.080),
+		Vector2(0.778, 0.112), Vector2(0.831, 0.141), Vector2(0.878, 0.152), Vector2(0.920, 0.152),
+		Vector2(0.960, 0.142), Vector2(0.991, 0.125),
+	]
+	const BULBS_KITCHEN: PackedVector2Array = [
+		Vector2(0.019, 0.115), Vector2(0.066, 0.125), Vector2(0.113, 0.122), Vector2(0.159, 0.108),
+		Vector2(0.195, 0.090), Vector2(0.229, 0.065), Vector2(0.259, 0.032), Vector2(0.306, 0.036),
+		Vector2(0.344, 0.068), Vector2(0.388, 0.090), Vector2(0.427, 0.103), Vector2(0.466, 0.111),
+		Vector2(0.534, 0.110), Vector2(0.577, 0.101), Vector2(0.619, 0.084), Vector2(0.662, 0.060),
+		Vector2(0.697, 0.030), Vector2(0.755, 0.036), Vector2(0.787, 0.074), Vector2(0.820, 0.102),
+		Vector2(0.852, 0.121), Vector2(0.889, 0.133), Vector2(0.932, 0.138), Vector2(0.971, 0.128),
+	]
+	const BULBS_LIBRARY: PackedVector2Array = [
+		Vector2(0.175, 0.034), Vector2(0.207, 0.055), Vector2(0.241, 0.069), Vector2(0.279, 0.079),
+		Vector2(0.324, 0.081), Vector2(0.360, 0.075), Vector2(0.396, 0.059), Vector2(0.436, 0.028),
+		Vector2(0.514, 0.019), Vector2(0.549, 0.046), Vector2(0.587, 0.066), Vector2(0.631, 0.078),
+		Vector2(0.674, 0.078), Vector2(0.718, 0.061), Vector2(0.752, 0.038), Vector2(0.783, 0.032),
+		Vector2(0.805, 0.056), Vector2(0.832, 0.078), Vector2(0.859, 0.094), Vector2(0.894, 0.107),
+		Vector2(0.935, 0.114), Vector2(0.983, 0.108),
+	]
+	const BULBS_GARDEN: PackedVector2Array = [
+		Vector2(0.467, 0.438), Vector2(0.498, 0.446), Vector2(0.531, 0.446), Vector2(0.564, 0.439),
+		Vector2(0.595, 0.426), Vector2(0.622, 0.410), Vector2(0.663, 0.405), Vector2(0.690, 0.420),
+		Vector2(0.727, 0.431), Vector2(0.762, 0.434), Vector2(0.794, 0.433), Vector2(0.830, 0.426),
+		Vector2(0.862, 0.416), Vector2(0.897, 0.402), Vector2(0.929, 0.384), Vector2(0.961, 0.361),
+	]
+	## Lamps that glow and pulse at night, per room: x, y (normalised picture), radius (fraction of height).
+	const LAMPS: Array[PackedVector3Array] = [
+		[Vector3(0.145, 0.44, 0.30)],
+		[Vector3(0.50, 0.23, 0.30), Vector3(0.33, 0.62, 0.16)],
+		[Vector3(0.50, 0.40, 0.30)],
+		[Vector3(0.12, 0.36, 0.22), Vector3(0.93, 0.80, 0.16)],
+		[Vector3(0.70, 0.37, 0.30)],
+		[Vector3(0.50, 0.63, 0.34), Vector3(0.28, 0.77, 0.14)],
+		[Vector3(0.86, 0.39, 0.28)],
+		[Vector3(0.27, 0.22, 0.20)],
+		[Vector3(0.09, 0.73, 0.22), Vector3(0.43, 0.48, 0.14)],
+	]
+	## Daylight dust motes: x, y (normalised frame), speed, size.
+	const MOTES: PackedVector4Array = [
+		Vector4(0.10, 0.30, 1.0, 2.4), Vector4(0.22, 0.62, 0.7, 1.8), Vector4(0.31, 0.44, 1.2, 2.8),
+		Vector4(0.43, 0.70, 0.8, 2.0), Vector4(0.52, 0.36, 1.1, 2.2), Vector4(0.61, 0.55, 0.9, 2.6),
+		Vector4(0.70, 0.28, 0.6, 1.8), Vector4(0.78, 0.66, 1.3, 2.4), Vector4(0.86, 0.40, 0.8, 2.0),
+		Vector4(0.94, 0.58, 1.0, 2.2), Vector4(0.36, 0.22, 0.9, 1.6), Vector4(0.66, 0.80, 0.7, 2.0),
+	]
+
+	var room_index: int = 0:
+		set(value):
+			room_index = value
+			_load_pictures()
+			queue_redraw()
+	var level_in_room: int = 1:
+		set(value):
+			level_in_room = value
+			queue_redraw()
+	## Room card colour outside the rounded frame corners, and the frame's ink line.
+	var frame_fill: Color = Color(1.0, 0.984, 0.961)
+	var frame_ink: Color = Color(0.306, 0.227, 0.165)
 	var _glow_gradient: Gradient
 	var _glow_texture: GradientTexture2D
+	var _soft: GradientTexture2D
+	var _day_pic: Texture2D = null
+	var _night_pic: Texture2D = null
+	var _fx: Control = null
+	var _fx_time: float = 0.0
+	var _fx_accum: float = 0.0
+	# Cover fit: the frame on screen and the visible part of the picture (normalised).
+	var _frame: Rect2 = Rect2()
+	var _src: Rect2 = Rect2(0.0, 0.0, 1.0, 1.0)
+	var _px: float = 1.0   # screen px per picture px
 
 	func _init() -> void:
 		_glow_gradient = Gradient.new()
@@ -1408,6 +1537,75 @@ class _RoomArt extends Control:
 		_glow_texture.fill_to = Vector2(1.0, 0.5)
 		_glow_texture.width = 128
 		_glow_texture.height = 128
+		var soft_grad: Gradient = Gradient.new()
+		soft_grad.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+		soft_grad.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.42), Color(1, 1, 1, 0)])
+		_soft = GradientTexture2D.new()
+		_soft.gradient = soft_grad
+		_soft.fill = GradientTexture2D.FILL_RADIAL
+		_soft.fill_from = Vector2(0.5, 0.5)
+		_soft.fill_to = Vector2(1.0, 0.5)
+		_soft.width = 64
+		_soft.height = 64
+		_fx = Control.new()
+		_fx.name = "RoomFx"
+		_fx.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fx.draw.connect(_draw_fx)
+		add_child(_fx)
+		resized.connect(_on_resized)
+		_load_pictures()
+
+	func _on_resized() -> void:
+		queue_redraw()
+		if _fx != null:
+			_fx.queue_redraw()
+
+	func _load_pictures() -> void:
+		var room: int = posmod(room_index, Rooms.ROOM_COUNT)
+		if room < Rooms.RELEASED_ROOMS:
+			_day_pic = ArtAssets.room(room, false)
+			_night_pic = ArtAssets.room(room, true)
+		else:
+			_day_pic = null
+			_night_pic = null
+		if _fx != null:
+			_fx.queue_redraw()
+
+	## The painted room for the current theme (the other time of day when one picture is missing).
+	func _picture() -> Texture2D:
+		if Palette.is_night():
+			return _night_pic if _night_pic != null else _day_pic
+		return _day_pic if _day_pic != null else _night_pic
+
+	func _process(delta: float) -> void:
+		if _fx == null or _picture() == null or not is_visible_in_tree() or not UiTokens.motion_enabled():
+			return
+		_fx_accum += delta
+		if _fx_accum >= FX_STEP:
+			_fx_time += _fx_accum
+			_fx_accum = 0.0
+			_fx.queue_redraw()
+
+	func _radius() -> float:
+		return minf(ROOM_FRAME_RADIUS, minf(size.x, size.y) * 0.25)
+
+	func _fit(pic: Texture2D) -> void:
+		_frame = Rect2(Vector2.ZERO, size)
+		var tsz: Vector2 = pic.get_size() if pic != null else PIC_SIZE
+		var tex_aspect: float = tsz.x / maxf(1.0, tsz.y)
+		var frame_aspect: float = _frame.size.x / maxf(1.0, _frame.size.y)
+		if frame_aspect < tex_aspect:
+			var sw: float = frame_aspect / tex_aspect
+			_src = Rect2((1.0 - sw) * 0.5, 0.0, sw, 1.0)
+		else:
+			# Wide frames crop the floor first so the string lights stay in view.
+			var sh: float = tex_aspect / frame_aspect
+			_src = Rect2(0.0, (1.0 - sh) * 0.3, 1.0, sh)
+		_px = _frame.size.x / maxf(1.0, _src.size.x * tsz.x)
+
+	func _to_screen(uv: Vector2) -> Vector2:
+		return _frame.position + (uv - _src.position) / _src.size * _frame.size
 
 	func _draw() -> void:
 		var w: float = size.x
@@ -1415,6 +1613,21 @@ class _RoomArt extends Control:
 		if w < 10.0 or h < 10.0:
 			return
 		var night: bool = Palette.is_night()
+		var pic: Texture2D = _picture()
+		if pic != null:
+			_fit(pic)
+			var pts: PackedVector2Array = UiDraw.rounded_rect_points(_frame, _radius(), 8)
+			if pts.size() > 3:
+				pts.resize(pts.size() - 1)
+				var uvs: PackedVector2Array = PackedVector2Array()
+				for p: Vector2 in pts:
+					uvs.append(_src.position + (p - _frame.position) / _frame.size * _src.size)
+				draw_colored_polygon(pts, Color.WHITE, uvs, pic)
+			return
+
+		# Fallback: the procedural room on a rounded wall.
+		var wall: Color = Palette.color("bg").lerp(Palette.color("grid"), 0.35) if night else Palette.color("bg")
+		UiDraw.draw_rounded_rect(self, Rect2(Vector2.ZERO, size), _radius(), wall)
 		var room: int = posmod(room_index, Rooms.ROOM_COUNT)
 		match room:
 			2:
@@ -2390,3 +2603,229 @@ class _RoomArt extends Control:
 		if pts.size() > 0:
 			out.append(pts[0])
 		return out
+
+	# --- Art pack live overlays (RoomFx child) -------------------------------------------------------
+
+	func _draw_fx() -> void:
+		if size.x < 10.0 or size.y < 10.0:
+			return
+		var pic: Texture2D = _picture()
+		if pic != null:
+			_fit(pic)
+			var night: bool = Palette.is_night()
+			var motion: bool = UiTokens.motion_enabled()
+			var t: float = _fx_time if motion else 0.0
+			var room: int = posmod(room_index, Rooms.ROOM_COUNT)
+			if night:
+				_fx_lamps(room, t, motion)
+			_fx_room_touch(room, night, t, motion)
+			_fx_lights(room, night, t, motion)
+			if not night and motion:
+				_fx_motes(t)
+		_fx_frame()
+
+	func _fx_glow(c: Vector2, r: float, col: Color) -> void:
+		if r <= 0.5 or col.a <= 0.003:
+			return
+		_fx.draw_texture_rect(_soft, Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0), false, col)
+
+	func _bulbs_for(room: int) -> PackedVector2Array:
+		match room:
+			1:
+				return BULBS_KITCHEN
+			2:
+				return BULBS_LIBRARY
+			3:
+				return BULBS_GARDEN
+		return BULBS_SHARED
+
+	## String lights: a warm pulse runs along the strand so the bulbs light up one by one.
+	func _fx_lights(room: int, night: bool, t: float, motion: bool) -> void:
+		var bulbs: PackedVector2Array = _bulbs_for(room)
+		var warm: Color = Color(1.0, 0.86, 0.50)
+		for i: int in range(bulbs.size()):
+			var b: float = 0.6
+			if motion:
+				var wave: float = 0.5 + 0.5 * sin(t * 2.6 - float(i) * 0.62)
+				b = 0.25 + 0.75 * pow(wave, 4.0)
+				b *= 0.94 + 0.06 * sin(t * 11.0 + float(i) * 1.9)
+			var p: Vector2 = _to_screen(bulbs[i])
+			var halo: float = 15.0 * _px * (0.75 + 0.5 * b)
+			if night:
+				_fx_glow(p, halo * 1.25, Color(warm.r, warm.g, warm.b, 0.22 + 0.40 * b))
+				_fx_glow(p, 6.0 * _px, Color(1.0, 0.97, 0.82, 0.35 + 0.55 * b))
+			else:
+				_fx_glow(p, halo, Color(warm.r, warm.g, warm.b, 0.06 + 0.36 * b))
+				_fx_glow(p, 5.0 * _px, Color(1.0, 0.98, 0.85, 0.10 + 0.45 * b))
+
+	## Night lamps: a soft warm pool that breathes slowly.
+	func _fx_lamps(room: int, t: float, motion: bool) -> void:
+		if room < 0 or room >= LAMPS.size():
+			return
+		var lamps: PackedVector3Array = LAMPS[room]
+		var pic_h: float = _frame.size.y / maxf(0.01, _src.size.y)
+		for i: int in range(lamps.size()):
+			var lamp: Vector3 = lamps[i]
+			var pulse: float = 0.5 + 0.5 * sin(t * 1.7 + float(i) * 1.3) if motion else 0.5
+			var c: Vector2 = _to_screen(Vector2(lamp.x, lamp.y))
+			var r: float = lamp.z * pic_h
+			_fx_glow(c, r * (0.92 + 0.10 * pulse), Color(1.0, 0.80, 0.45, 0.16 + 0.12 * pulse))
+			_fx_glow(c, r * 0.35, Color(1.0, 0.90, 0.66, 0.16 + 0.14 * pulse))
+
+	## Daylight dust motes drifting slowly up through the room.
+	func _fx_motes(t: float) -> void:
+		for i: int in range(MOTES.size()):
+			var m: Vector4 = MOTES[i]
+			var x: float = fposmod(m.x + t * 0.010 * m.z, 1.0)
+			var y: float = 0.18 + 0.72 * fposmod(m.y - t * 0.022 * m.z, 1.0)
+			x += sin(t * 0.9 * m.z + float(i) * 1.7) * 0.012
+			var edge: float = smoothstep(0.18, 0.30, y) * (1.0 - smoothstep(0.80, 0.90, y))
+			var tw: float = 0.55 + 0.45 * sin(t * 2.1 + float(i) * 2.3)
+			var p: Vector2 = _frame.position + Vector2(x, y) * _frame.size
+			var col_a: float = 0.70 * edge * tw
+			_fx_glow(p, m.w * 3.2, Color(1.0, 0.96, 0.84, col_a * 0.55))
+			_fx.draw_circle(p, m.w * 0.75, Color(1.0, 0.99, 0.94, col_a))
+
+	func _fx_room_touch(room: int, night: bool, t: float, motion: bool) -> void:
+		match room:
+			1:
+				_fx_flicker(Vector2(0.33, 0.62), 0.11, t, night)
+				if motion:
+					_fx_steam(Vector2(0.348, 0.405), t, night)
+			2:
+				if motion:
+					_fx_rain(Rect2(0.318, 0.17, 0.138, 0.35), t, night)
+			3:
+				if night and motion:
+					_fx_fireflies(Rect2(0.30, 0.50, 0.66, 0.36), t)
+			5:
+				_fx_flicker(Vector2(0.50, 0.64), 0.20, t, night)
+				if motion:
+					_fx_snow(Rect2(0.175, 0.20, 0.18, 0.31), t)
+					_fx_steam(Vector2(0.600, 0.365), t, night)
+			6:
+				_fx_glints(Rect2(0.42, 0.40, 0.16, 0.08) if night else Rect2(0.28, 0.40, 0.44, 0.07), t, motion)
+			7:
+				_fx_glints(Rect2(0.30, 0.38, 0.50, 0.07), t, motion)
+				if motion:
+					_fx_steam(Vector2(0.538, 0.352), t, night)
+			8:
+				if motion:
+					_fx_petals(t)
+
+	## Fire / oven glow flickering (day and night).
+	func _fx_flicker(at: Vector2, radius: float, t: float, night: bool) -> void:
+		var pic_h: float = _frame.size.y / maxf(0.01, _src.size.y)
+		var n: float = 0.5 + 0.25 * sin(t * 7.3) + 0.15 * sin(t * 13.1 + 1.2) + 0.10 * sin(t * 23.0)
+		var c: Vector2 = _to_screen(at)
+		var a: float = (0.16 if night else 0.10) + 0.10 * n
+		_fx_glow(c, radius * pic_h * (0.9 + 0.15 * n), Color(1.0, 0.66, 0.30, a))
+
+	## Three soft wisps rising from a kettle / teapot / mug.
+	func _fx_steam(at: Vector2, t: float, night: bool) -> void:
+		var base: Vector2 = _to_screen(at)
+		var pic_h: float = _frame.size.y / maxf(0.01, _src.size.y)
+		for k: int in range(3):
+			var ph: float = fposmod(t / 2.6 + float(k) / 3.0, 1.0)
+			var rise: float = ph * 0.11 * pic_h
+			var sway: float = sin(ph * TAU * 1.2 + float(k) * 2.0) * 0.012 * pic_h
+			var p: Vector2 = base + Vector2(sway, -rise)
+			var a: float = sin(ph * PI) * (0.38 if night else 0.55)
+			var r: float = (3.0 + 7.0 * ph) * _px
+			_fx_glow(p, r * 1.6, Color(1.0, 1.0, 1.0, a))
+
+	## Rain streaks on the library window.
+	func _fx_rain(win: Rect2, t: float, night: bool) -> void:
+		var r0: Vector2 = _to_screen(win.position)
+		var r1: Vector2 = _to_screen(win.end)
+		var rect: Rect2 = Rect2(r0, r1 - r0)
+		var col: Color = Color(0.86, 0.92, 1.0, 0.42 if night else 0.60)
+		for i: int in range(16):
+			var fx: float = fposmod(float(i) * 0.618034, 1.0)
+			var speed: float = 0.9 + 0.5 * fposmod(float(i) * 0.37, 1.0)
+			var ph: float = fposmod(t * speed * 0.9 + float(i) * 0.211, 1.0)
+			var top: Vector2 = rect.position + Vector2(fx * rect.size.x, ph * rect.size.y)
+			var length: float = rect.size.y * 0.09
+			var bottom: Vector2 = top + Vector2(-length * 0.12, length)
+			if bottom.y > rect.end.y:
+				bottom = top.lerp(bottom, (rect.end.y - top.y) / maxf(0.01, bottom.y - top.y))
+			_fx.draw_line(top, bottom, col, maxf(1.0, 1.4 * _px * 1.4), true)
+
+	## Snowflakes falling behind the cabin window.
+	func _fx_snow(win: Rect2, t: float) -> void:
+		var r0: Vector2 = _to_screen(win.position)
+		var r1: Vector2 = _to_screen(win.end)
+		var rect: Rect2 = Rect2(r0, r1 - r0)
+		for i: int in range(18):
+			var fx: float = fposmod(float(i) * 0.618034 + 0.11, 1.0)
+			var speed: float = 0.10 + 0.07 * fposmod(float(i) * 0.43, 1.0)
+			var ph: float = fposmod(t * speed + float(i) * 0.173, 1.0)
+			var x: float = rect.position.x + fx * rect.size.x + sin(t * 1.3 + float(i)) * rect.size.x * 0.04
+			if x < rect.position.x or x > rect.end.x:
+				continue
+			var p: Vector2 = Vector2(x, rect.position.y + ph * rect.size.y)
+			var a: float = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.9, 1.0, ph))
+			_fx.draw_circle(p, maxf(1.2, (1.2 + fposmod(float(i) * 0.29, 1.0)) * _px * 1.6), Color(1.0, 1.0, 1.0, 0.90 * a))
+
+	## Fireflies over the night garden.
+	func _fx_fireflies(area: Rect2, t: float) -> void:
+		for i: int in range(9):
+			var sx: float = fposmod(float(i) * 0.618034 + 0.05, 1.0)
+			var sy: float = fposmod(float(i) * 0.414214 + 0.2, 1.0)
+			var uv: Vector2 = area.position + Vector2(
+				sx + sin(t * 0.50 + float(i) * 1.9) * 0.06, sy + sin(t * 0.67 + float(i) * 2.7) * 0.08) * area.size
+			var blink: float = clampf(0.5 + 0.5 * sin(t * 1.9 + float(i) * 2.2), 0.0, 1.0)
+			var p: Vector2 = _to_screen(uv)
+			_fx_glow(p, 9.0 * _px * 1.4, Color(0.86, 1.0, 0.55, 0.45 * blink))
+			_fx.draw_circle(p, maxf(1.2, 1.8 * _px), Color(1.0, 1.0, 0.78, 0.9 * blink))
+
+	## Little twinkles on the sea.
+	func _fx_glints(area: Rect2, t: float, motion: bool) -> void:
+		for i: int in range(7):
+			var uv: Vector2 = area.position + Vector2(fposmod(float(i) * 0.618034, 1.0),
+					fposmod(float(i) * 0.38 + 0.1, 1.0)) * area.size
+			var tw: float = 0.5 + 0.5 * sin(t * 2.4 + float(i) * 2.1) if motion else 0.4
+			if tw < 0.45:
+				continue
+			var p: Vector2 = _to_screen(uv)
+			var r: float = (2.0 + 4.0 * (tw - 0.45)) * _px * 1.5
+			var col: Color = Color(1.0, 0.98, 0.88, (tw - 0.45) * 1.6)
+			_fx.draw_line(p - Vector2(r, 0.0), p + Vector2(r, 0.0), col, maxf(1.0, _px * 1.4), true)
+			_fx.draw_line(p - Vector2(0.0, r * 0.7), p + Vector2(0.0, r * 0.7), col, maxf(1.0, _px * 1.2), true)
+
+	## Cherry petals drifting down from the tree in the open shoji (Kyoto).
+	func _fx_petals(t: float) -> void:
+		for i: int in range(10):
+			var ph: float = fposmod(t / 6.5 + float(i) / 10.0, 1.0)
+			var sx: float = 0.56 + 0.18 * fposmod(float(i) * 0.618034, 1.0)
+			var sy: float = 0.14 + 0.10 * fposmod(float(i) * 0.414214, 1.0)
+			var uv: Vector2 = Vector2(sx - 0.20 * ph + sin(ph * TAU * 2.0 + float(i)) * 0.02, sy + 0.50 * ph)
+			var a: float = smoothstep(0.0, 0.1, ph) * (1.0 - smoothstep(0.75, 1.0, ph))
+			var p: Vector2 = _to_screen(uv)
+			var ang: float = t * 2.2 + float(i) * 1.3
+			var rx: float = 3.6 * _px * 1.4
+			var ry: float = 2.0 * _px * 1.4
+			var pts: PackedVector2Array = PackedVector2Array()
+			for k: int in range(8):
+				var a2: float = float(k) / 8.0 * TAU
+				pts.append(p + Vector2(cos(a2) * rx, sin(a2) * ry * absf(cos(ang))).rotated(ang))
+			_fx.draw_colored_polygon(pts, Color(1.0, 0.78, 0.84, 0.92 * a))
+
+	## Storybook frame: the card colour fills the cut-off corners, then an ink line around the picture.
+	func _fx_frame() -> void:
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		var r: float = _radius()
+		var corners: Array[Vector2] = [rect.position, Vector2(rect.end.x, rect.position.y), rect.end,
+				Vector2(rect.position.x, rect.end.y)]
+		var centers: Array[Vector2] = [rect.position + Vector2(r, r), Vector2(rect.end.x - r, rect.position.y + r),
+				rect.end - Vector2(r, r), Vector2(rect.position.x + r, rect.end.y - r)]
+		var starts: Array[float] = [PI, PI * 1.5, 0.0, PI * 0.5]
+		for k: int in range(4):
+			var pts: PackedVector2Array = PackedVector2Array([corners[k]])
+			for step: int in range(9):
+				var a: float = starts[k] + PI * 0.5 * float(step) / 8.0
+				pts.append(centers[k] + Vector2(cos(a), sin(a)) * r)
+			_fx.draw_colored_polygon(pts, frame_fill)
+		var outline: PackedVector2Array = UiDraw.rounded_rect_points(rect.grow(-1.5), maxf(0.0, r - 1.5), 8)
+		if outline.size() > 2:
+			_fx.draw_polyline(outline, frame_ink, 3.0, true)

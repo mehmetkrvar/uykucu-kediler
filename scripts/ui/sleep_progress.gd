@@ -2,19 +2,21 @@ class_name SleepProgress
 extends Control
 
 ## Cozy sleeping-cat progress indicator for Uykucu Kediler (Sleepy Cats).
-## Displays a small sleeping-cat glyph, an animated rounded pill bar
-## (Palette "grid" track, Palette "positive" fill), and localized sleeping
-## count text (e.g. "3 / 7 asleep"). Adapts to day/night Palette updates,
-## locale changes, reduce_motion, and device safe areas.
+## Uses the painted sleep_track / sleep_fill pill textures with sleep_cat riding
+## the end of the animated fill (falling back to procedural vector art when
+## ArtAssets returns null), plus localized sleeping count text (e.g. "3 / 7 asleep").
+## Adapts to day/night Palette updates, locale changes, reduce_motion, and safe areas.
 
 const PaletteScript = preload("res://scripts/autoload/palette.gd")
 const SafeAreaContainerScript = preload("res://scripts/ui/safe_area_container.gd")
 const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 
-const MIN_HEIGHT: float = 44.0
-const BAR_HEIGHT: float = 22.0
+const MIN_HEIGHT: float = 48.0
+const BAR_HEIGHT: float = 44.0
+const BAR_TRACK_HEIGHT: float = 26.0
+const CAT_HEIGHT: float = 40.0
 const GLYPH_SIZE: Vector2 = Vector2(40.0, 34.0)
-const LABEL_FONT_SIZE: int = 24
+const LABEL_FONT_SIZE: int = 22
 const TWEEN_DURATION: float = 0.25
 const STANDALONE_H_PADDING: int = 16
 const BAR_MIN_WIDTH: float = 96.0
@@ -57,6 +59,7 @@ func _ready() -> void:
 	_refresh_texts()
 	if _bar != null:
 		_bar.set_ratio(_display_ratio)
+		_bar.set_all_asleep(total_count > 0 and sleeping_count >= total_count)
 	if _cat_glyph != null:
 		_cat_glyph.all_asleep = total_count > 0 and sleeping_count >= total_count
 		_cat_glyph.queue_redraw()
@@ -76,13 +79,19 @@ func _notification(what: int) -> void:
 
 func set_progress(sleeping: int, total: int) -> void:
 	_ensure_ui()
+	var prev_sleeping: int = sleeping_count
 	total_count = maxi(0, total)
 	sleeping_count = clampi(sleeping, 0, total_count)
 	progress_ratio = float(sleeping_count) / float(total_count) if total_count > 0 else 0.0
 
+	var all_done: bool = total_count > 0 and sleeping_count >= total_count
 	_refresh_texts()
+	if _bar != null:
+		_bar.set_all_asleep(all_done)
+		if sleeping_count > prev_sleeping and is_inside_tree() and not _should_reduce_motion():
+			_bar.play_cat_hop()
 	if _cat_glyph != null:
-		_cat_glyph.all_asleep = total_count > 0 and sleeping_count >= total_count
+		_cat_glyph.all_asleep = all_done
 		_cat_glyph.queue_redraw()
 
 	_animate_fill(progress_ratio)
@@ -117,17 +126,21 @@ func _ensure_ui() -> void:
 
 	_bar = _RoundedProgressBar.new()
 	_bar.name = "ProgressBar"
-	_bar.custom_minimum_size = Vector2(BAR_MIN_WIDTH, BAR_HEIGHT)
+	_bar.custom_minimum_size = Vector2(BAR_MIN_WIDTH, BAR_HEIGHT if _bar.has_cat_art() else BAR_TRACK_HEIGHT)
 	_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_row.add_child(_bar)
+
+	# Hide the procedural left glyph when the painted sleep_cat rides the progress bar.
+	_cat_glyph.visible = not _bar.has_cat_art()
 
 	progress_label = Label.new()
 	progress_label.name = "ProgressLabel"
 	progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	progress_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	progress_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	progress_label.add_theme_font_override(&"font", UiTokens.font(&"bold"))
 	progress_label.add_theme_font_size_override("font_size", LABEL_FONT_SIZE)
 	progress_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_row.add_child(progress_label)
@@ -197,12 +210,15 @@ func _apply_palette() -> void:
 	var sheen_col: Color = Color(1.0, 1.0, 1.0, 0.18 if is_night else 0.28)
 
 	if progress_label != null:
+		progress_label.add_theme_font_override(&"font", UiTokens.font(&"bold"))
 		progress_label.add_theme_color_override("font_color", text_col)
 
 	if _bar != null:
-		_bar.apply_colors(grid_col, positive_col, border_col, sheen_col)
+		var z_col_bar: Color = _palette_color("lamp") if is_night else positive_col
+		_bar.apply_colors(grid_col, positive_col, border_col, sheen_col, is_night, z_col_bar)
 
 	if _cat_glyph != null:
+		_cat_glyph.visible = not (_bar != null and _bar.has_cat_art())
 		var fur_col: Color = _palette_blanket_color(4)
 		var cheek_col: Color = _palette_blanket_color(5)
 		var face_ink: Color = bg_col if is_night else text_col
@@ -332,37 +348,172 @@ func _palette_blanket_color(index: int) -> Color:
 
 class _RoundedProgressBar extends Control:
 
+	const _REF_TRACK_PX: int = 26
+
 	var _ratio: float = 0.0
+	var _all_asleep: bool = false
 	var _track_box: StyleBoxFlat = StyleBoxFlat.new()
 	var _fill_box: StyleBoxFlat = StyleBoxFlat.new()
 	var _sheen_color: Color = Color(1.0, 1.0, 1.0, 0.25)
+	var _z_color: Color = Color("#7BC47F")
+
+	var _track_raw: Texture2D = null
+	var _fill_raw: Texture2D = null
+	var _cat_raw: Texture2D = null
+	var _track_style: StyleBoxTexture = null
+	var _fill_style: StyleBoxTexture = null
+	var _cat_tex: Texture2D = null
+	var _cat_modulate: Color = Color.WHITE
+	var _hop_tween: Tween = null
+	var _cat_hop: float = 0.0:
+		set(value):
+			if not is_equal_approx(_cat_hop, value):
+				_cat_hop = value
+				queue_redraw()
+	var _cat_scale: float = 1.0:
+		set(value):
+			if not is_equal_approx(_cat_scale, value):
+				_cat_scale = value
+				queue_redraw()
 
 	func _init() -> void:
 		_configure_box(_track_box, Color.TRANSPARENT, Color.TRANSPARENT, 2)
 		_configure_box(_fill_box, Color.TRANSPARENT, Color.TRANSPARENT, 0)
+		_load_pack_textures()
+
+	func _exit_tree() -> void:
+		_kill_hop_tween()
+
+	func has_cat_art() -> bool:
+		return _cat_raw != null
 
 	func set_ratio(new_ratio: float) -> void:
 		_ratio = clampf(new_ratio, 0.0, 1.0)
 		queue_redraw()
 
-	func apply_colors(track: Color, fill: Color, border: Color, sheen: Color) -> void:
+	func set_all_asleep(done: bool) -> void:
+		if _all_asleep != done:
+			_all_asleep = done
+			queue_redraw()
+
+	func play_cat_hop() -> void:
+		if _cat_tex == null or not is_inside_tree():
+			return
+		_kill_hop_tween()
+		_hop_tween = create_tween()
+		_hop_tween.set_parallel(true)
+		_hop_tween.tween_property(self, "_cat_hop", 5.0, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_hop_tween.tween_property(self, "_cat_scale", 1.12, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_hop_tween.set_parallel(false)
+		_hop_tween.set_parallel(true)
+		_hop_tween.tween_property(self, "_cat_hop", 0.0, 0.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_hop_tween.tween_property(self, "_cat_scale", 1.0, 0.17).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+	func apply_colors(
+		track: Color,
+		fill: Color,
+		border: Color,
+		sheen: Color,
+		is_night: bool = false,
+		z_color: Color = Color("#7BC47F")
+	) -> void:
 		_configure_box(_track_box, track, border, 2)
 		_configure_box(_fill_box, fill, Color(fill.r, fill.g, fill.b, 0.0), 0)
 		_sheen_color = sheen
+		_z_color = z_color
+		_rebuild_pack_styles(is_night)
 		queue_redraw()
+
+	func _load_pack_textures() -> void:
+		_track_raw = ArtAssets.board_tex("sleep_track")
+		_fill_raw = ArtAssets.board_tex("sleep_fill")
+		_cat_raw = ArtAssets.board_tex("sleep_cat")
+		if _cat_raw != null:
+			_cat_tex = ArtAssets.sized_texture(_cat_raw, int(roundf(CAT_HEIGHT * 1.5)), true)
+
+	func _rebuild_pack_styles(is_night: bool) -> void:
+		var track_mod: Color = Color(0.56, 0.51, 0.72, 0.94) if is_night else Color.WHITE
+		var fill_mod: Color = Color(0.84, 0.92, 0.86, 1.0) if is_night else Color.WHITE
+		_cat_modulate = Color(0.92, 0.90, 0.96, 1.0) if is_night else Color.WHITE
+		_track_style = _build_pill_style(_track_raw, track_mod)
+		_fill_style = _build_pill_style(_fill_raw, fill_mod)
+
+	func _build_pill_style(raw: Texture2D, mod: Color) -> StyleBoxTexture:
+		if raw == null:
+			return null
+		var fitted: Texture2D = ArtAssets.sized_texture(raw, _REF_TRACK_PX, true)
+		if fitted == null:
+			return null
+		var fsz: Vector2 = fitted.get_size()
+		if fsz.x <= 1.0 or fsz.y <= 1.0:
+			return null
+		var mx: float = minf(roundf(fsz.y * 0.46), fsz.x * 0.42)
+		var my: float = minf(roundf(fsz.y * 0.24), fsz.y * 0.42)
+		return ArtAssets.nine_patch_style(fitted, mx, my, mx, my, false, mod)
+
+	func _kill_hop_tween() -> void:
+		if _hop_tween != null and _hop_tween.is_valid():
+			_hop_tween.kill()
+		_hop_tween = null
+		_cat_hop = 0.0
+		_cat_scale = 1.0
 
 	func _draw() -> void:
 		if size.x < 4.0 or size.y < 4.0:
 			return
-		var bar_h: float = size.y
+		if _track_style != null and _fill_style != null:
+			_draw_pack_bar()
+			return
+		_draw_procedural_bar()
+
+	func _draw_pack_bar() -> void:
+		var bar_h: float = minf(BAR_TRACK_HEIGHT, size.y)
+		var has_cat: bool = _cat_tex != null
+		var y_shift: float = 3.0 if (has_cat and size.y > bar_h + 6.0) else 0.0
+		var track_y: float = (size.y - bar_h) * 0.5 + y_shift
+		var track_rect: Rect2 = Rect2(Vector2(0.0, track_y), Vector2(size.x, bar_h))
+		draw_style_box(_track_style, track_rect)
+
+		if _ratio > 0.001:
+			var fill_w: float = track_rect.size.x * _ratio
+			if fill_w >= bar_h * 0.92:
+				draw_style_box(_fill_style, Rect2(track_rect.position, Vector2(fill_w, bar_h)))
+			elif fill_w >= 2.0:
+				var inset: float = 3.0
+				var inner_h: float = maxf(2.0, bar_h - inset * 2.0)
+				var cap_d: float = clampf(fill_w, 4.0, inner_h)
+				var cap_y: float = track_rect.position.y + (bar_h - cap_d) * 0.5
+				var cap_rect: Rect2 = Rect2(Vector2(track_rect.position.x + inset, cap_y), Vector2(cap_d, cap_d))
+				_set_radius(_fill_box, maxi(2, int(roundf(cap_d * 0.5))))
+				draw_style_box(_fill_box, cap_rect)
+
+		if has_cat:
+			var tsz: Vector2 = _cat_tex.get_size()
+			var cat_h: float = minf(CAT_HEIGHT, size.y * 0.96) * _cat_scale
+			var cat_w: float = cat_h * (tsz.x / maxf(tsz.y, 1.0))
+			var fill_end_x: float = track_rect.position.x + track_rect.size.x * _ratio
+			var min_cx: float = track_rect.position.x + cat_w * 0.44
+			var max_cx: float = maxf(min_cx, track_rect.end.x - cat_w * 0.44)
+			var cx: float = clampf(fill_end_x, min_cx, max_cx)
+			var cy: float = track_rect.position.y + bar_h * 0.40 - _cat_hop
+			var cat_rect: Rect2 = Rect2(Vector2(cx - cat_w * 0.5, cy - cat_h * 0.5), Vector2(cat_w, cat_h))
+			ArtAssets.draw_contain(self, _cat_tex, cat_rect, _cat_modulate)
+			if _all_asleep:
+				var z_center: Vector2 = Vector2(minf(size.x - 6.0, cat_rect.end.x + 2.0), maxf(8.0, cat_rect.position.y + 6.0))
+				UiDraw.draw_z(self, z_center, 10.0, _z_color, 1.8)
+
+	func _draw_procedural_bar() -> void:
+		var bar_h: float = minf(BAR_TRACK_HEIGHT, size.y)
+		var track_y: float = (size.y - bar_h) * 0.5
+		var track_rect: Rect2 = Rect2(Vector2(0.0, track_y), Vector2(size.x, bar_h))
 		var radius: int = maxi(4, int(round(bar_h * 0.5)))
 		_set_radius(_track_box, radius)
-		draw_style_box(_track_box, Rect2(Vector2.ZERO, size))
+		draw_style_box(_track_box, track_rect)
 
 		var inset: float = 2.0
 		var inner: Rect2 = Rect2(
-			Vector2(inset, inset),
-			Vector2(maxf(0.0, size.x - inset * 2.0), maxf(0.0, size.y - inset * 2.0))
+			Vector2(track_rect.position.x + inset, track_rect.position.y + inset),
+			Vector2(maxf(0.0, track_rect.size.x - inset * 2.0), maxf(0.0, track_rect.size.y - inset * 2.0))
 		)
 		var fill_w: float = inner.size.x * _ratio
 		if fill_w < 2.0 or inner.size.y < 2.0:

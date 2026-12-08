@@ -32,6 +32,7 @@ var play_button: Button
 var config: Dictionary = {}
 
 var _background: ColorRect
+var _header_cat: _ZenHeaderCat
 var _solved_icon: UiIconView
 var _lock_icon: UiIconView
 var _preview_card: PanelContainer
@@ -228,6 +229,12 @@ func _build_ui() -> void:
 
 	solved_label = _new_label("SolvedLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	solved_row.add_child(solved_label)
+
+	_header_cat = _ZenHeaderCat.new()
+	_header_cat.name = "ZenHeaderCat"
+	_header_cat.custom_minimum_size = Vector2(148.0, 106.0)
+	_header_cat.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	content.add_child(_header_cat)
 
 	title_label = _new_label("TitleLabel", HORIZONTAL_ALIGNMENT_CENTER)
 	content.add_child(title_label)
@@ -427,15 +434,15 @@ func _build_ui() -> void:
 
 		var glyph: _ShapeGlyph = _ShapeGlyph.new()
 		glyph.name = "ShapeGlyph_" + ("rect" if sn.is_empty() else sn)
-		glyph.rows = _shape_masks.get(sn, PackedStringArray()) as PackedStringArray
+		glyph.set_shape(sn, _shape_masks.get(sn, PackedStringArray()) as PackedStringArray)
 		glyph.anchor_left = 0.0
 		glyph.anchor_right = 0.0
 		glyph.anchor_top = 0.5
 		glyph.anchor_bottom = 0.5
-		glyph.offset_left = 10.0
-		glyph.offset_right = 32.0
-		glyph.offset_top = -11.0
-		glyph.offset_bottom = 11.0
+		glyph.offset_left = 8.0
+		glyph.offset_right = 34.0
+		glyph.offset_top = -13.0
+		glyph.offset_bottom = 13.0
 		shb.add_child(glyph)
 		_shape_glyphs[sn] = glyph
 
@@ -576,6 +583,14 @@ func _apply_palette() -> void:
 	UiTheme.apply_card(solved_pill, &"pill")
 	if _solved_icon != null:
 		_solved_icon.queue_redraw()
+	if _header_cat != null:
+		_header_cat.is_night = is_night
+		_header_cat.glow_color = UiTokens.color("lamp") if is_night else pos_col
+		_header_cat.fallback_primary = pos_col
+		_header_cat.fallback_secondary = UiTokens.color("surface")
+		_header_cat.fallback_ink = text_col
+		_header_cat.refresh_float()
+		_header_cat.queue_redraw()
 
 	UiTheme.apply_card(locked_card, &"hero")
 	var lock_hero: _ZenHeroCard = locked_card as _ZenHeroCard
@@ -660,6 +675,7 @@ func _apply_kind_styles() -> void:
 
 
 func _apply_shape_styles() -> void:
+	var is_night: bool = UiTokens.is_night()
 	var cur_shape: String = str(config.get("shape", ""))
 	var text_col: Color = UiTokens.color("text")
 	var on_pos: Color = UiTokens.color("on_positive")
@@ -675,6 +691,9 @@ func _apply_shape_styles() -> void:
 		)
 		var glyph: _ShapeGlyph = _shape_glyphs.get(sn, null) as _ShapeGlyph
 		if glyph != null:
+			glyph.is_night = is_night
+			glyph.is_active = active
+			glyph.badge_color = Color(1.0, 0.94, 0.80, 0.96) if active else Color(0.95, 0.90, 0.82, 0.88)
 			glyph.fill_color = on_pos if active else pajama_col
 			glyph.ink_color = on_pos if active else text_col
 			glyph.queue_redraw()
@@ -737,6 +756,8 @@ func _kill_animations() -> void:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_stagger_tweens.clear()
+	if _header_cat != null:
+		_header_cat.stop_float()
 
 
 func _on_back_pressed() -> void:
@@ -901,16 +922,100 @@ class _TierPaws extends Control:
 				UiIcons.draw(self, &"paw", r, empty_color, empty_color, Color(ink_color.r, ink_color.g, ink_color.b, 0.12))
 
 
-## Shape silhouette badge rendered inside each shape chip via UiIcons.draw_shape_silhouette.
+## Gently floating meditating lotus cat header via ArtAssets.zen_header() with vector lotus fallback.
+class _ZenHeaderCat extends Control:
+	var is_night: bool = false
+	var glow_color: Color = Color("#7BC47F")
+	var fallback_primary: Color = Color("#7BC47F")
+	var fallback_secondary: Color = Color("#FFFBF5")
+	var fallback_ink: Color = Color("#4A3B32")
+
+	var _tex: Texture2D = null
+	var _float_t: float = 0.5:
+		set(value):
+			_float_t = value
+			queue_redraw()
+	var _float_tween: Tween = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var raw: Texture2D = ArtAssets.zen_header()
+		_tex = ArtAssets.sized_texture(raw, 240) if raw != null else null
+
+	func _exit_tree() -> void:
+		stop_float()
+
+	func stop_float() -> void:
+		if _float_tween != null and _float_tween.is_valid():
+			_float_tween.kill()
+		_float_tween = null
+		_float_t = 0.5
+
+	func refresh_float() -> void:
+		if not UiTokens.motion_enabled() or not is_inside_tree():
+			stop_float()
+			return
+		if _float_tween != null and _float_tween.is_valid():
+			return
+		_float_t = 0.0
+		_float_tween = create_tween().set_loops()
+		_float_tween.tween_property(self, "_float_t", 1.0, 2.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_float_tween.tween_property(self, "_float_t", 0.0, 2.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+	func _draw() -> void:
+		if size.x <= 8.0 or size.y <= 8.0:
+			return
+		var center: Vector2 = size * 0.5
+		var bob_y: float = lerpf(-4.5, 4.5, _float_t)
+		var breath: float = lerpf(1.0, 1.022, 1.0 - _float_t)
+		var halo_r: float = minf(size.x, size.y) * 0.46
+		var halo_a: float = 0.20 if is_night else 0.11
+		draw_circle(center + Vector2(0.0, bob_y * 0.35), halo_r, Color(glow_color.r, glow_color.g, glow_color.b, halo_a))
+
+		var pivot: Vector2 = Vector2(center.x, size.y * 0.62 + bob_y)
+		draw_set_transform(pivot, 0.0, Vector2(breath, breath))
+		var art_rect: Rect2 = Rect2(Vector2(-size.x * 0.5 + 4.0, -size.y * 0.62 + 6.0), Vector2(size.x - 8.0, size.y - 12.0))
+		if _tex != null:
+			var tint: Color = Color(0.95, 0.94, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, _tex, art_rect, tint)
+		else:
+			UiIcons.draw_vector(self, &"zen", art_rect, fallback_primary, fallback_secondary, fallback_ink)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Shape badge rendered inside each shape chip via ArtAssets.zen_shape() with silhouette fallback.
 class _ShapeGlyph extends Control:
+	var shape_name: String = ""
 	var rows: PackedStringArray = PackedStringArray()
+	var is_night: bool = false
+	var is_active: bool = false
+	var badge_color: Color = Color(0.95, 0.90, 0.82, 0.88)
 	var fill_color: Color = Color("#B69AE6")
 	var ink_color: Color = Color("#4A3B32")
+	var _tex: Texture2D = null
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	func set_shape(sn: String, mask_rows: PackedStringArray) -> void:
+		shape_name = sn
+		rows = mask_rows
+		var raw: Texture2D = ArtAssets.zen_shape(sn)
+		_tex = ArtAssets.sized_texture(raw, 64) if raw != null else null
+		queue_redraw()
+
 	func _draw() -> void:
-		if rows.is_empty() or size.x <= 4.0 or size.y <= 4.0:
+		if size.x <= 4.0 or size.y <= 4.0:
 			return
-		UiIcons.draw_shape_silhouette(self, rows, Rect2(Vector2.ZERO, size), fill_color, Color(ink_color.r, ink_color.g, ink_color.b, 0.6))
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if _tex != null:
+			if is_night:
+				# zen/shape_*.png are dark espresso silhouettes; give them a cozy warm sticker badge at night.
+				UiDraw.draw_rounded_rect(self, rect, 7.0, badge_color)
+				ArtAssets.draw_contain(self, _tex, rect.grow(-2.5), Color.WHITE)
+			else:
+				ArtAssets.draw_contain(self, _tex, rect, Color.WHITE)
+			return
+		if rows.is_empty():
+			return
+		UiIcons.draw_shape_silhouette(self, rows, rect, fill_color, Color(ink_color.r, ink_color.g, ink_color.b, 0.6))

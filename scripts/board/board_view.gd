@@ -1033,6 +1033,11 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 	seam_col.a = 0.65 if is_night else 0.72
 	var is_decor: bool = BoardDecorScript.draws_floor(style)
 
+	var floor_tex: Texture2D = BoardDecorScript.floor_picture(room_index)
+	if floor_tex != null:
+		_draw_floor_picture(level, floor_tex, outline, radius, is_night)
+		return
+
 	if not _has_void_cells(level):
 		var br: Rect2 = layout.board_rect()
 		var shadow_pts: PackedVector2Array = _rounded_rect_points(
@@ -1109,6 +1114,44 @@ func _draw_floor(level: LevelDataScript, grid_col: Color, outline: Color, is_nig
 	# (carpet, concave corners) is not painted over by that neighbour's base.
 	if is_decor:
 		_draw_decor_floor_cells(level, style, PackedColorArray([base_col, alt_col]), radius, is_night)
+
+
+## Art pack: the room's painted floor (floors/floor_01..09) under the grid, one painted tile per cell where
+## the picture has a tile grid (BoardDecor.floor_tile_spec), otherwise the seamless picture every 2 cells.
+## A rectangular board gets a soft drop shadow and a rounded ink frame (like the pack's game screen); a
+## shaped board a shadow per cell. Night: the picture is multiplied by the room's night floor tint.
+func _draw_floor_picture(level: LevelDataScript, tex: Texture2D, outline: Color, radius: float, is_night: bool) -> void:
+	var tint: Color = BoardDecorScript.floor_night_tint(room_index) if is_night else Color.WHITE
+	var tile_spec: Vector3 = BoardDecorScript.floor_tile_spec(room_index)
+	var shadow_col: Color = Color(0.04, 0.02, 0.10, 0.34) if is_night else Color(outline.r, outline.g, outline.b, 0.16)
+	var frame_col: Color = Color("#1E1830") if is_night else outline
+	if high_contrast_grid:
+		frame_col = Color(0.95, 0.90, 0.83) if is_night else outline.darkened(0.2)
+	if not _has_void_cells(level):
+		var br: Rect2 = layout.board_rect()
+		var frame_w: float = clampf(layout.cell_size * 0.06, 3.0, 5.0)
+		var fr: Rect2 = br.grow(frame_w)
+		var fr_rad: float = radius + frame_w
+		draw_colored_polygon(_rounded_rect_points(Rect2(fr.position + Vector2(0.0, 5.0), fr.size),
+			fr_rad, fr_rad, fr_rad, fr_rad), shadow_col)
+		draw_colored_polygon(_rounded_rect_points(fr, fr_rad, fr_rad, fr_rad, fr_rad), frame_col)
+	else:
+		for y: int in range(level.height):
+			for x: int in range(level.width):
+				var sp: Vector2i = Vector2i(x, y)
+				if level.cell(sp) == LevelDataScript.CELL_VOID:
+					continue
+				var sr: Rect2 = layout.cell_rect(sp)
+				var scr: Vector4 = _cell_outer_radii(level, sp, radius)
+				draw_colored_polygon(_rounded_rect_points(Rect2(sr.position + Vector2(0.0, 4.0), sr.size),
+					scr.x, scr.y, scr.z, scr.w), shadow_col)
+	for y: int in range(level.height):
+		for x: int in range(level.width):
+			var p: Vector2i = Vector2i(x, y)
+			if level.cell(p) == LevelDataScript.CELL_VOID:
+				continue
+			BoardDecorScript.draw_floor_picture_cell(self, tex, layout.cell_rect(p), p, tile_spec,
+				_cell_outer_radii(level, p, radius), tint)
 
 
 ## Day 16: carpet / grass / knit / straw / tile / tatami texture on every non-void cell via BoardDecor.
@@ -1356,25 +1399,35 @@ func _draw_obstacles(level: LevelDataScript, outline: Color, is_night: bool) -> 
 					has_xform = true
 
 			var style: StringName = RoomThemeScript.obstacle_style_at(room_index, p)
-			match style:
-				RoomThemeScript.OBSTACLE_TEAPOT:
-					_draw_teapot(cell_r, p, outline, is_night)
-				RoomThemeScript.OBSTACLE_CUP:
-					_draw_cup(cell_r, p, outline, is_night)
-				RoomThemeScript.OBSTACLE_PLANT:
-					_draw_potted_plant(cell_r, outline, is_night)
-				_:
-					if BoardDecorScript.draws_obstacle(style):
-						var variant: int = posmod(p.x * 7 + p.y * 13 + (p.x >> 1) * 3, 1024)
-						BoardDecorScript.draw_obstacle(self, style, cell_r, outline, is_night, variant)
-					else:
-						_draw_potted_plant(cell_r, outline, is_night)
+			var variant: int = BoardDecorScript.obstacle_variant(p)
+			# Art pack: the painted prop (wiggle transform above still applies); code drawing as fallback.
+			var flip: bool = BoardDecorScript.obstacle_flip(style, variant)
+			if BoardDecorScript.draw_obstacle_picture(self, style, cell_r, is_night, variant, flip):
+				pass
+			else:
+				_draw_obstacle_code(style, cell_r, p, outline, is_night, variant)
 
 			if has_xform:
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 			if flash_alpha > 0.004:
 				_draw_obstacle_flash(cell_r, flash_alpha, is_night)
+
+
+## The code-drawn obstacle (fallback when the painted prop picture is missing).
+func _draw_obstacle_code(style: StringName, cell_r: Rect2, p: Vector2i, outline: Color, is_night: bool, variant: int) -> void:
+	match style:
+		RoomThemeScript.OBSTACLE_TEAPOT:
+			_draw_teapot(cell_r, p, outline, is_night)
+		RoomThemeScript.OBSTACLE_CUP:
+			_draw_cup(cell_r, p, outline, is_night)
+		RoomThemeScript.OBSTACLE_PLANT:
+			_draw_potted_plant(cell_r, outline, is_night)
+		_:
+			if BoardDecorScript.draws_obstacle(style):
+				BoardDecorScript.draw_obstacle(self, style, cell_r, outline, is_night, variant)
+			else:
+				_draw_potted_plant(cell_r, outline, is_night)
 
 
 func _draw_obstacle_tile_base(cell_r: Rect2, outline: Color, is_night: bool) -> void:
@@ -1824,6 +1877,8 @@ func _draw_steam(is_night: bool) -> void:
 	var reduced: bool = _should_reduce_motion()
 	var wisp_col: Color = Color(0.95, 0.94, 1.0) if is_night else Color(1.0, 0.99, 0.97)
 	var max_alpha: float = 0.54 if is_night else 0.66
+	# The code teapot pours to the left, the painted ones (props/obs_teapot_*) to the right.
+	var spout_x: float = 1.0 if ArtAssets.obstacle(RoomThemeScript.OBSTACLE_TEAPOT, 0) != null else -1.0
 
 	for src: _SteamSource in _steam_sources:
 		if not state.level.in_bounds(src.cell):
@@ -1837,7 +1892,7 @@ func _draw_steam(is_night: bool) -> void:
 
 		if reduced:
 			var static_origin: Vector2 = (
-				Vector2(cx - s * 0.33, top_y + s * 0.39)
+				Vector2(cx + spout_x * s * 0.33, top_y + s * 0.39)
 				if src.is_teapot
 				else Vector2(cx, top_y + s * 0.41)
 			)
@@ -1867,9 +1922,9 @@ func _draw_steam(is_night: bool) -> void:
 				if alpha <= 0.01:
 					continue
 				var off: Vector2 = TEAPOT_STEAM_OFFSETS[i]
-				var base_pt: Vector2 = Vector2(cx + off.x * s, top_y + off.y * s)
+				var base_pt: Vector2 = Vector2(cx - spout_x * off.x * s, top_y + off.y * s)
 				var rise_y: float = u * s * TEAPOT_STEAM_RISES[i]
-				var drift_x: float = (-0.06 if i < 2 else 0.03) * s * u
+				var drift_x: float = -spout_x * (-0.06 if i < 2 else 0.03) * s * u
 				var origin_pt: Vector2 = base_pt + Vector2(drift_x, -rise_y)
 				var wisp_h: float = s * lerpf(0.14, 0.24, u) * scale_f
 				var sway: float = s * 0.055 * lerpf(0.6, 1.3, u)
@@ -1969,6 +2024,27 @@ func _draw_remove_ghost_puffs(is_night: bool) -> void:
 		var halo_col: Color = Color(cloud_base.r, cloud_base.g, cloud_base.b, puff_alpha * 0.38)
 		var core_col: Color = Color(cloud_base.r, cloud_base.g, cloud_base.b, puff_alpha)
 
+		# Art pack: painted poof frames (poof_1 burst -> poof_2 -> poof_3 wisp) on the same puff paths.
+		if ArtAssets.poof(0) != null:
+			var tint: Color = Color(0.78, 0.76, 0.92) if is_night else Color.WHITE
+			var frame_idx: int = clampi(int(ease_t * 3.0), 0, 2)
+			var p_alpha: float = fade_in * (1.0 - t) * (0.85 if is_night else 0.95)
+			var pcount: int = ghost.puff_origins.size()
+			for i: int in range(pcount):
+				var orig_p: Vector2 = ghost.puff_origins[i]
+				var pos_p: Vector2 = (
+					center
+					+ Vector2(orig_p.x * half_size.x, orig_p.y * half_size.y)
+					+ ghost.puff_dirs[i] * (ghost.puff_travels[i] * unit * ease_t)
+				)
+				var size_p: float = clampf(unit * ghost.puff_radii[i], 6.0, 20.0) * lerpf(2.4, 2.9, ease_t)
+				BoardDecorScript.draw_poof(self, posmod(frame_idx + i % 2, 3), pos_p, size_p,
+					Color(tint.r, tint.g, tint.b, p_alpha))
+			# One bigger central burst while the quilt shrinks away.
+			var big: float = unit * lerpf(0.55, 0.95, ease_t)
+			BoardDecorScript.draw_poof(self, frame_idx, center, big, Color(tint.r, tint.g, tint.b, p_alpha * 0.9))
+			continue
+
 		var count: int = ghost.puff_origins.size()
 		for i: int in range(count):
 			var orig: Vector2 = ghost.puff_origins[i]
@@ -2042,6 +2118,10 @@ func _draw_single_blanket(
 	var raw_r: Rect2 = layout.rect_to_local(cell_r)
 	var br: Rect2 = raw_r.grow(-BLANKET_INSET)
 	if br.size.x <= 4.0 or br.size.y <= 4.0:
+		return
+
+	if _draw_quilt_blanket(br, color_index, is_fixed, verdict, is_night, anim_scale, anim_alpha, ripple_t,
+			show_mistake_edge):
 		return
 
 	var has_scale: bool = not is_equal_approx(anim_scale, 1.0)
@@ -2119,6 +2199,72 @@ func _draw_single_blanket(
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+## Picture px -> screen px for the blanket quilts (BoardDecor.QUILT_REF_CELL picture px per board cell).
+func _quilt_k() -> float:
+	return layout.cell_size / BoardDecorScript.QUILT_REF_CELL
+
+
+## Art pack blanket: the colour's quilt picture (blanket_0..5, same order as Palette.BLANKETS) stretched as
+## a 9-slice onto br; NO_CAT shows the grey mystery quilt with its "?" medallion. Placement keeps its
+## scale-in and alpha, and the outline ripple becomes a short plush wobble (x and y scale in counter-phase).
+## MULTI_CAT keeps the warning border, show_mistakes the dotted edge. Returns false when the picture is
+## missing (the caller draws the code blanket).
+func _draw_quilt_blanket(
+	br: Rect2,
+	color_index: int,
+	is_fixed: bool,
+	verdict: int,
+	is_night: bool,
+	anim_scale: float,
+	anim_alpha: float,
+	ripple_t: float,
+	show_mistake_edge: bool
+) -> bool:
+	var is_no_cat: bool = verdict == RuleCheckerScript.Verdict.NO_CAT
+	var key: String = "mystery" if is_no_cat else BoardDecorScript.blanket_key(color_index)
+	if BoardDecorScript.quilt_texture(key) == null:
+		return false
+	var sc: Vector2 = Vector2(anim_scale, anim_scale)
+	if ripple_t >= 0.0 and ripple_t < 1.0:
+		var fade: float = (1.0 - ripple_t) * (1.0 - ripple_t)
+		var wob: float = sin(ripple_t * TAU * 1.5) * 0.035 * fade
+		sc *= Vector2(1.0 + wob, 1.0 - wob)
+	var center: Vector2 = br.get_center()
+	var has_xform: bool = not sc.is_equal_approx(Vector2.ONE)
+	if has_xform:
+		draw_set_transform(center - center * sc, 0.0, sc)
+
+	var tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
+	var mod: Color = Color(tint.r, tint.g, tint.b, anim_alpha)
+	BoardDecorScript.draw_quilt(self, key, br, _quilt_k(), mod)
+	if is_no_cat:
+		var unit: float = minf(layout.cell_size, minf(br.size.x, br.size.y))
+		BoardDecorScript.draw_mystery_mark(self, center, clampf(unit * 0.42, 20.0, 56.0), mod)
+
+	var rad: float = minf(BLANKET_CORNER_RADIUS, minf(br.size.x, br.size.y) * 0.24)
+	var closed_pts: PackedVector2Array = _close_polyline(_rounded_rect_points(br, rad, rad, rad, rad))
+	if verdict == RuleCheckerScript.Verdict.MULTI_CAT:
+		var warn_col: Color = _palette_color("warning", Color("#E57373"))
+		draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, (0.30 if is_night else 0.26) * anim_alpha), 6.0, true)
+		draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, warn_col.a * anim_alpha), 3.0, true)
+	elif is_fixed:
+		# Pre-placed blankets: a slightly bolder ink edge so they read as part of the puzzle.
+		var ink: Color = _outline_color()
+		draw_polyline(closed_pts, Color(ink.r, ink.g, ink.b, 0.5 * anim_alpha), 2.0, true)
+
+	if show_mistake_edge and not is_fixed:
+		var warn_base: Color = _palette_color("warning", Color("#E57373"))
+		var dot_base: Color = warn_base.lightened(0.06) if is_night else warn_base.darkened(0.10)
+		var dot_col: Color = Color(dot_base.r, dot_base.g, dot_base.b, 0.96 * anim_alpha)
+		var halo_base: Color = _palette_color("grid", Color("#3A3155")).darkened(0.25) if is_night else _palette_color("bg", Color("#FFF6EC")).lightened(0.65)
+		var halo_col: Color = Color(halo_base.r, halo_base.g, halo_base.b, 0.82 * anim_alpha)
+		_draw_dotted_rounded_rect(br, rad, dot_col, halo_col, 2.7, 10.5)
+
+	if has_xform:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return true
+
+
 func _draw_sure_glow(is_night: bool) -> void:
 	if not sure_glow or _sure_glow_cats.is_empty():
 		return
@@ -2161,6 +2307,14 @@ func _draw_hint_rect(is_night: bool) -> void:
 	var fill_pts: PackedVector2Array = _rounded_rect_points(hr, rad, rad, rad, rad)
 	var fill_alpha: float = lerpf(0.11, 0.21, pulse) if is_night else lerpf(0.10, 0.19, pulse)
 	draw_colored_polygon(fill_pts, Color(lamp_col.r, lamp_col.g, lamp_col.b, fill_alpha))
+
+	# Art pack (day): the stitched hint outline (blanket_hint) pulsing over a soft lamp glow. At night its
+	# dark stitches would vanish on the dark floor, so the lamp-coloured dashes below stay.
+	if not is_night and BoardDecorScript.quilt_texture("hint") != null:
+		var glow_col: Color = Color(lamp_col.r, lamp_col.g, lamp_col.b, lerpf(0.34, 0.62, pulse))
+		draw_polyline(_close_polyline(fill_pts), glow_col, lerpf(6.0, 9.0, pulse), true)
+		BoardDecorScript.draw_quilt(self, "hint", hr, _quilt_k(), Color(1.0, 1.0, 1.0, lerpf(0.82, 1.0, pulse)))
+		return
 
 	var dash_len: float = 13.0
 	var gap_len: float = 8.0
@@ -2259,6 +2413,12 @@ func _draw_invalid_flashes(is_night: bool) -> void:
 		var rad: float = minf(BLANKET_CORNER_RADIUS, minf(fr.size.x, fr.size.y) * 0.24)
 		var pts: PackedVector2Array = _rounded_rect_points(fr, rad, rad, rad, rad)
 		var closed_pts: PackedVector2Array = _close_polyline(pts)
+		# Art pack: the red-bordered error quilt fades out with a soft warning halo.
+		if BoardDecorScript.quilt_texture("error") != null:
+			var tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
+			draw_polyline(closed_pts, Color(warn_col.r, warn_col.g, warn_col.b, (0.30 if is_night else 0.26) * fade), 7.0, true)
+			BoardDecorScript.draw_quilt(self, "error", fr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.9 * fade))
+			continue
 		var fill_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.34 if is_night else 0.30) * fade)
 		var halo_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.28 if is_night else 0.24) * fade)
 		var border_col: Color = Color(warn_col.r, warn_col.g, warn_col.b, (0.92 if is_night else 0.88) * fade)
@@ -2547,6 +2707,20 @@ func _draw_preview(is_night: bool) -> void:
 
 	var color_idx: int = _preview_color_index(preview_rect)
 	var fabric_base: Color = _palette_blanket_color(color_idx)
+	var tint: Color = BoardDecorScript.quilt_night_tint() if is_night else Color.WHITE
+	var quilt_key: String = "error" if _preview_status == DragLogicScript.Status.BLOCKED else BoardDecorScript.blanket_key(color_idx)
+	var use_quilt: bool = BoardDecorScript.quilt_texture(quilt_key) != null
+
+	if _preview_status == DragLogicScript.Status.BLOCKED and use_quilt:
+		# Art pack: the red-bordered error quilt, see-through, with the warning edge on top.
+		var warn_q: Color = _palette_color("warning", Color("#E57373"))
+		BoardDecorScript.draw_quilt(self, "error", pr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.72))
+		draw_polyline(closed_pts, Color(warn_q.r, warn_q.g, warn_q.b, 0.9), 3.0, true)
+		return
+
+	if use_quilt:
+		# Art pack: the predicted colour's quilt, see-through, under the status edge below.
+		BoardDecorScript.draw_quilt(self, quilt_key, pr, _quilt_k(), Color(tint.r, tint.g, tint.b, 0.58 if is_night else 0.6))
 
 	if _preview_status == DragLogicScript.Status.BLOCKED:
 		var warn_col: Color = _palette_color("warning", Color("#E57373"))
@@ -2559,10 +2733,11 @@ func _draw_preview(is_night: bool) -> void:
 		return
 
 	# Semi-transparent fabric preview: predicted blanket color (~0.45 alpha) + faint pattern.
-	var fabric_alpha: float = 0.46 if is_night else 0.45
-	var fabric_fill: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, fabric_alpha)
-	draw_colored_polygon(pts, fabric_fill)
-	_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.55)
+	if not use_quilt:
+		var fabric_alpha: float = 0.46 if is_night else 0.45
+		var fabric_fill: Color = Color(fabric_base.r, fabric_base.g, fabric_base.b, fabric_alpha)
+		draw_colored_polygon(pts, fabric_fill)
+		_draw_blanket_pattern(pr, rad, color_idx, fabric_base, is_night, 0.55)
 
 	match _preview_status:
 		DragLogicScript.Status.CORRECT:

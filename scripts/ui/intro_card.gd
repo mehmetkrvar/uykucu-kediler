@@ -34,6 +34,7 @@ var text_label: Label = null
 var ok_button: Button = null
 
 var _illustration: _IntroIllustration = null
+var _day_card_box: StyleBoxTexture = null
 var _ui_built: bool = false
 var _is_open: bool = false
 var _opened_msec: int = 0
@@ -372,22 +373,30 @@ func _apply_palette() -> void:
 			backdrop.color = Color(text_col.r, text_col.g, text_col.b, 0.46)
 
 	if card != null:
-		var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
-		var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
-		var card_box: StyleBoxFlat = _make_rounded_box(
-			card_fill,
-			CARD_CORNER_RADIUS,
-			border_col,
-			2,
-			card_shadow,
-			18,
-			Vector2(0.0, 8.0)
-		)
-		card_box.content_margin_left = 28.0
-		card_box.content_margin_top = 28.0
-		card_box.content_margin_right = 28.0
-		card_box.content_margin_bottom = 28.0
-		card.add_theme_stylebox_override("panel", card_box)
+		var applied_kit: bool = false
+		if not is_night:
+			if _day_card_box == null:
+				_day_card_box = ArtAssets.make_kit_stylebox("card_panel", 176, 0.18, 0.16, 0.22, 28.0, 28.0, Color.WHITE)
+			if _day_card_box != null:
+				card.add_theme_stylebox_override("panel", _day_card_box)
+				applied_kit = true
+		if not applied_kit:
+			var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
+			var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
+			var card_box: StyleBoxFlat = _make_rounded_box(
+				card_fill,
+				CARD_CORNER_RADIUS,
+				border_col,
+				2,
+				card_shadow,
+				18,
+				Vector2(0.0, 8.0)
+			)
+			card_box.content_margin_left = 28.0
+			card_box.content_margin_top = 28.0
+			card_box.content_margin_right = 28.0
+			card_box.content_margin_bottom = 28.0
+			card.add_theme_stylebox_override("panel", card_box)
 
 	if title_label != null:
 		title_label.add_theme_color_override("font_color", text_col)
@@ -645,6 +654,8 @@ class _IntroIllustration extends Control:
 	var _reduce_motion: bool = false
 	var _active: bool = false
 	var _anim_time: float = 0.0
+	var _art_tex: Texture2D = null
+	var _sparkle_tex: Texture2D = null
 
 	var _is_night: bool = false
 	var _bg: Color = Color("#FFF6EC")
@@ -676,6 +687,9 @@ class _IntroIllustration extends Control:
 		_room_index = p_room_index
 		_reduce_motion = reduced
 		_anim_time = STATIC_FINAL_TIME if reduced else 0.0
+		_art_tex = ArtAssets.intro_art(_key)
+		if _sparkle_tex == null:
+			_sparkle_tex = ArtAssets.vfx("sparkle")
 		_sync_process()
 		queue_redraw()
 
@@ -739,6 +753,10 @@ class _IntroIllustration extends Control:
 		draw_colored_polygon(frame_pts, frame_fill)
 		draw_polyline(_close_poly(frame_pts), Color(frame_border.r, frame_border.g, frame_border.b, 0.7), 2.0, true)
 
+		if _art_tex != null:
+			_draw_painted_intro()
+			return
+
 		match _key:
 			"obstacle":
 				_draw_obstacle_demo()
@@ -767,6 +785,62 @@ class _IntroIllustration extends Control:
 
 	func _demo_time() -> float:
 		return STATIC_FINAL_TIME if _reduce_motion else fmod(_anim_time, LOOP_SEC)
+
+	func _draw_painted_intro() -> void:
+		if _art_tex == null:
+			return
+		var tsz: Vector2 = _art_tex.get_size()
+		if tsz.x <= 0.0 or tsz.y <= 0.0:
+			return
+		var t: float = _demo_time()
+		var phase: float = (t / LOOP_SEC) * TAU
+		var bob_y: float = 0.0
+		var breath: float = 0.0
+		var rot: float = 0.0
+		if not _reduce_motion:
+			bob_y = sin(phase) * 6.0
+			breath = sin(phase - 0.5) * 0.018
+			rot = sin(phase) * 0.016
+
+		var pad_x: float = 18.0
+		var pad_y: float = 16.0
+		var avail_sz: Vector2 = Vector2(maxf(size.x - pad_x * 2.0, 20.0), maxf(size.y - pad_y * 2.0, 20.0))
+		var sc: float = minf(avail_sz.x / tsz.x, avail_sz.y / tsz.y)
+		var dst_sz: Vector2 = tsz * sc
+		var center: Vector2 = size * 0.5
+
+		# Soft ground shadow that gently tightens as the painted art floats upward.
+		var lift: float = clampf((-bob_y + 6.0) / 12.0, 0.0, 1.0)
+		var sh_rx: float = minf(dst_sz.x, dst_sz.y) * lerpf(0.30, 0.25, lift)
+		var sh_ry: float = maxf(sh_rx * 0.14, 5.0)
+		var sh_c: Vector2 = Vector2(center.x, minf(size.y - 16.0, center.y + dst_sz.y * 0.48))
+		var sh_col: Color = Color(0.05, 0.03, 0.12, lerpf(0.28, 0.16, lift)) if _is_night \
+			else Color(_ink.r, _ink.g, _ink.b, lerpf(0.14, 0.08, lift))
+		draw_set_transform(sh_c, 0.0, Vector2(sh_rx, sh_ry))
+		draw_circle(Vector2.ZERO, 1.0, sh_col)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		var mod: Color = Color(0.95, 0.93, 0.99, 1.0) if _is_night else Color.WHITE
+		var local_rect: Rect2 = Rect2(-dst_sz * 0.5, dst_sz)
+		draw_set_transform(center + Vector2(0.0, bob_y - 2.0), rot, Vector2(1.0 + breath, 1.0 - breath * 0.6))
+		draw_texture_rect(_art_tex, local_rect, false, mod)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		if _sparkle_tex != null:
+			var sp_offsets: Array[Vector2] = [
+				Vector2(-dst_sz.x * 0.44, -dst_sz.y * 0.34),
+				Vector2(dst_sz.x * 0.44, -dst_sz.y * 0.24),
+			]
+			for i: int in range(sp_offsets.size()):
+				var tw: float = (0.55 + 0.45 * sin(phase + float(i) * PI)) if not _reduce_motion else 0.55
+				var sp_sz: float = (18.0 + 4.0 * tw) if i == 0 else (14.0 + 3.0 * tw)
+				var sp_pos: Vector2 = center + sp_offsets[i] + Vector2(0.0, bob_y * 0.35)
+				ArtAssets.draw_contain(
+					self,
+					_sparkle_tex,
+					Rect2(sp_pos - Vector2(sp_sz, sp_sz) * 0.5, Vector2(sp_sz, sp_sz)),
+					Color(1.0, 0.97, 0.88, 0.72 * tw)
+				)
 
 	func _bcol(idx: int) -> Color:
 		if _blankets.is_empty():

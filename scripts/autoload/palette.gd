@@ -38,6 +38,14 @@ const DAY: Dictionary[String, Color] = {
 	"info": Color("#76B5D9"),
 	"pajama": Color("#B69AE6"),
 	"backdrop": Color("#3B2C227A"),
+	# Art pack UI kit (assets/art/ui/kit): peach primary pill, espresso outline, pale drop band.
+	"primary": Color("#FBB18A"),
+	"on_primary": Color("#4A3B32"),
+	"ink": Color("#4E3A2A"),
+	"drop": Color("#DEC5A6"),
+	"honey": Color("#F5D580"),
+	"track_off": Color("#DBC39D"),
+	"notif": Color("#F88C70"),
 }
 
 const NIGHT: Dictionary[String, Color] = {
@@ -60,6 +68,14 @@ const NIGHT: Dictionary[String, Color] = {
 	"info": Color("#78A7C9"),
 	"pajama": Color("#A78ED6"),
 	"backdrop": Color("#100B1FB8"),
+	# Art pack night menu: dusky peach primary, deep indigo outline, dark drop band.
+	"primary": Color("#D8957A"),
+	"on_primary": Color("#2B1D17"),
+	"ink": Color("#19132B"),
+	"drop": Color("#0E0A1AB3"),
+	"honey": Color("#E2BE6E"),
+	"track_off": Color("#4A4068"),
+	"notif": Color("#F28570"),
 }
 
 const BLANKETS: Array[Color] = [

@@ -166,8 +166,16 @@ func _test_build_top_bar() -> void:
 	_check(title != null and title.text == "Daily Puzzle", "build_top_bar 'title' displays title text")
 	_check(fish != null, "build_top_bar 'fish' is FishPill when with_fish is true")
 
+	_check(int(back.get_meta(&"ui_variant", -1)) == UiTheme.Variant.CIRCLE, "build_top_bar 'back' is a round kit button")
+
 	root.add_child(bar)
 	bar.size = Vector2(672.0, 96.0)
+	await process_frame
+	var dot: Control = UiWidgets.add_notif_dot(back)
+	_check(dot != null and dot.mouse_filter == Control.MOUSE_FILTER_IGNORE, "add_notif_dot adds a pointer-transparent dot")
+	_check(UiWidgets.add_notif_dot(back) == dot, "add_notif_dot is idempotent")
+	await process_frame
+	dot.visible = false
 	await process_frame
 	root.remove_child(bar)
 	bar.free()

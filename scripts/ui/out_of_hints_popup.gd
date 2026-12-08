@@ -14,6 +14,7 @@ const THEME_PATH: String = "res://ui/theme/main_theme.tres"
 const DEFAULT_FISH_PRICE: int = RewardsScript.HINT_PRICE
 const FISH_ICON_SIZE: Vector2 = Vector2(28.0, 20.0)
 const BULB_ICON_SIZE: Vector2 = Vector2(36.0, 36.0)
+const SAD_PAMUK_SIZE: Vector2 = Vector2(132.0, 132.0)
 const MIN_BUTTON_HEIGHT: float = 96.0
 const MAX_CARD_WIDTH: float = 600.0
 const CARD_SIDE_MARGIN: float = 64.0
@@ -33,6 +34,9 @@ var buy_fish_icon: FishIconScript = null
 var buy_label: Label = null
 var close_button: Button = null
 
+var _sad_pamuk: _SadPamukView = null
+var _day_card_box: StyleBoxTexture = null
+var _close_icon_tex: Texture2D = null
 var _ui_built: bool = false
 var _is_open: bool = false
 var _fish_price: int = DEFAULT_FISH_PRICE
@@ -71,6 +75,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	UiWidgets.cancel_modal_tween(self, card)
+	if _sad_pamuk != null:
+		_sad_pamuk.set_active(false)
 	_disconnect_signals()
 
 
@@ -118,12 +124,16 @@ func open(price: int = DEFAULT_FISH_PRICE) -> void:
 	_is_open = true
 	visible = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	if _sad_pamuk != null:
+		_sad_pamuk.set_active(true)
 	UiWidgets.modal_open(self, card)
 
 
 ## Synchronously hides the modal without emitting purchased or closed.
 func close() -> void:
 	UiWidgets.cancel_modal_tween(self, card)
+	if _sad_pamuk != null:
+		_sad_pamuk.set_active(false)
 	_is_open = false
 	visible = false
 
@@ -204,6 +214,16 @@ func _ensure_ui() -> void:
 	header_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_wrap.add_child(header_vbox)
 
+	_close_icon_tex = ArtAssets.icon("close_x")
+
+	_sad_pamuk = _SadPamukView.new()
+	_sad_pamuk.name = "SadPamukArt"
+	_sad_pamuk.custom_minimum_size = SAD_PAMUK_SIZE
+	_sad_pamuk.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_sad_pamuk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sad_pamuk.load_art()
+	header_vbox.add_child(_sad_pamuk)
+
 	bulb_icon = UiIconView.new()
 	bulb_icon.name = "BulbIcon"
 	bulb_icon.icon_id = &"bulb"
@@ -214,6 +234,10 @@ func _ensure_ui() -> void:
 	bulb_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	bulb_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header_vbox.add_child(bulb_icon)
+
+	var has_sad_art: bool = _sad_pamuk.has_art()
+	_sad_pamuk.visible = has_sad_art
+	bulb_icon.visible = not has_sad_art
 
 	title_label = Label.new()
 	title_label.name = "TitleLabel"
@@ -440,6 +464,13 @@ func _point_inside_card(local_pos: Vector2) -> bool:
 
 func _apply_palette() -> void:
 	UiWidgets.style_modal(backdrop, card)
+	if card != null and not UiTokens.is_night() and not UiTokens.high_contrast():
+		if _day_card_box == null:
+			_day_card_box = ArtAssets.make_kit_stylebox("card_panel", 176, 0.18, 0.16, 0.22, 28.0, 26.0, Color.WHITE)
+		if _day_card_box != null:
+			card.add_theme_stylebox_override(&"panel", _day_card_box)
+	if _sad_pamuk != null:
+		_sad_pamuk.queue_redraw()
 	if title_label != null:
 		UiTheme.apply_label(title_label, UiTokens.TYPE_H1, &"display", "text")
 	if bulb_icon != null:
@@ -455,6 +486,8 @@ func _apply_palette() -> void:
 	_refresh_buy_visuals()
 	if close_button != null:
 		UiTheme.apply_button(close_button, UiTheme.Variant.SECONDARY, UiTokens.TYPE_H2)
+		if _close_icon_tex != null:
+			ArtAssets.apply_button_icon(close_button, _close_icon_tex, 24, 10)
 
 
 func _on_theme_changed(_is_night: bool) -> void:
@@ -484,3 +517,78 @@ func _play_sfx(id: StringName) -> void:
 	var audio: Node = _get_audio()
 	if audio != null and audio.has_method("play_sfx"):
 		audio.call("play_sfx", id)
+
+
+## Gently bobbing sad Pamuk portrait shown at the top of OutOfHintsPopup.
+class _SadPamukView:
+	extends Control
+
+	const BOB_PERIOD: float = 2.6
+	const BOB_AMPLITUDE: float = 4.5
+
+	var _tex: Texture2D = null
+	var _active: bool = false
+	var _time: float = 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_process(false)
+
+	func load_art() -> void:
+		_tex = ArtAssets.pamuk("sad")
+
+	func has_art() -> bool:
+		return _tex != null
+
+	func set_active(on: bool) -> void:
+		_active = on
+		if not on:
+			_time = 0.0
+		set_process(_active and _tex != null and UiTokens.motion_enabled())
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if not _active or not visible or _tex == null or not UiTokens.motion_enabled():
+			set_process(false)
+			return
+		_time += maxf(delta, 0.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		if _tex == null or size.x < 16.0 or size.y < 16.0:
+			return
+		var tsz: Vector2 = _tex.get_size()
+		if tsz.x <= 0.0 or tsz.y <= 0.0:
+			return
+		var motion: bool = _active and UiTokens.motion_enabled()
+		var phase: float = (_time / BOB_PERIOD) * TAU
+		var bob_y: float = sin(phase) * BOB_AMPLITUDE if motion else 0.0
+		var breath: float = sin(phase - 0.5) if motion else 0.0
+		var sx: float = 1.0 - breath * 0.014
+		var sy: float = 1.0 + breath * 0.022
+
+		var is_night: bool = UiTokens.is_night()
+		var center: Vector2 = size * 0.5
+		var glow_base: Color = UiTokens.color("lamp") if is_night else UiTokens.color("accent")
+		draw_circle(center + Vector2(0.0, 2.0), minf(size.x, size.y) * 0.44,
+			Color(glow_base.r, glow_base.g, glow_base.b, 0.14 if is_night else 0.11))
+
+		var lift: float = clampf((-bob_y + BOB_AMPLITUDE) / (BOB_AMPLITUDE * 2.0), 0.0, 1.0)
+		var sh_col: Color = Color(0.04, 0.02, 0.10, lerpf(0.28, 0.16, lift)) if is_night \
+			else Color(0.29, 0.23, 0.20, lerpf(0.14, 0.08, lift))
+		var sh_rx: float = size.x * lerpf(0.32, 0.27, lift)
+		var sh_ry: float = maxf(size.y * 0.06, 4.0)
+		draw_set_transform(Vector2(center.x, size.y - 8.0), 0.0, Vector2(sh_rx, sh_ry))
+		draw_circle(Vector2.ZERO, 1.0, sh_col)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		var pad: float = 8.0
+		var avail_sz: Vector2 = Vector2(maxf(size.x - pad * 2.0, 16.0), maxf(size.y - pad * 2.0, 16.0))
+		var sc: float = minf(avail_sz.x / tsz.x, avail_sz.y / tsz.y)
+		var dst_sz: Vector2 = tsz * sc
+		var base_rect: Rect2 = Rect2(center - dst_sz * 0.5 + Vector2(0.0, bob_y - 2.0), dst_sz)
+		var pivot: Vector2 = Vector2(center.x, base_rect.end.y - dst_sz.y * 0.06)
+		var local_rect: Rect2 = Rect2(base_rect.position - pivot, dst_sz)
+		draw_set_transform(pivot, 0.0, Vector2(sx, sy))
+		draw_texture_rect(_tex, local_rect, false, Color.WHITE)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

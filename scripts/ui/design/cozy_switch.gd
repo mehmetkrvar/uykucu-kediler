@@ -2,17 +2,22 @@ class_name CozySwitch
 extends Button
 
 ## Cozy sliding toggle switch that acts as a drop-in replacement for On/Off Button controls.
-## Screens continue to set `text` and connect `pressed`; setting `switch_on` animates
-## a shadowed cream thumb across a 64x36 pill track on the right edge while reserving
-## right content margin so left-aligned button text never overlaps the track.
+## Screens continue to set `text` and connect `pressed`. The switch is the art pack's paw toggle
+## (assets/art/ui/kit toggle_off / toggle_on): setting `switch_on` tweens between the two pictures
+## (cross-fade with a small squash-and-pop) on the right edge, while the right content margin keeps
+## the left-aligned text clear of it. Falls back to the code-drawn track and thumb without pictures.
 
-const TRACK_WIDTH: float = 64.0
-const TRACK_HEIGHT: float = 36.0
+const TRACK_WIDTH: float = 72.0
+const TRACK_HEIGHT: float = 38.0
 const TRACK_RIGHT_PAD: float = 12.0
 const THUMB_PADDING: float = 4.0
 const LEFT_TEXT_MARGIN: float = 16.0
-const RIGHT_TEXT_MARGIN: float = 88.0
+const RIGHT_TEXT_MARGIN: float = 96.0
 const DEFAULT_MIN_WIDTH: float = 152.0
+## Peak extra scale of the toggle half-way through a flip (press feel of the paw sliding over).
+const FLIP_POP: float = 0.07
+## Night: the cream kit pictures are dimmed toward the indigo cards.
+const NIGHT_MODULATE: Color = Color(0.84, 0.81, 0.93, 1.0)
 
 ## Current toggle state. Tweens the thumb over DUR_MICRO when motion is enabled.
 var switch_on: bool = false:
@@ -25,6 +30,8 @@ var switch_on: bool = false:
 var _thumb_t: float = 0.0
 var _thumb_tween: Tween = null
 var _applying_style: bool = false
+var _tex_off: Texture2D = null
+var _tex_on: Texture2D = null
 
 
 func _init() -> void:
@@ -36,6 +43,7 @@ func _init() -> void:
 func _ready() -> void:
 	alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_thumb_t = 1.0 if switch_on else 0.0
+	_load_pictures()
 	refresh_style()
 	_connect_palette()
 	if not resized.is_connected(queue_redraw):
@@ -97,16 +105,46 @@ func _draw() -> void:
 	var track_x: float = size.x - TRACK_RIGHT_PAD - TRACK_WIDTH
 	var track_y: float = (size.y - TRACK_HEIGHT) * 0.5
 	var track_rect: Rect2 = Rect2(Vector2(track_x, track_y), Vector2(TRACK_WIDTH, TRACK_HEIGHT))
+	if _tex_off != null and _tex_on != null:
+		_draw_picture_toggle(track_rect)
+	else:
+		_draw_vector_toggle(track_rect)
+
+
+func _draw_picture_toggle(track_rect: Rect2) -> void:
+	var hc: bool = UiTokens.high_contrast()
+	var mod: Color = NIGHT_MODULATE if UiTokens.is_night() else Color.WHITE
+	if disabled:
+		mod.a = 0.5
+	# Squash-and-pop while the paw slides across (0 at rest, peak mid-flip).
+	var pop: float = sin(clampf(_thumb_t, 0.0, 1.0) * PI) * FLIP_POP
+	var rect: Rect2 = track_rect.grow_individual(
+		track_rect.size.x * pop * 0.5, track_rect.size.y * pop * 0.3,
+		track_rect.size.x * pop * 0.5, track_rect.size.y * pop * 0.3
+	)
+	var t: float = clampf(_thumb_t, 0.0, 1.0)
+	if t < 1.0:
+		ArtAssets.draw_contain(self, _tex_off, rect, Color(mod.r, mod.g, mod.b, mod.a * (1.0 - t)))
+	if t > 0.0:
+		ArtAssets.draw_contain(self, _tex_on, rect, Color(mod.r, mod.g, mod.b, mod.a * t))
+	if hc and t > 0.5:
+		var check_col: Color = UiTokens.color("on_positive")
+		var check_rect: Rect2 = Rect2(
+			Vector2(track_rect.position.x + track_rect.size.x * 0.12, track_rect.position.y + track_rect.size.y * 0.24),
+			Vector2(track_rect.size.y * 0.5, track_rect.size.y * 0.52)
+		)
+		UiIcons.draw(self, &"check", check_rect, check_col, check_col, check_col)
+
+
+func _draw_vector_toggle(track_rect: Rect2) -> void:
 	var track_r: float = TRACK_HEIGHT * 0.5
 
-	var off_fill: Color = UiTokens.color("surface_alt")
+	var off_fill: Color = UiTokens.color("track_off")
 	var on_fill: Color = UiTokens.color("positive")
 	var track_fill: Color = off_fill.lerp(on_fill, _thumb_t)
 	var hc: bool = UiTokens.high_contrast()
-	var border_w: float = 3.0 if hc else 2.0
-	var off_border: Color = UiTokens.color("border_strong") if hc else UiTokens.color("border")
-	var on_border: Color = UiTokens.color("border_strong") if hc else on_fill.darkened(0.20)
-	var track_border: Color = off_border.lerp(on_border, _thumb_t)
+	var border_w: float = 3.0
+	var track_border: Color = UiTokens.color("border_strong") if hc and UiTokens.is_night() else UiTokens.color("ink")
 	if disabled:
 		track_fill = track_fill.lerp(off_fill, 0.45)
 		track_fill.a = 0.62
@@ -116,10 +154,6 @@ func _draw() -> void:
 	var inner_rect: Rect2 = track_rect.grow(-border_w)
 	var inner_r: float = maxf(track_r - border_w, 2.0)
 	UiDraw.draw_rounded_rect(self, inner_rect, inner_r, track_fill)
-	if _thumb_t > 0.05 and not disabled:
-		var rim_col: Color = UiTokens.color("highlight")
-		rim_col.a *= _thumb_t
-		UiDraw.draw_inner_rim(self, inner_rect, inner_r, rim_col, 1.2)
 
 	if hc and _thumb_t > 0.5:
 		var check_col: Color = UiTokens.color("on_positive")
@@ -138,21 +172,22 @@ func _draw() -> void:
 	var thumb_center: Vector2 = Vector2(thumb_cx, thumb_cy)
 	var thumb_rect: Rect2 = Rect2(Vector2(thumb_cx - thumb_r, thumb_cy - thumb_r), Vector2(thumb_d, thumb_d))
 
-	if not disabled:
-		UiDraw.draw_soft_shadow(self, thumb_rect, thumb_r, UiTokens.color("shadow"), Vector2(0.0, 2.0))
-
 	var thumb_fill: Color = Color("#F5EBD8") if UiTokens.is_night() else Color("#FFFDF9")
 	if disabled:
 		thumb_fill.a = 0.78
 	UiDraw.draw_rounded_rect(self, thumb_rect, thumb_r, thumb_fill)
+	draw_arc(thumb_center, thumb_r - 1.0, 0.0, TAU, 24, track_border, 2.0, true)
+	UiIcons.draw_vector(self, &"paw", thumb_rect.grow(-thumb_r * 0.45),
+		UiTokens.color("track_off"), UiTokens.color("track_off"), UiTokens.color("track_off"))
 
-	var thumb_outline: Color = UiTokens.color("border_strong") if hc else UiTokens.color("border")
-	draw_arc(thumb_center, thumb_r - 0.5, 0.0, TAU, 24, thumb_outline, 1.5, true)
-	draw_circle(
-		Vector2(thumb_cx - thumb_r * 0.28, thumb_cy - thumb_r * 0.28),
-		maxf(2.0, thumb_r * 0.20),
-		Color(1.0, 1.0, 1.0, 0.55)
-	)
+
+## Caches the two toggle pictures sized for the track (no loading inside _draw()).
+func _load_pictures() -> void:
+	var px: int = int(ceilf(TRACK_WIDTH * 1.5))
+	var off_raw: Texture2D = ArtAssets.kit("toggle_off")
+	var on_raw: Texture2D = ArtAssets.kit("toggle_on")
+	_tex_off = ArtAssets.sized_texture(off_raw, px) if off_raw != null else null
+	_tex_on = ArtAssets.sized_texture(on_raw, px) if on_raw != null else null
 
 
 func _enforce_right_margin() -> void:

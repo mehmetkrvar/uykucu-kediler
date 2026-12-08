@@ -1,9 +1,11 @@
 class_name FishIcon
 extends Control
 
-## Small vector fish used wherever fish (the soft currency) is shown: menu counter, result card,
-## out-of-hints popup, flying fish. Drawn in code (no image), night aware, never contains text.
-## Size comes from custom_minimum_size / layout; the fish fits the rect keeping a 1.6 : 1 shape.
+## Small fish used wherever fish (the soft currency) is shown: menu counter, result card,
+## out-of-hints popup, flying fish. Shows the art pack's golden fish picture (assets/art/vfx fish_sm /
+## fish_md / fish_lg, picked by size and downscaled once) and falls back to the code-drawn vector fish
+## when the picture is missing or a `tint` is set. Night aware, never contains text.
+## Size comes from custom_minimum_size / layout; the fish fits the rect keeping its shape.
 
 ## Palette blanket colour index used for the body (4 = warm honey in both themes).
 const BODY_BLANKET_INDEX := 4
@@ -20,6 +22,12 @@ var flip: bool = false:
 		flip = value
 		queue_redraw()
 
+## Night: the warm picture is dimmed a touch so it sits on the indigo cards without glaring.
+const NIGHT_MODULATE: Color = Color(0.95, 0.92, 0.98, 1.0)
+
+var _picture: Texture2D = null
+var _picture_px: int = -1
+
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -32,8 +40,9 @@ func _ready() -> void:
 	if pal != null and pal.has_signal(&"theme_changed"):
 		if not pal.is_connected(&"theme_changed", _on_theme_changed):
 			pal.connect(&"theme_changed", _on_theme_changed)
-	if not resized.is_connected(queue_redraw):
-		resized.connect(queue_redraw)
+	if not resized.is_connected(_on_resized):
+		resized.connect(_on_resized)
+	_prefetch()
 
 
 func _exit_tree() -> void:
@@ -47,8 +56,51 @@ func _on_theme_changed(_night: bool) -> void:
 	queue_redraw()
 
 
+func _on_resized() -> void:
+	_prefetch()
+	queue_redraw()
+
+
 func _draw() -> void:
-	draw_fish(self, Rect2(Vector2.ZERO, size), body_color(), ink_color(), flip)
+	var rect: Rect2 = Rect2(Vector2.ZERO, size)
+	if tint.a <= 0.0 and _picture != null:
+		var mod: Color = NIGHT_MODULATE if UiTokens.is_night() else Color.WHITE
+		# The pack fish faces left; the vector fish (and `flip` == false) faces right.
+		ArtAssets.draw_contain(self, _picture, rect, mod, not flip)
+		return
+	draw_fish(self, rect, body_color(), ink_color(), flip)
+
+
+## Returns the pack fish picture that suits a rect of `logical_px` (largest side), downscaled and
+## cached; null when the picture is missing. Also used by other screens for flying fish.
+static func fish_picture(logical_px: float) -> Texture2D:
+	var want: int = int(ceilf(maxf(logical_px, 8.0) * 1.5))
+	var base_name: String = "fish_sm"
+	if want > 112:
+		base_name = "fish_md" if want <= 144 else "fish_lg"
+	var raw: Texture2D = ArtAssets.vfx(base_name)
+	if raw == null:
+		raw = ArtAssets.vfx("fish_md")
+	if raw == null:
+		return null
+	var full: int = int(maxf(raw.get_width(), raw.get_height()))
+	if want >= full:
+		return raw
+	var bucket: int = 24
+	while bucket < want:
+		bucket += 16
+	return ArtAssets.sized_texture(raw, mini(bucket, full))
+
+
+func _prefetch() -> void:
+	var px: float = maxf(size.x, size.y)
+	if px <= 1.0:
+		px = maxf(custom_minimum_size.x, custom_minimum_size.y)
+	var key: int = int(ceilf(px))
+	if key == _picture_px and _picture != null:
+		return
+	_picture_px = key
+	_picture = fish_picture(px)
 
 
 func body_color() -> Color:

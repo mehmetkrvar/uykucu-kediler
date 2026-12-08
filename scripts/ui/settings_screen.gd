@@ -72,7 +72,7 @@ var version_label: Label
 var _background: ColorRect
 var _section_panels: Array[PanelContainer] = []
 var _section_titles: Array[Label] = []
-var _section_icons: Array[UiIconView] = []
+var _section_icons: Array[_SectionIcon] = []
 var _row_titles: Array[Label] = []
 var _row_subs: Array[Label] = []
 var _toggle_buttons: Dictionary = {}       # setting_key -> CozySwitch (Button)
@@ -239,7 +239,7 @@ func _build_ui() -> void:
 	margin.add_child(body)
 
 	# 1) Language section (instant live TR / EN switch)
-	var lang_sec: VBoxContainer = _make_section(body, "LANGUAGE", &"globe", "info")
+	var lang_sec: VBoxContainer = _make_section(body, "LANGUAGE", "sec_language", &"globe", "info")
 	var lang_row: HBoxContainer = HBoxContainer.new()
 	lang_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lang_row.add_theme_constant_override("separation", 12)
@@ -262,7 +262,7 @@ func _build_ui() -> void:
 	lang_row.add_child(lang_en_button)
 
 	# 2) Sound & Haptics section
-	var audio_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_AUDIO", &"speaker", "accent")
+	var audio_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_AUDIO", "sec_audio", &"speaker", "accent")
 	var m_pair: Dictionary = _make_slider_row(audio_sec, "MUSIC", "MusicSlider", _on_music_changed)
 	music_slider = m_pair["slider"] as HSlider
 	music_value_label = m_pair["value"] as Label
@@ -279,7 +279,7 @@ func _build_ui() -> void:
 	haptics_toggle = _make_toggle_row(audio_sec, "HAPTICS", "SETTINGS_HAPTICS_DESC", "haptics", _on_haptics_toggled)
 
 	# 3) Theme & Sleep section
-	var theme_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_THEME", &"moon_star", "pajama")
+	var theme_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_THEME", "sec_theme", &"moon_star", "pajama")
 	var night_lbl: Label = _new_label("NightModeLabel", HORIZONTAL_ALIGNMENT_LEFT)
 	_row_titles.append(night_lbl)
 	_row_title_keys[night_lbl] = "NIGHT_THEME"
@@ -332,7 +332,7 @@ func _build_ui() -> void:
 	theme_sec.add_child(bedtime_preview_label)
 
 	# 4) Accessibility section (GDD §20)
-	var acc_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_ACCESSIBILITY", &"eye", "positive")
+	var acc_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_ACCESSIBILITY", "sec_accessibility", &"eye", "positive")
 	large_text_toggle = _make_toggle_row(acc_sec, "ACC_LARGE_TEXT", "ACC_LARGE_TEXT_DESC", "large_text", _on_large_text_toggled)
 	high_contrast_toggle = _make_toggle_row(acc_sec, "ACC_HIGH_CONTRAST", "ACC_HIGH_CONTRAST_DESC", "high_contrast_grid", _on_high_contrast_toggled)
 	reduce_motion_toggle = _make_toggle_row(acc_sec, "REDUCE_MOTION", "ACC_REDUCE_MOTION_DESC", "reduce_motion", _on_reduce_motion_toggled)
@@ -341,7 +341,7 @@ func _build_ui() -> void:
 	screen_reader_toggle = _make_toggle_row(acc_sec, "ACC_SCREEN_READER", "ACC_SCREEN_READER_DESC", "screen_reader", _on_screen_reader_toggled)
 
 	# 4b) Controls section (Day 24: Magnifier only)
-	var ctrl_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_CONTROLS", &"loupe", "info")
+	var ctrl_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_CONTROLS", "sec_controls", &"loupe", "info")
 
 	var mag_lbl: Label = _new_label("MagnifierLabel", HORIZONTAL_ALIGNMENT_LEFT)
 	_row_titles.append(mag_lbl)
@@ -369,7 +369,7 @@ func _build_ui() -> void:
 		magnifier_buttons.append(mb)
 
 	# 5) Puzzle Assists section (GDD §15.3)
-	var assist_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_ASSISTS", &"bulb", "accent")
+	var assist_sec: VBoxContainer = _make_section(body, "SETTINGS_SEC_ASSISTS", "sec_assists", &"bulb", "accent")
 	assist_note_label = _new_label("AssistNote", HORIZONTAL_ALIGNMENT_LEFT)
 	assist_note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_row_subs.append(assist_note_label)
@@ -395,7 +395,13 @@ func _build_ui() -> void:
 		(scroll as TouchScrollScript).fix_child_filters()
 
 
-func _make_section(parent: VBoxContainer, title_key: String, icon_id: StringName, icon_color_key: String) -> VBoxContainer:
+func _make_section(
+	parent: VBoxContainer,
+	title_key: String,
+	art_icon_name: String,
+	fallback_icon_id: StringName,
+	icon_color_key: String
+) -> VBoxContainer:
 	var panel: PanelContainer = PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(panel)
@@ -412,13 +418,10 @@ func _make_section(parent: VBoxContainer, title_key: String, icon_id: StringName
 	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(hdr)
 
-	var ic: UiIconView = UiIconView.new()
+	var ic: _SectionIcon = _SectionIcon.new()
 	ic.name = "SecIcon_" + title_key
-	ic.icon_id = icon_id
-	ic.primary_key = icon_color_key
-	ic.secondary_key = "surface"
-	ic.ink_key = "text"
-	ic.custom_minimum_size = Vector2(28.0, 28.0)
+	ic.setup(art_icon_name, fallback_icon_id, icon_color_key)
+	ic.custom_minimum_size = Vector2(34.0, 34.0)
 	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hdr.add_child(ic)
 	_section_icons.append(ic)
@@ -626,9 +629,11 @@ func _apply_palette() -> void:
 		UiTheme.apply_label(lbl, UiTokens.TYPE_CAPTION, &"body", "text_muted")
 	UiTheme.apply_label(version_label, UiTokens.TYPE_MICRO, &"body", "text_muted")
 
+	var is_night: bool = UiTokens.is_night()
 	for panel: PanelContainer in _section_panels:
 		UiTheme.apply_card(panel, &"card")
-	for ic: UiIconView in _section_icons:
+	for ic: _SectionIcon in _section_icons:
+		ic.is_night = is_night
 		ic.queue_redraw()
 
 	UiTheme.apply_button(back_button, UiTheme.Variant.SECONDARY, UiTokens.TYPE_H2)
@@ -900,3 +905,42 @@ func _get_autoload(node_name: String) -> Node:
 	if parent_node != null:
 		return parent_node.get_node_or_null(node_name)
 	return null
+
+
+## Settings section header icon loaded via ArtAssets.icon("sec_*") with vector fallback.
+class _SectionIcon extends Control:
+	var is_night: bool = false
+	var _fallback_id: StringName = &"settings"
+	var _color_key: String = "accent"
+	var _tex: Texture2D = null
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func setup(art_name: String, fallback_id: StringName, color_key: String) -> void:
+		_fallback_id = fallback_id
+		_color_key = color_key
+		var raw: Texture2D = ArtAssets.icon(art_name)
+		_tex = ArtAssets.sized_texture(raw, 64) if raw != null else null
+		queue_redraw()
+
+	func _draw() -> void:
+		if size.x <= 2.0 or size.y <= 2.0:
+			return
+		var rect: Rect2 = Rect2(Vector2.ZERO, size)
+		if _tex != null:
+			if is_night:
+				var c: Vector2 = rect.get_center()
+				var r: float = minf(rect.size.x, rect.size.y) * 0.50
+				draw_circle(c, r, Color(1.0, 0.95, 0.86, 0.11))
+			var tint: Color = Color(0.97, 0.96, 1.0, 1.0) if is_night else Color.WHITE
+			ArtAssets.draw_contain(self, _tex, rect, tint)
+			return
+		UiIcons.draw_vector(
+			self,
+			_fallback_id,
+			rect,
+			UiTokens.color(_color_key),
+			UiTokens.color("surface"),
+			UiTokens.color("text")
+		)

@@ -32,11 +32,14 @@ const FISH_COUNTER_FONT_SIZE: int = 30
 const PERFECT_FONT_SIZE: int = 24
 const REWARD_FONT_SIZE: int = 34
 const BONUS_CHIP_FONT_SIZE: int = 22
-const MEDALLION_SIZE: Vector2 = Vector2(96.0, 96.0)
+## Height reserved in the card for the painted Pamuk medallion; the disc itself is drawn larger and rises
+## above the card's top edge like a seal (see _CelebrationCatMedallion).
+const MEDALLION_SIZE: Vector2 = Vector2(300.0, 168.0)
+const MEDALLION_DIAMETER: float = 288.0
 const PILL_FISH_SIZE: Vector2 = Vector2(36.0, 24.0)
 const REWARD_FISH_SIZE: Vector2 = Vector2(44.0, 30.0)
 const FLY_FISH_SIZE: Vector2 = Vector2(38.0, 24.0)
-const PERFECT_STAR_SIZE: Vector2 = Vector2(28.0, 28.0)
+const PERFECT_STAR_SIZE: Vector2 = Vector2(34.0, 34.0)
 const MAX_CARD_WIDTH: float = 600.0
 const CARD_SIDE_MARGIN: float = 64.0
 const TOP_PILL_CLEARANCE: float = 72.0
@@ -50,6 +53,8 @@ const PILL_PULSE_SCALE: float = 1.12
 const PILL_PULSE_DURATION: float = 0.12
 const MIN_FLY_FISH: int = 3
 const MAX_FLY_FISH: int = 12
+const FLY_FISH_TEXTURES: Array[String] = ["fish_sm", "fish_md", "fish_lg"]
+const FLY_FISH_SCALES: Array[float] = [0.86, 1.0, 1.14]
 
 signal next_pressed
 signal menu_pressed
@@ -107,6 +112,9 @@ var _fly_layer: Control = null
 var _fly_body_color: Color = Color(0.96, 0.74, 0.40)
 var _fly_ink_color: Color = Color(0.27, 0.22, 0.20)
 var _active_fishes: Array[_FlyingFish] = []
+var _fly_textures: Array[Texture2D] = []
+var _fly_sparkle: Texture2D = null
+var _fly_night: bool = false
 
 var _fade_tween: Tween = null
 var _reward_tween: Tween = null
@@ -272,6 +280,11 @@ func open(level_number: int, title_text: String, time_ms: int = -1) -> void:
 			_perfect_bonus_chip.scale = Vector2.ONE
 			_perfect_bonus_chip.modulate.a = 1.0
 
+	if _medallion != null:
+		_medallion.start(is_inside_tree() and not reduce_motion)
+	if _perfect_star != null:
+		_perfect_star.start(is_inside_tree() and not reduce_motion and _reward_perfect)
+
 	if is_inside_tree() and not reduce_motion:
 		modulate.a = 0.0
 		_reward_animating = will_animate_reward
@@ -295,6 +308,10 @@ func close() -> void:
 	_is_open = false
 	visible = false
 	modulate.a = 1.0
+	if _medallion != null:
+		_medallion.stop()
+	if _perfect_star != null:
+		_perfect_star.stop()
 	if not _next_key.is_empty():
 		_next_key = ""
 		if next_button != null:
@@ -325,6 +342,8 @@ func skip_animation() -> void:
 	_clear_flying_fish()
 	if _is_open:
 		modulate.a = 1.0
+	if _medallion != null:
+		_medallion.settle()
 	if _fish_pill != null:
 		_fish_pill.scale = Vector2.ONE
 	if _perfect_bonus_chip != null:
@@ -643,6 +662,11 @@ func _update_card_width() -> void:
 		return
 	var card_w: float = _current_card_width()
 	card.custom_minimum_size = Vector2(card_w, 0.0)
+	if _medallion != null:
+		# The painted seal scales with the card (narrow phones get a smaller disc and less reserved height).
+		var disc: float = clampf(card_w * 0.48, 132.0, MEDALLION_DIAMETER)
+		_medallion.diameter = disc
+		_medallion.custom_minimum_size = Vector2(minf(card_w - 40.0, MEDALLION_SIZE.x), roundf(disc * 0.58))
 	if menu_button != null:
 		var menu_w: float = clampf(card_w * 0.54, 200.0, MENU_BUTTON_MIN_WIDTH)
 		menu_button.custom_minimum_size = Vector2(menu_w, MENU_BUTTON_HEIGHT)
@@ -819,6 +843,7 @@ func _launch_flying_fish() -> void:
 		fish.face_left = end_pos.x < start_pos.x
 		fish.scale_factor = 0.85
 		fish.alpha = 0.35
+		fish.tex_idx = (i * 2 + 1) % FLY_FISH_TEXTURES.size()
 
 		var tw: Tween = create_tween()
 		_flight_tweens.append(tw)
@@ -933,6 +958,14 @@ func _pulse_fish_pill() -> void:
 func _draw_flying_fish() -> void:
 	if _fly_layer == null or _active_fishes.is_empty():
 		return
+	if _fly_textures.is_empty():
+		for tex_name: String in FLY_FISH_TEXTURES:
+			_fly_textures.append(ArtAssets.vfx(tex_name))
+		_fly_sparkle = ArtAssets.vfx("sparkle")
+	var painted: bool = _fly_textures.size() == FLY_FISH_TEXTURES.size() and _fly_textures[1] != null
+	if painted:
+		_draw_painted_flying_fish()
+		return
 	for fish: _FlyingFish in _active_fishes:
 		if fish.alpha <= 0.001:
 			continue
@@ -941,6 +974,34 @@ func _draw_flying_fish() -> void:
 		var ink: Color = Color(_fly_ink_color.r, _fly_ink_color.g, _fly_ink_color.b, _fly_ink_color.a * fish.alpha)
 		_fly_layer.draw_set_transform(fish.pos, fish.rot, Vector2.ONE)
 		FishIconScript.draw_fish(_fly_layer, Rect2(-sz * 0.5, sz), body, ink, fish.face_left)
+	_fly_layer.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Painted fish (vfx fish_sm / fish_md / fish_lg, drawn facing left) with a small sparkle behind the tail.
+func _draw_painted_flying_fish() -> void:
+	var tint: Color = Color(0.93, 0.90, 1.0) if _fly_night else Color.WHITE
+	for fish: _FlyingFish in _active_fishes:
+		if fish.alpha <= 0.001:
+			continue
+		var tex: Texture2D = _fly_textures[clampi(fish.tex_idx, 0, _fly_textures.size() - 1)]
+		if tex == null:
+			tex = _fly_textures[1]
+		var tsz: Vector2 = tex.get_size()
+		var h: float = FLY_FISH_SIZE.y * 1.45 * fish.scale_factor * FLY_FISH_SCALES[clampi(fish.tex_idx, 0, 2)]
+		var w: float = h * (tsz.x / maxf(tsz.y, 1.0))
+		var col: Color = Color(tint.r, tint.g, tint.b, fish.alpha)
+		_fly_layer.draw_set_transform(fish.pos, fish.rot, Vector2.ONE)
+		if _fly_sparkle != null:
+			# Tail side: right of the picture when it faces left, left of it when flipped.
+			var tail_dir: float = 1.0 if fish.face_left else -1.0
+			var sp: float = h * 0.55
+			var sp_c: Vector2 = Vector2(tail_dir * (w * 0.5 + sp * 0.35), -h * 0.12)
+			_fly_layer.draw_texture_rect(_fly_sparkle, Rect2(sp_c - Vector2(sp, sp) * 0.5, Vector2(sp, sp)), false,
+				Color(1.0, 1.0, 1.0, fish.alpha * 0.85))
+		if fish.face_left:
+			_fly_layer.draw_texture_rect(tex, Rect2(Vector2(-w * 0.5, -h * 0.5), Vector2(w, h)), false, col)
+		else:
+			_fly_layer.draw_texture_rect(tex, Rect2(Vector2(w * 0.5, -h * 0.5), Vector2(-w, h)), false, col)
 	_fly_layer.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -1091,12 +1152,12 @@ func _apply_palette() -> void:
 	var grid_col: Color = _palette_color("grid")
 	var positive_col: Color = _palette_color("positive")
 	var border_col: Color = grid_col.lightened(0.16) if is_night else grid_col.darkened(0.08)
-	var shadow_col: Color = Color(0.0, 0.0, 0.0, 0.28) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.16)
 	var honey_col: Color = _palette_blanket_color(FishIconScript.BODY_BLANKET_INDEX)
 	var lamp_col: Color = _palette_color("lamp")
 
 	_fly_body_color = honey_col
 	_fly_ink_color = text_col
+	_fly_night = is_night
 	if _fly_layer != null and not _active_fishes.is_empty():
 		_fly_layer.queue_redraw()
 
@@ -1110,11 +1171,13 @@ func _apply_palette() -> void:
 	if card != null:
 		var card_fill: Color = bg_col.lerp(grid_col, 0.35) if is_night else bg_col
 		var card_shadow: Color = Color(0.0, 0.0, 0.0, 0.36) if is_night else Color(text_col.r, text_col.g, text_col.b, 0.22)
+		# Storybook card like the pack's result card: cream paper with a warm espresso outline by day.
+		var card_border: Color = ArtAssets.outline_color(false) if not is_night else border_col
 		var card_box: StyleBoxFlat = _make_rounded_box(
 			card_fill,
 			CARD_CORNER_RADIUS,
-			border_col,
-			2,
+			card_border,
+			3 if not is_night else 2,
 			card_shadow,
 			18,
 			Vector2(0.0, 8.0)
@@ -1133,6 +1196,7 @@ func _apply_palette() -> void:
 		var face_ink: Color = bg_col if is_night else text_col
 		var z_col: Color = lamp_col if is_night else positive_col.darkened(0.18)
 		_medallion.apply_colors(halo_col, positive_col, fur_col, face_ink, cheek_col, z_col)
+		_medallion.set_night(is_night, lamp_col)
 
 	if headline_label != null:
 		headline_label.add_theme_color_override("font_color", text_col)
@@ -1153,6 +1217,7 @@ func _apply_palette() -> void:
 		var star_outline: Color = bg_col if is_night else text_col
 		var star_glow: Color = Color(star_fill.r, star_fill.g, star_fill.b, 0.24 if is_night else 0.30)
 		_perfect_star.apply_colors(star_fill, star_outline, star_glow)
+		_perfect_star.night = is_night
 
 	if perfect_label != null:
 		var perfect_text_col: Color = lamp_col if is_night else positive_col.darkened(0.34)
@@ -1224,25 +1289,13 @@ func _apply_palette() -> void:
 		fish_counter_label.add_theme_color_override("font_color", text_col)
 
 	if next_button != null:
-		var next_text_col: Color = bg_col if is_night else text_col
-		_apply_button_palette(
-			next_button,
-			positive_col,
-			positive_col.darkened(0.12),
-			next_text_col,
-			shadow_col,
-			28.0
-		)
+		# The pack's peach primary pill (kit 9-slice by day, matching storybook box by night).
+		ArtAssets.style_primary_button(next_button, is_night, 28.0, 18.0, BUTTON_CORNER_RADIUS + 8)
+		UiTheme.attach_press_feel(next_button)
 
 	if menu_button != null:
-		_apply_button_palette(
-			menu_button,
-			grid_col,
-			border_col,
-			text_col,
-			shadow_col,
-			24.0
-		)
+		ArtAssets.style_secondary_button(menu_button, is_night, Color(0, 0, 0, 0), 24.0, 14.0, BUTTON_CORNER_RADIUS + 2, true)
+		UiTheme.attach_press_feel(menu_button)
 
 
 func _apply_button_palette(
@@ -1440,12 +1493,27 @@ class _FlyingFish extends RefCounted:
 	var scale_factor: float = 1.0
 	var alpha: float = 1.0
 	var face_left: bool = false
+	var tex_idx: int = 1
 
 
 class _PerfectStar extends Control:
+	## Painted vfx gold_star over a soft vfx star_glow_2; the code-drawn star stays as the fallback.
+	## A short pop and a slow, gentle glow pulse while the card is open (settled when motion is off).
+	const POP_SEC: float = 0.45
+	const FRAME_SEC: float = 1.0 / 30.0
+
+	var night: bool = false
 	var _fill: Color = Color("#FFE29A")
 	var _outline: Color = Color("#4A3B32")
 	var _glow: Color = Color(1.0, 0.89, 0.60, 0.28)
+	var _star_tex: Texture2D = null
+	var _glow_tex: Texture2D = null
+	var _loaded: bool = false
+	var _time: float = 10.0
+	var _acc: float = 0.0
+
+	func _init() -> void:
+		set_process(false)
 
 	func apply_colors(fill: Color, outline: Color, glow: Color) -> void:
 		_fill = fill
@@ -1453,11 +1521,69 @@ class _PerfectStar extends Control:
 		_glow = glow
 		queue_redraw()
 
+	func start(animate: bool) -> void:
+		_time = 0.0 if animate else 10.0
+		_acc = 0.0
+		set_process(animate and is_inside_tree())
+		queue_redraw()
+
+	func stop() -> void:
+		_time = 10.0
+		set_process(false)
+
+	func _process(delta: float) -> void:
+		if not is_visible_in_tree():
+			set_process(false)
+			return
+		_time += delta
+		_acc += delta
+		if _acc >= FRAME_SEC:
+			_acc = 0.0
+			queue_redraw()
+
+	func _ensure_textures() -> void:
+		if _loaded:
+			return
+		_loaded = true
+		_star_tex = ArtAssets.vfx("gold_star")
+		_glow_tex = ArtAssets.vfx("star_glow_2")
+
 	func _draw() -> void:
 		var s: float = minf(size.x, size.y)
 		if s < 8.0:
 			return
+		_ensure_textures()
 		var c: Vector2 = size * 0.5
+		if _star_tex == null:
+			_draw_fallback(s, c)
+			return
+		var pop: float = 1.0
+		if _time < POP_SEC:
+			var u: float = clampf(_time / POP_SEC, 0.0, 1.0)
+			pop = lerpf(0.4, 1.0, _ease_out_back(u))
+		var pulse: float = 0.5 + 0.5 * sin(_time * 2.4) if _time < 9.0 else 0.6
+		# Soft warm glow behind the star: the painted star_glow (faint discs when it is missing).
+		if _glow_tex != null:
+			var gs: float = s * (1.48 + 0.14 * pulse) * pop
+			var g_col: Color = Color(1.0, 1.0, 1.0, 0.55 + 0.25 * pulse) if night \
+					else Color(1.0, 0.84, 0.50, 0.45 + 0.25 * pulse)
+			ArtAssets.draw_contain(self, _glow_tex, Rect2(c - Vector2(gs, gs) * 0.5, Vector2(gs, gs)), g_col)
+		else:
+			var glow_base: float = s * (0.66 + 0.06 * pulse) * pop
+			var glow_a: float = (0.07 if night else 0.06) + 0.02 * pulse
+			for k: int in range(5):
+				var f: float = 1.0 - float(k) * 0.15
+				draw_circle(c, glow_base * f, Color(_fill.r, _fill.g, _fill.b, glow_a))
+		var st: float = s * 1.02 * pop
+		var tint: Color = Color(0.96, 0.94, 1.0) if night else Color.WHITE
+		ArtAssets.draw_contain(self, _star_tex, Rect2(c - Vector2(st, st) * 0.5, Vector2(st, st)), tint)
+
+	func _ease_out_back(x: float) -> float:
+		var c1: float = 1.70158
+		var c3: float = c1 + 1.0
+		return 1.0 + c3 * pow(x - 1.0, 3.0) + c1 * pow(x - 1.0, 2.0)
+
+	func _draw_fallback(s: float, c: Vector2) -> void:
 		var outer_r: float = s * 0.44
 		var inner_r: float = outer_r * 0.46
 		draw_circle(c, outer_r * 1.08, _glow)
@@ -1472,13 +1598,50 @@ class _PerfectStar extends Control:
 		draw_polyline(closed, Color(_outline.r, _outline.g, _outline.b, 0.62), maxf(1.5, s * 0.065), true)
 
 
+## The painted Pamuk seal (vfx medallion_pamuk) rising above the card's top edge, on a warm glow (vfx lamp_halo by
+## night, soft warm discs by day), with twinkling sparkles, star_glow stars and two little gold stars around it. Motion: a springy pop-in when the card opens, then a
+## slow float and breath, sparkles twinkling (throttled _process, stops when hidden or closed; settled frame when
+## motion is off). Falls back to the code-drawn sleeping kitty when the picture is missing.
 class _CelebrationCatMedallion extends Control:
+	const POP_SEC: float = 0.55
+	const FRAME_SEC: float = 1.0 / 30.0
+	const SPARKLES: Array[Vector3] = [   # angle (deg, 0 = right, clockwise), distance (x radius), size (x diameter)
+		Vector3(-38.0, 1.12, 0.08),
+		Vector3(198.0, 1.22, 0.07),
+		Vector3(-92.0, 1.34, 0.05),
+	]
+	const STAR_GLOWS: Array[Vector3] = [  # soft glowing stars (vfx star_glow_1 / _2), same layout
+		Vector3(-160.0, 1.16, 0.15),
+		Vector3(-12.0, 1.24, 0.12),
+	]
+
+	var diameter: float = 236.0:
+		set(value):
+			diameter = value
+			queue_redraw()
+
 	var _halo: Color = Color.TRANSPARENT
 	var _ring: Color = Color.TRANSPARENT
 	var _fur: Color = Color.TRANSPARENT
 	var _ink: Color = Color.TRANSPARENT
 	var _cheek: Color = Color.TRANSPARENT
 	var _z_col: Color = Color.TRANSPARENT
+	var _night: bool = false
+	var _lamp: Color = Color("#FFD98E")
+
+	var _loaded: bool = false
+	var _disc_tex: Texture2D = null
+	var _halo_tex: Texture2D = null
+	var _sparkle_tex: Texture2D = null
+	var _star_tex: Texture2D = null
+	var _glow_texs: Array[Texture2D] = []
+	var _time: float = 0.0
+	var _pop_time: float = POP_SEC
+	var _acc: float = 0.0
+	var _animate: bool = false
+
+	func _init() -> void:
+		set_process(false)
 
 	func apply_colors(halo: Color, ring: Color, fur: Color, ink: Color, cheek: Color, z_col: Color) -> void:
 		_halo = halo
@@ -1489,7 +1652,139 @@ class _CelebrationCatMedallion extends Control:
 		_z_col = z_col
 		queue_redraw()
 
+	func set_night(night: bool, lamp: Color) -> void:
+		_night = night
+		_lamp = lamp
+		queue_redraw()
+
+	## animate = false: settled frame, no processing (reduce motion / outside the tree).
+	func start(animate: bool) -> void:
+		_animate = animate
+		_time = 0.0
+		_acc = 0.0
+		_pop_time = 0.0 if animate else POP_SEC
+		set_process(animate and is_inside_tree())
+		queue_redraw()
+
+	## Ends the pop at once (skip_animation); the gentle idle float keeps going.
+	func settle() -> void:
+		_pop_time = POP_SEC
+		queue_redraw()
+
+	func stop() -> void:
+		_animate = false
+		_pop_time = POP_SEC
+		set_process(false)
+
+	func _process(delta: float) -> void:
+		if not _animate or not is_visible_in_tree():
+			set_process(false)
+			return
+		_time += delta
+		_pop_time = minf(_pop_time + delta, POP_SEC)
+		_acc += delta
+		if _acc >= FRAME_SEC or _pop_time < POP_SEC:
+			_acc = 0.0
+			queue_redraw()
+
+	func _ensure_textures() -> void:
+		if _loaded:
+			return
+		_loaded = true
+		_disc_tex = ArtAssets.vfx("medallion_pamuk")
+		_halo_tex = ArtAssets.vfx("lamp_halo")
+		_sparkle_tex = ArtAssets.vfx("sparkle")
+		_star_tex = ArtAssets.vfx("gold_star")
+		for glow_name: String in ["star_glow_1", "star_glow_2"]:
+			var g: Texture2D = ArtAssets.vfx(glow_name)
+			if g != null:
+				_glow_texs.append(g)
+
 	func _draw() -> void:
+		_ensure_textures()
+		if _disc_tex == null:
+			_draw_fallback()
+			return
+		var d: float = diameter
+		if d < 24.0:
+			return
+		var pop_u: float = clampf(_pop_time / POP_SEC, 0.0, 1.0)
+		var pop_scale: float = lerpf(0.55, 1.0, _ease_out_back(pop_u))
+		var pop_alpha: float = clampf(pop_u / 0.35, 0.0, 1.0)
+		var t: float = _time if _animate else 0.0
+		var bob: float = sin(t * 1.5) * d * 0.012
+		var breathe: float = 1.0 + 0.012 * sin(t * 1.9)
+		# The disc sits on the bottom of this control and rises above it (over the card's top edge).
+		var center: Vector2 = Vector2(size.x * 0.5, size.y - d * 0.5 + bob)
+
+		# Warm light behind the seal: the painted lamp halo by night; by day soft warm discs (the halo picture's
+		# brown fringe reads as a smudge on the cream card).
+		var glow_pulse: float = 0.05 * sin(t * 1.2)
+		if _night and _halo_tex != null:
+			var hs: float = d * (1.62 + glow_pulse) * pop_scale
+			var halo_col: Color = Color(_lamp.r, _lamp.g, _lamp.b, 0.62 * pop_alpha)
+			draw_texture_rect(_halo_tex, Rect2(center - Vector2(hs, hs) * 0.5, Vector2(hs, hs)), false, halo_col)
+		else:
+			var glow_col: Color = Color(1.0, 0.88, 0.58, 0.05 * pop_alpha) if not _night \
+					else Color(_lamp.r, _lamp.g, _lamp.b, 0.07 * pop_alpha)
+			for k: int in range(6):
+				draw_circle(center, d * (0.80 + glow_pulse - 0.05 * float(k)) * pop_scale, glow_col)
+
+		var ds: float = d * pop_scale * breathe
+		# Soft contact shadow so the seal sits on the card like a sticker.
+		var shadow_a: float = (0.30 if _night else 0.16) * pop_alpha
+		draw_circle(center + Vector2(0.0, d * 0.028), ds * 0.485, Color(0.16, 0.11, 0.10, shadow_a))
+		var disc_rect: Rect2 = Rect2(center - Vector2(ds, ds) * 0.5, Vector2(ds, ds))
+		var tint: Color = Color(0.95, 0.92, 1.0, pop_alpha) if _night else Color(1.0, 1.0, 1.0, pop_alpha)
+		ArtAssets.draw_contain(self, _disc_tex, disc_rect, tint)
+
+		# Twinkle tint: warm gold by day (white sparkles vanish on the cream card), lamp light by night.
+		var twinkle_rgb: Color = _lamp if _night else Color(1.0, 0.86, 0.52)
+
+		# Twinkling sparkles around the seal.
+		if _sparkle_tex != null:
+			for i: int in range(SPARKLES.size()):
+				var sp: Vector3 = SPARKLES[i]
+				var ang: float = deg_to_rad(sp.x)
+				var pos: Vector2 = center + Vector2(cos(ang), sin(ang)) * d * 0.5 * sp.y * pop_scale
+				var tw: float = 0.5 + 0.5 * sin(t * (2.2 + 0.37 * float(i)) + float(i) * 1.7) if _animate else 0.75
+				var sz: float = d * sp.z * lerpf(0.7, 1.15, tw) * pop_scale
+				var a: float = lerpf(0.35, 1.0, tw) * pop_alpha
+				var sc: Color = Color(twinkle_rgb.r, twinkle_rgb.g, twinkle_rgb.b, a)
+				draw_texture_rect(_sparkle_tex, Rect2(pos - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), false, sc)
+
+		# Soft glowing stars that breathe in and out, out of step with the sparkles.
+		if not _glow_texs.is_empty():
+			for i: int in range(STAR_GLOWS.size()):
+				var sg: Vector3 = STAR_GLOWS[i]
+				var g_ang: float = deg_to_rad(sg.x)
+				var g_pos: Vector2 = center + Vector2(cos(g_ang), sin(g_ang)) * d * 0.5 * sg.y * pop_scale
+				var g_tw: float = 0.5 + 0.5 * sin(t * (1.6 + 0.29 * float(i)) + float(i) * 2.3) if _animate else 0.8
+				var g_sz: float = d * sg.z * lerpf(0.82, 1.12, g_tw) * pop_scale
+				var g_col: Color = Color(twinkle_rgb.r, twinkle_rgb.g, twinkle_rgb.b, lerpf(0.6, 1.0, g_tw) * pop_alpha)
+				var g_tex: Texture2D = _glow_texs[i % _glow_texs.size()]
+				ArtAssets.draw_contain(self, g_tex, Rect2(g_pos - Vector2(g_sz, g_sz) * 0.5, Vector2(g_sz, g_sz)), g_col)
+
+		# Two little gold stars, top-left and top-right, gently rocking.
+		if _star_tex != null:
+			for side: float in [-1.0, 1.0]:
+				var base_ang: float = deg_to_rad(-62.0 if side > 0.0 else -128.0)
+				var pos: Vector2 = center + Vector2(cos(base_ang), sin(base_ang)) * d * 0.62 * pop_scale
+				var ss: float = d * (0.12 if side > 0.0 else 0.10) * pop_scale
+				var rock: float = sin(t * 1.3 + side) * 0.18 if _animate else 0.0
+				for k: int in range(4):
+					draw_circle(pos, ss * (0.8 - 0.14 * float(k)), Color(_lamp.r, _lamp.g, _lamp.b, 0.06 * pop_alpha))
+				draw_set_transform(pos, rock + side * 0.2, Vector2.ONE)
+				ArtAssets.draw_contain(self, _star_tex, Rect2(-Vector2(ss, ss) * 0.5, Vector2(ss, ss)),
+					Color(1.0, 1.0, 1.0, pop_alpha))
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	func _ease_out_back(x: float) -> float:
+		var c1: float = 1.70158
+		var c3: float = c1 + 1.0
+		return 1.0 + c3 * pow(x - 1.0, 3.0) + c1 * pow(x - 1.0, 2.0)
+
+	func _draw_fallback() -> void:
 		var s: float = minf(size.x, size.y)
 		if s < 24.0:
 			return
