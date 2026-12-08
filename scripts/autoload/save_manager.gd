@@ -8,8 +8,8 @@ const SAVE_DEBOUNCE_SECONDS := 0.5
 signal saved
 
 var save_path: String = SAVE_PATH
-## false = play without saving anything (debug builds, launch with `-- nosave`): starts from a fresh
-## default save (level 1) in memory and never writes save.json.
+## false = play without saving anything (debug builds, launch with `-- nosave`, `-- level=N`,
+## and/or `-- all_cats`): starts from an in-memory test save and never writes save.json.
 var persist: bool = true
 
 var _data: Dictionary = {}
@@ -23,11 +23,43 @@ func _ready() -> void:
 	_debounce_timer.wait_time = SAVE_DEBOUNCE_SECONDS
 	_debounce_timer.timeout.connect(_on_debounce_timeout)
 	add_child(_debounce_timer)
-	if OS.is_debug_build() and OS.get_cmdline_user_args().has("nosave"):
-		persist = false
-		_data = _default_data()
-		print("SaveManager: nosave mode - starting fresh, nothing will be written.")
-		return
+	if OS.is_debug_build():
+		var user_args: PackedStringArray = OS.get_cmdline_user_args()
+		var start_level: int = 0
+		for a: String in user_args:
+			if a.begins_with("level="):
+				start_level = maxi(1, int(a.substr(6)))
+		var unlock_all_cats: bool = user_args.has("all_cats")
+		if user_args.has("nosave") or start_level > 0 or unlock_all_cats:
+			persist = false
+			_data = _default_data()
+			if start_level > 0:
+				_data["current_level"] = start_level
+			if unlock_all_cats:
+				var catalog: Script = load("res://scripts/core/cat_catalog.gd") as Script
+				var unlocked: Dictionary = {}
+				if catalog != null:
+					var idx: int = 0
+					for cid: String in catalog.call("ids"):
+						unlocked[cid] = {
+							"at": 1 + idx,
+							"friendship": 1 + (idx % 5),
+							"golden": (idx % 7 == 0),
+						}
+						idx += 1
+				_data["album"] = {
+					"unlocked": unlocked,
+					"unseen": [],
+					"golden_shards": 6,
+					"golden_levels": [],
+					"big_bed_levels": [],
+					"chest_streaks": [],
+				}
+				_data["fish"] = 5000
+			print("SaveManager: nosave mode (level %d, all_cats=%s) - starting fresh, nothing will be written." % [
+				int(_data["current_level"]), str(unlock_all_cats)
+			])
+			return
 	load_data()
 
 
